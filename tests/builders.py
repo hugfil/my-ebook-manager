@@ -5,11 +5,13 @@ from __future__ import annotations
 import struct
 import zipfile
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 
 def make_epub(path: Path, title="A Book", authors=("Jane Doe",), isbn=None, year="2010",
               lang="en", publisher="Pub", body="Hello") -> Path:
-    creators = "".join(f'<dc:creator opf:role="aut">{a}</dc:creator>' for a in authors)
+    title, publisher = escape(title), escape(publisher)
+    creators = "".join(f'<dc:creator opf:role="aut">{escape(a)}</dc:creator>' for a in authors)
     ident = f'<dc:identifier opf:scheme="ISBN">{isbn}</dc:identifier>' if isbn else ""
     opf = f"""<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">

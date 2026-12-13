@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from rapidfuzz import fuzz
 
+from .db import decisions as load_decisions
 from .db import not_duplicate_pairs
 from .normalize import author_surname, book_key, normalize_title
 
@@ -31,6 +32,7 @@ KINDS = ("exact", "isbn", "title", "fuzzy")
 class Content:
     sha256: str
     files: list[sqlite3.Row]
+    decision: str | None = None  # 'keep' | 'discard' | None
 
     @property
     def best(self) -> sqlite3.Row:
@@ -47,6 +49,19 @@ class DuplicateGroup:
     @property
     def files(self) -> list[sqlite3.Row]:
         return [f for c in self.contents for f in c.files]
+
+    @property
+    def key(self) -> str:
+        """Stable id for the group: the smallest content hash in it."""
+        return min(c.sha256 for c in self.contents)[:16]
+
+    @property
+    def status(self) -> str:
+        """'decided' when every version has a decision and at least one is kept."""
+        ds = [c.decision for c in self.contents]
+        if all(ds) and "keep" in ds:
+            return "decided"
+        return "pending"
 
     @property
     def title(self) -> str:
@@ -76,6 +91,7 @@ def find_duplicates(
     kinds: tuple[str, ...] = KINDS,
     fuzzy_threshold: float = 88.0,
     volume: str | None = None,
+    status: str | None = None,
 ) -> list[DuplicateGroup]:
     sql = (
         "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
@@ -84,7 +100,8 @@ def find_duplicates(
     by_sha: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for row in conn.execute(sql):
         by_sha[row["sha256"]].append(row)
-    contents = {sha: Content(sha, rows) for sha, rows in by_sha.items()}
+    chosen = load_decisions(conn)
+    contents = {sha: Content(sha, rows, chosen.get(sha)) for sha, rows in by_sha.items()}
     ignored = not_duplicate_pairs(conn)
 
     edges: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -169,5 +186,21 @@ def find_duplicates(
     groups = [g for g in groups if g.reasons & set(kinds)]
     if volume:
         groups = [g for g in groups if any(f["volume"] == volume for f in g.files)]
+    if status:
+        groups = [g for g in groups if g.status == status]
     groups.sort(key=lambda g: g.title.lower())
     return groups
+
+
+def keep_versions(conn: sqlite3.Connection, keep: list[str]) -> list[DuplicateGroup]:
+    """Keep these versions; every other version in their groups is marked discard.
+
+    Returns the groups that were affected.
+    """
+    from .db import set_decisions
+
+    keep_set = set(keep)
+    affected = [g for g in find_duplicates(conn) if keep_set & {c.sha256 for c in g.contents}]
+    discard = [c.sha256 for g in affected for c in g.contents if c.sha256 not in keep_set]
+    set_decisions(conn, sorted(keep_set), discard)
+    return affected

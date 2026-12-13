@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="api-token" content="{{TOKEN}}">
+  <title>Ebook Manager</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5a2.5 2.5 0 0 0 0 5H20v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span>Ebook Manager</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab" data-view="library" role="tab">Library</button>
+      <button class="tab" data-view="dupes" role="tab">Duplicates <span class="count" id="dupe-count"></span></button>
+      <button class="tab" data-view="drives" role="tab">Drives &amp; scan</button>
+    </nav>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <main>
+    <!-- Library -->
+    <section class="view" id="view-library" hidden>
+      <div class="toolbar">
+        <input type="search" id="lib-q" placeholder="Search title, author, file name, publisher or ISBN" autocomplete="off">
+        <select id="lib-volume"><option value="">All drives</option></select>
+        <select id="lib-format"><option value="">All formats</option></select>
+        <label class="check"><input type="checkbox" id="lib-missing"> Missing only</label>
+      </div>
+      <div class="table-wrap">
+        <table class="grid" id="lib-table">
+          <thead><tr>
+            <th data-sort="title">Title</th>
+            <th data-sort="authors">Authors</th>
+            <th data-sort="year" class="num">Year</th>
+            <th data-sort="format">Format</th>
+            <th data-sort="size" class="num">Size</th>
+            <th data-sort="volume">Drive</th>
+            <th class="num" title="Identical copies in the catalog">Copies</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="pager" id="lib-pager"></div>
+    </section>
+
+    <!-- Duplicates -->
+    <section class="view" id="view-dupes" hidden>
+      <div class="toolbar">
+        <div class="segmented" id="dupe-status">
+          <button data-status="pending" class="on">To review</button>
+          <button data-status="decided">Decided</button>
+          <button data-status="">All</button>
+        </div>
+        <div class="chips" id="dupe-kinds">
+          <label><input type="checkbox" value="exact" checked> Identical</label>
+          <label><input type="checkbox" value="isbn" checked> Same ISBN</label>
+          <label><input type="checkbox" value="title" checked> Same title &amp; author</label>
+          <label><input type="checkbox" value="fuzzy" checked> Similar title</label>
+        </div>
+        <select id="dupe-volume"><option value="">All drives</option></select>
+      </div>
+      <p class="hint">Tick the version(s) to keep and press <b>Save choice</b>; the other versions are marked to discard. Nothing is moved or deleted here.</p>
+      <div id="dupe-list"></div>
+    </section>
+
+    <!-- Drives -->
+    <section class="view" id="view-drives" hidden>
+      <div class="panel">
+        <h2>Scan a folder</h2>
+        <form id="scan-form" class="scan-form">
+          <label>Folder
+            <span class="row">
+              <input id="scan-folder" required placeholder="e.g. D:\Books or /Volumes/MyDisk/Books" autocomplete="off">
+              <button type="button" id="browse-btn" class="secondary">Browse…</button>
+            </span>
+          </label>
+          <label>Drive name
+            <input id="scan-name" list="volume-names" placeholder="e.g. WD Passport 2TB (needed the first time)" autocomplete="off">
+            <datalist id="volume-names"></datalist>
+          </label>
+          <button type="submit" id="scan-btn">Start scan</button>
+        </form>
+        <div id="scan-status" class="scan-status" hidden></div>
+      </div>
+      <h2>Drives in the catalog</h2>
+      <div id="drive-list" class="drive-list"></div>
+    </section>
+  </main>
+
+  <!-- File details -->
+  <aside class="drawer" id="drawer" hidden>
+    <button class="close" id="drawer-close" aria-label="Close">×</button>
+    <div id="drawer-body"></div>
+  </aside>
+
+  <!-- Folder browser -->
+  <dialog id="browser">
+    <form method="dialog" class="browser">
+      <header><b>Choose a folder</b><button value="cancel" class="close" aria-label="Close">×</button></header>
+      <div class="roots" id="browser-roots"></div>
+      <div class="crumb" id="browser-path"></div>
+      <ul id="browser-dirs"></ul>
+      <footer>
+        <button value="cancel" class="secondary">Cancel</button>
+        <button id="browser-choose" value="ok">Use this folder</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <footer class="foot">Ebook Manager v{{VERSION}} · runs only on this computer</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

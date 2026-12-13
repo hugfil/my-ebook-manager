@@ -71,11 +71,15 @@ _NOISE_RE = re.compile(
 
 
 def normalize_title(title: str | None) -> str:
-    """Lowercase, no accents, no punctuation, no leading article, no subtitle."""
+    """Lowercase, no accents, punctuation, bracketed tags or leading article.
+
+    Subtitles are kept: "Harry Potter: Chamber of Secrets" and "Harry Potter:
+    Prisoner of Azkaban" are different books.
+    """
     if not title:
         return ""
     t = strip_accents(title).lower()
-    t = re.split(r"\s[:\-–—]\s|:\s|\s\(|\s\[", t, maxsplit=1)[0]
+    t = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", t)  # "(ePub)", "[retail]", "(2nd ed)"
     t = _NOISE_RE.sub(" ", t)
     t = re.sub(r"[^\w\s]", " ", t)
     words = t.split()

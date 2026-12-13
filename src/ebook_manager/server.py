@@ -1,0 +1,468 @@
+"""Local web UI: a small HTTP server on 127.0.0.1 serving a single page and a JSON API.
+
+Standard library only. The server listens on this computer by default, checks the
+Host header (against DNS rebinding) and requires a per-run token on every request
+that changes something, so other web pages open in the browser cannot drive it.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+import os
+import secrets
+import sqlite3
+import string
+import subprocess
+import sys
+import threading
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__, db
+from .duplicates import KINDS, find_duplicates, keep_versions
+from .scanner import ScanError, scan
+
+WEB_DIR = Path(__file__).parent / "web"
+STATIC = {
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+}
+SORTS = {
+    "title": "COALESCE(f.title, f.filename) COLLATE NOCASE",
+    "authors": "COALESCE(f.authors, '~') COLLATE NOCASE",
+    "format": "f.format",
+    "size": "f.size",
+    "year": "f.year",
+    "volume": "v.name COLLATE NOCASE",
+    "path": "f.rel_path COLLATE NOCASE",
+}
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+# ------------------------------------------------------------------ data helpers
+
+
+def file_dict(r: sqlite3.Row) -> dict:
+    keys = r.keys()
+    d = {
+        k: r[k]
+        for k in (
+            "id", "volume", "rel_path", "filename", "format", "size", "pages", "title",
+            "authors", "isbn", "publisher", "year", "language", "meta_source", "missing",
+        )
+        if k in keys
+    }
+    if "last_mount" in keys:
+        d["full_path"] = full_path(r)
+    return d
+
+
+def full_path(r: sqlite3.Row) -> str | None:
+    mount = r["last_mount"]
+    if not mount:
+        return None
+    return str(Path(mount) / Path(*r["rel_path"].split("/")))
+
+
+def group_dict(g) -> dict:
+    return {
+        "key": g.key,
+        "title": g.title,
+        "status": g.status,
+        "reasons": [k for k in KINDS if k in g.reasons],
+        "fuzzy_score": g.score,
+        "versions": [
+            {
+                "sha256": c.sha256,
+                "decision": c.decision,
+                "best": file_dict(c.best),
+                "files": [
+                    {"id": f["id"], "volume": f["volume"], "rel_path": f["rel_path"]}
+                    for f in c.files
+                ],
+            }
+            for c in g.contents
+        ],
+    }
+
+
+def summary(conn: sqlite3.Connection) -> dict:
+    vols = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT v.id, v.name, v.volume_uuid, v.last_mount, v.last_scan_at, "
+            "COUNT(f.id) AS files, COALESCE(SUM(CASE WHEN f.missing = 0 THEN f.size END), 0) AS bytes, "
+            "COALESCE(SUM(f.missing), 0) AS missing "
+            "FROM volumes v LEFT JOIN files f ON f.volume_id = v.id GROUP BY v.id ORDER BY v.name"
+        )
+    ]
+    for v in vols:
+        v["online"] = bool(v["last_mount"]) and os.path.isdir(v["last_mount"])
+        v["roots"] = [
+            {"root": r["root"], "folder": str(Path(v["last_mount"]) / Path(*r["root"].split("/"))) if v["last_mount"] else None}
+            for r in conn.execute(
+                "SELECT root, MAX(started_at) s FROM scans WHERE volume_id = ? GROUP BY root ORDER BY root",
+                (v["id"],),
+            )
+        ]
+    tot = conn.execute(
+        "SELECT COUNT(*) n, COUNT(DISTINCT sha256) u, COALESCE(SUM(size), 0) b "
+        "FROM files WHERE missing = 0"
+    ).fetchone()
+    formats = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT format, COUNT(*) n FROM files WHERE missing = 0 GROUP BY format ORDER BY n DESC"
+        )
+    ]
+    groups = find_duplicates(conn)
+    pending = sum(1 for g in groups if g.status == "pending")
+    return {
+        "version": __version__,
+        "volumes": vols,
+        "files": tot["n"],
+        "distinct": tot["u"],
+        "bytes": tot["b"],
+        "formats": formats,
+        "dupe_groups": len(groups),
+        "dupe_pending": pending,
+    }
+
+
+def list_files(conn: sqlite3.Connection, q: dict) -> dict:
+    where = ["f.missing = ?"]
+    params: list = [1 if q.get("missing") == "1" else 0]
+    if q.get("volume"):
+        where.append("v.name = ?")
+        params.append(q["volume"])
+    if q.get("format"):
+        where.append("f.format = ?")
+        params.append(q["format"])
+    if q.get("q"):
+        like = f"%{q['q']}%"
+        where.append("(f.title LIKE ? OR f.authors LIKE ? OR f.filename LIKE ? OR f.isbn = ? OR f.publisher LIKE ?)")
+        params += [like, like, like, q["q"].replace("-", ""), like]
+    sql_where = " AND ".join(where)
+    order = SORTS.get(q.get("sort", "title"), SORTS["title"])
+    direction = "DESC" if q.get("dir") == "desc" else "ASC"
+    limit = max(1, min(int(q.get("limit", 100)), 1000))
+    offset = max(0, int(q.get("offset", 0)))
+    base = f"FROM files f JOIN volumes v ON v.id = f.volume_id WHERE {sql_where}"
+    total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+    rows = conn.execute(
+        f"SELECT f.*, v.name AS volume, v.last_mount, "
+        f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies "
+        f"{base} ORDER BY {order} {direction}, f.id LIMIT ? OFFSET ?",
+        params + [limit, offset],
+    ).fetchall()
+    items = []
+    for r in rows:
+        d = file_dict(r)
+        d["copies"] = r["copies"]
+        items.append(d)
+    return {"total": total, "offset": offset, "limit": limit, "items": items}
+
+
+def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
+    r = conn.execute(
+        "SELECT f.*, v.name AS volume, v.last_mount FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "WHERE f.id = ?",
+        (file_id,),
+    ).fetchone()
+    if not r:
+        raise ApiError(404, "file not found")
+    d = {k: r[k] for k in r.keys() if k not in ("last_mount",)}
+    d["full_path"] = full_path(r)
+    d["copies"] = [
+        {"id": c["id"], "volume": c["volume"], "rel_path": c["rel_path"]}
+        for c in conn.execute(
+            "SELECT f.id, v.name AS volume, f.rel_path FROM files f JOIN volumes v ON v.id = f.volume_id "
+            "WHERE f.sha256 = ? AND f.id != ? AND f.missing = 0",
+            (r["sha256"], r["id"]),
+        )
+    ]
+    return d
+
+
+def browse(path: str | None) -> dict:
+    """List sub-folders so a folder to scan can be picked from the page."""
+    roots: list[str] = []
+    if sys.platform == "win32":
+        roots = [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
+    else:
+        roots = ["/", str(Path.home())]
+        for base in ("/Volumes", "/media", "/mnt", f"/media/{os.environ.get('USER', '')}", f"/run/media/{os.environ.get('USER', '')}"):
+            if os.path.isdir(base):
+                roots += [str(p) for p in sorted(Path(base).iterdir()) if p.is_dir()]
+    if not path:
+        return {"path": None, "parent": None, "dirs": [], "roots": list(dict.fromkeys(roots))}
+    p = Path(path).expanduser()
+    if not p.is_dir():
+        raise ApiError(400, f"not a folder: {path}")
+    p = p.resolve()
+    try:
+        dirs = sorted(
+            (c.name for c in p.iterdir() if c.is_dir() and not c.name.startswith((".", "$"))),
+            key=str.lower,
+        )
+    except OSError as exc:
+        raise ApiError(400, f"cannot read {p}: {exc.strerror or exc}")
+    parent = str(p.parent) if p.parent != p else None
+    return {"path": str(p), "parent": parent, "dirs": dirs, "roots": list(dict.fromkeys(roots))}
+
+
+def open_path(path: str, reveal: bool) -> None:
+    if not os.path.exists(path):
+        raise ApiError(404, "file is not reachable now (is the disk connected?)")
+    if sys.platform == "win32":
+        if reveal:
+            subprocess.Popen(["explorer", "/select,", path])
+        else:
+            os.startfile(path)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", path] if reveal else ["open", path])
+    else:
+        subprocess.Popen(["xdg-open", str(Path(path).parent) if reveal else path])
+
+
+# ------------------------------------------------------------------ scan jobs
+
+
+class ScanJob:
+    """One background scan at a time, with progress the page can poll."""
+
+    def __init__(self, db_path: str | None):
+        self.db_path = db_path
+        self.lock = threading.Lock()
+        self.state: dict = {"running": False}
+
+    def start(self, folder: str, name: str | None) -> dict:
+        with self.lock:
+            if self.state.get("running"):
+                raise ApiError(409, "a scan is already running")
+            self.state = {
+                "running": True, "folder": folder, "name": name, "processed": 0,
+                "counts": {}, "recent": [], "result": None, "error": None,
+            }
+        threading.Thread(target=self._run, args=(folder, name), daemon=True).start()
+        return self.status()
+
+    def status(self) -> dict:
+        with self.lock:
+            return json.loads(json.dumps(self.state))
+
+    def _progress(self, event: str, rel: str) -> None:
+        with self.lock:
+            self.state["processed"] += 1
+            self.state["counts"][event] = self.state["counts"].get(event, 0) + 1
+            if event != "unchanged":
+                self.state["recent"] = (self.state["recent"] + [[event, rel]])[-12:]
+
+    def _run(self, folder: str, name: str | None) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            res = scan(conn, folder, name=name or None, progress=self._progress)
+            result = {
+                "volume": res.volume, "root": res.root, "added": res.added,
+                "updated": res.updated, "moved": res.moved, "missing": res.missing,
+                "unchanged": res.unchanged, "errors": res.errors[:50],
+            }
+            with self.lock:
+                self.state.update(running=False, result=result)
+        except ScanError as exc:
+            with self.lock:
+                self.state.update(running=False, error=str(exc))
+        except Exception as exc:  # report, never kill the server
+            with self.lock:
+                self.state.update(running=False, error=f"{type(exc).__name__}: {exc}")
+        finally:
+            conn.close()
+
+
+# ------------------------------------------------------------------ HTTP
+
+
+class App:
+    def __init__(self, db_path: str | None, allowed_hosts: set[str]):
+        self.db_path = db_path
+        self.token = secrets.token_urlsafe(24)
+        self.allowed_hosts = allowed_hosts
+        self.job = ScanJob(db_path)
+
+    @contextmanager
+    def connect(self):
+        conn = db.connect(self.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    # GET routes
+    def get(self, path: str, q: dict):
+        with self.connect() as conn:
+            if path == "/api/summary":
+                return summary(conn)
+            if path == "/api/files":
+                return list_files(conn, q)
+            if path.startswith("/api/files/"):
+                return file_detail(conn, _int(path.rsplit("/", 1)[1]))
+            if path == "/api/dupes":
+                kinds = tuple(k for k in q.get("kinds", "").split(",") if k in KINDS) or KINDS
+                groups = find_duplicates(
+                    conn,
+                    kinds=kinds,
+                    fuzzy_threshold=float(q.get("threshold", 88)),
+                    volume=q.get("volume") or None,
+                    status=q.get("status") if q.get("status") in ("pending", "decided") else None,
+                )
+                return {"groups": [group_dict(g) for g in groups]}
+        if path == "/api/scan":
+            return self.job.status()
+        if path == "/api/browse":
+            return browse(q.get("path"))
+        raise ApiError(404, "not found")
+
+    # POST routes
+    def post(self, path: str, body: dict):
+        if path == "/api/scan":
+            folder = (body.get("folder") or "").strip()
+            if not folder:
+                raise ApiError(400, "choose a folder to scan")
+            return self.job.start(folder, (body.get("name") or "").strip() or None)
+        if path == "/api/open":
+            with self.connect() as conn:
+                d = file_detail(conn, _int(body.get("id")))
+            if not d["full_path"]:
+                raise ApiError(404, "unknown location")
+            open_path(d["full_path"], reveal=bool(body.get("reveal")))
+            return {"ok": True}
+        shas = [str(s) for s in body.get("shas", [])]
+        if not shas:
+            raise ApiError(400, "no versions given")
+        with self.connect() as conn:
+            if path == "/api/keep":
+                groups = keep_versions(conn, shas)
+                return {"groups": len(groups)}
+            if path == "/api/undecide":
+                return {"cleared": db.clear_decisions(conn, shas)}
+            if path == "/api/not-dupes":
+                db.clear_decisions(conn, shas)
+                return {"pairs": db.add_not_duplicates(conn, shas)}
+        raise ApiError(404, "not found")
+
+
+def _int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ApiError(400, "invalid id")
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"ebookmgr/{__version__}"
+
+        def log_message(self, fmt, *args):  # keep the terminal quiet
+            pass
+
+        def _send(self, status: int, body: bytes, ctype: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status: int, data) -> None:
+            self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _host_ok(self) -> bool:
+            return (self.headers.get("Host") or "").lower() in app.allowed_hosts
+
+        def do_GET(self):
+            if not self._host_ok():
+                return self._send(HTTPStatus.FORBIDDEN, b"forbidden host", "text/plain")
+            url = urlparse(self.path)
+            if url.path in ("/", "/index.html"):
+                html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+                html = html.replace("{{TOKEN}}", app.token).replace("{{VERSION}}", __version__)
+                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+            if url.path in STATIC:
+                name, ctype = STATIC[url.path]
+                return self._send(200, (WEB_DIR / name).read_bytes(), ctype)
+            if url.path.startswith("/api/"):
+                q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+                return self._handle(lambda: app.get(url.path, q))
+            self._send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            if not self._host_ok():
+                return self._send(HTTPStatus.FORBIDDEN, b"forbidden host", "text/plain")
+            if not secrets.compare_digest(self.headers.get("X-Token", ""), app.token):
+                return self._json(403, {"error": "missing or invalid token; reload the page"})
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "invalid JSON"})
+            self._handle(lambda: app.post(urlparse(self.path).path, body))
+
+        def _handle(self, fn) -> None:
+            try:
+                self._json(200, fn())
+            except ApiError as exc:
+                self._json(exc.status, {"error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+
+    return Handler
+
+
+def make_server(db_path: str | None, host: str = "127.0.0.1", port: int = 8765) -> tuple[ThreadingHTTPServer, App]:
+    httpd = None
+    for p in [port] + list(range(port + 1, port + 20)) if port else [0]:
+        try:
+            httpd = ThreadingHTTPServer((host, p), None)  # handler set below
+            break
+        except OSError:
+            continue
+    if httpd is None:
+        raise OSError(f"no free port from {port}")
+    real_port = httpd.server_address[1]
+    hosts = {f"{h}:{real_port}" for h in ("127.0.0.1", "localhost", "[::1]", host)}
+    app = App(db_path, hosts)
+    httpd.RequestHandlerClass = make_handler(app)
+    httpd.daemon_threads = True
+    return httpd, app
+
+
+def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> int:
+    httpd, _app = make_server(db_path, host, port)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/" if host in ("127.0.0.1", "0.0.0.0", "localhost") else f"http://{host}:{httpd.server_address[1]}/"
+    print(f"Ebook Manager UI running at {url}")
+    print(f"Catalog: {db_path or db.default_db_path()}")
+    print("Press Ctrl+C to stop.")
+    if open_browser:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        httpd.server_close()
+    return 0
