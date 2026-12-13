@@ -180,6 +180,7 @@ def _group_dict(i: int, g) -> dict:
         "title": g.title,
         "reasons": sorted(g.reasons),
         "fuzzy_score": g.score,
+        "same_folder_formats": g.same_folder_formats,
         "versions": [
             {
                 "sha256": c.sha256,
@@ -217,6 +218,8 @@ def cmd_dupes(args, conn) -> int:
         if g.score is not None and not g.reasons & {"isbn", "title"}:
             reasons += f" ({g.score:.0f}%)"
         print(f"#{i} {g.title}  [{reasons}]  {g.status}")
+        for folder in g.same_folder_formats:
+            print(f"  note: several formats side by side in {folder} (often intentional)")
         for v, c in enumerate(g.contents, 1):
             b = c.best
             label = f"version {v}" if len(g.contents) > 1 else "identical copies"

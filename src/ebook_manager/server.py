@@ -80,6 +80,7 @@ def group_dict(g) -> dict:
         "status": g.status,
         "reasons": [k for k in KINDS if k in g.reasons],
         "fuzzy_score": g.score,
+        "same_folder_formats": g.same_folder_formats,
         "versions": [
             {
                 "sha256": c.sha256,

@@ -205,7 +205,8 @@ async function loadDupes() {
 function renderGroup(g) {
   const single = g.versions.length === 1;
   const differs = FIELDS.map(([, get]) => new Set(g.versions.map(v => String(get(v) ?? ""))).size > 1);
-  const card = h("article", { class: "group" });
+  const sameFolder = g.same_folder_formats || [];
+  const card = h("article", { class: "group" + (sameFolder.length ? " same-folder" : "") });
   const versions = g.versions.map((v, i) => {
     const checked = v.decision === "keep" || (single && !v.decision);
     const box = h("input", { type: "checkbox", checked, value: v.sha256 });
@@ -250,7 +251,12 @@ function renderGroup(g) {
     h("header", {},
       h("h3", {}, g.title),
       ...g.reasons.map(r => h("span", { class: "badge muted" }, REASON_LABEL[r] + (r === "fuzzy" && g.fuzzy_score && g.reasons.length === 1 ? ` ${Math.round(g.fuzzy_score)}%` : ""))),
+      sameFolder.length ? h("span", { class: "badge info" }, "formats side by side") : null,
       g.status === "decided" ? h("span", { class: "badge keep" }, "decided") : null),
+    sameFolder.length ? h("div", { class: "notice" },
+      h("b", {}, "Note: "),
+      "this book is in several formats in the same folder, which is often intentional. ",
+      h("span", { class: "sub" }, sameFolder.join(" · "))) : null,
     h("div", { class: "versions" }, versions),
     h("footer", {},
       single ? null : h("button", { class: "danger", onclick: () => act("/api/not-dupes", allShas, "Marked as different books.") }, "Not duplicates"),
