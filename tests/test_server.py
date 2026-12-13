@@ -174,3 +174,28 @@ def test_server_does_not_share_its_port(tmp_path):
             srv.LocalHTTPServer(("127.0.0.1", first.server_address[1]), None)
     finally:
         first.server_close()
+
+
+def test_category_endpoints(server):
+    base, app, _ = server
+    _, files = call(base, "/api/files?q=dune")
+    ids = [f["id"] for f in files["items"]]
+    status, _ = call(base, "/api/category/set", {"file_ids": ids, "category": "Literature/Science Fiction"}, token=app.token)
+    assert status == 200
+    _, files = call(base, "/api/files?category=Literature")  # includes sub-categories
+    assert files["total"] == 2 and files["items"][0]["category_source"] == "manual"
+    _, summary = call(base, "/api/categories")
+    assert summary["uncategorized"] == 0 and summary["by_source"]["manual"] == 2
+    assert call(base, "/api/category/set", {"file_ids": ids, "category": ""}, token=app.token)[0] == 400
+    call(base, "/api/category/clear", {"file_ids": ids}, token=app.token)
+    assert call(base, "/api/files?category=__none__")[1]["total"] == 2
+    call(base, "/api/rules/add", {"keyword": "dune", "category": "Literature/Science Fiction"}, token=app.token)
+    assert any(r["keyword"] == "dune" for r in call(base, "/api/rules")[1]["rules"])
+    status, st = call(base, "/api/categorize", {}, token=app.token)
+    import time
+    for _ in range(50):
+        st = call(base, "/api/job")[1]
+        if not st["running"]:
+            break
+        time.sleep(0.1)
+    assert st["kind"] == "categorize" and st["result"]["keyword"] == 2

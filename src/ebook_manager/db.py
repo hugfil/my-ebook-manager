@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS files (
     year          INTEGER,
     language      TEXT,
     pages         INTEGER,
+    subjects      TEXT,                      -- '; ' separated genres/keywords from the file
+    meta_version  INTEGER NOT NULL DEFAULT 0, -- metadata.META_VERSION used to extract
     meta_source   TEXT,                      -- 'embedded', 'filename' or NULL
     meta_error    TEXT,
     first_seen    TEXT NOT NULL,
@@ -71,6 +73,46 @@ CREATE TABLE IF NOT EXISTS not_duplicates (
     CHECK (sha_a < sha_b)
 );
 
+-- Category tree, e.g. "Development/Java". Editable; seeded with defaults once.
+CREATE TABLE IF NOT EXISTS categories (
+    path          TEXT PRIMARY KEY
+);
+
+-- Keyword rules: a keyword found in subjects, folders, title or publisher
+-- suggests a category. Editable; seeded with defaults once.
+CREATE TABLE IF NOT EXISTS category_rules (
+    id            INTEGER PRIMARY KEY,
+    keyword       TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    priority      INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (keyword, category)
+);
+
+-- Category of each content (by hash, so identical copies share it).
+CREATE TABLE IF NOT EXISTS book_categories (
+    sha256        TEXT PRIMARY KEY,
+    category      TEXT NOT NULL,
+    source        TEXT NOT NULL CHECK (source IN ('manual', 'embedded', 'online', 'folder', 'keyword')),
+    detail        TEXT,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_book_categories_category ON book_categories(category);
+
+-- Cached answers of online lookups (only ISBN or title+author is sent).
+CREATE TABLE IF NOT EXISTS online_lookups (
+    sha256        TEXT PRIMARY KEY,
+    query         TEXT NOT NULL,
+    provider      TEXT,
+    status        TEXT NOT NULL,             -- 'found' | 'not_found' | 'error'
+    data          TEXT,                      -- JSON: subjects, publisher, year, pages, language
+    fetched_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key           TEXT PRIMARY KEY,
+    value         TEXT
+);
+
 -- The user's choice for each version (content) inside a duplicate group.
 CREATE TABLE IF NOT EXISTS decisions (
     sha256        TEXT PRIMARY KEY,
@@ -98,16 +140,50 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    _add_missing_columns(conn)
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Catalog {db_path} was created by a newer version (schema {version})."
         )
-    if version < SCHEMA_VERSION:  # new tables are created above; nothing to migrate yet
+    if version < SCHEMA_VERSION:  # new tables/columns are created above
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
+    if get_setting(conn, "categories_seeded") is None:
+        from .categories import seed_defaults
+
+        seed_defaults(conn)
+        set_setting(conn, "categories_seeded", now_iso())
     return conn
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    """Columns added after schema v1 (CREATE TABLE IF NOT EXISTS does not add them)."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files'"
+    ).fetchone()
+    if not exists:
+        return
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
+    if "subjects" not in cols:
+        conn.execute("ALTER TABLE files ADD COLUMN subjects TEXT")
+    if "meta_version" not in cols:
+        conn.execute("ALTER TABLE files ADD COLUMN meta_version INTEGER NOT NULL DEFAULT 0")
+
+
+def get_setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+    conn.commit()
 
 
 def get_volume(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:

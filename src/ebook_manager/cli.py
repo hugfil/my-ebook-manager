@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, db
+from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
 from .scanner import ScanError, scan
@@ -35,6 +36,8 @@ def _file_line(r, indent: str = "  ") -> str:
         bits.append(f"ISBN {r['isbn']}")
     if r["language"]:
         bits.append(r["language"])
+    if "category" in r.keys() and r["category"]:
+        bits.append(f"[{r['category']}]")
     return f"{indent}[{r['id']}] {r['volume']}:/{r['rel_path']}\n{indent}     " + " | ".join(bits)
 
 
@@ -119,7 +122,8 @@ def cmd_stats(args, conn) -> int:
 
 def _select_files(conn, args):
     sql = (
-        "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id WHERE 1=1"
+        "SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source FROM files f "
+        "JOIN volumes v ON v.id = f.volume_id LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE 1=1"
     )
     params: list = []
     if not getattr(args, "missing", False):
@@ -132,6 +136,11 @@ def _select_files(conn, args):
     if getattr(args, "format", None):
         sql += " AND f.format = ?"
         params.append(args.format.lower().lstrip("."))
+    if getattr(args, "uncategorized", False):
+        sql += " AND bc.category IS NULL"
+    elif getattr(args, "category", None):
+        sql += " AND (bc.category = ? OR bc.category LIKE ? ESCAPE '\\')"
+        params += [args.category, cats._like_prefix(args.category)]
     if getattr(args, "search", None):
         sql += " AND (f.title LIKE ? OR f.authors LIKE ? OR f.filename LIKE ? OR f.isbn = ?)"
         like = f"%{args.search}%"
@@ -152,7 +161,9 @@ def cmd_list(args, conn) -> int:
 
 def cmd_show(args, conn) -> int:
     r = conn.execute(
-        "SELECT f.*, v.name AS volume, v.last_mount FROM files f JOIN volumes v ON v.id = f.volume_id WHERE f.id = ?",
+        "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        "bc.detail AS category_detail FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.id = ?",
         (args.file_id,),
     ).fetchone()
     if not r:
@@ -298,16 +309,121 @@ def cmd_ui(args, conn) -> int:
     return serve(args.db, host=args.host, port=args.port, open_browser=not args.no_browser)
 
 
+def cmd_categorize(args, conn) -> int:
+    c = cats.categorize(conn, recompute=args.recompute)
+    print(
+        f"From file subjects {c['embedded']}, online data {c['online']}, folders {c['folder']}, "
+        f"title keywords {c['keyword']}; kept {c['kept']}; set by you {c['manual']}; "
+        f"still uncategorized {c['uncategorized']}."
+    )
+    if c["kept"]:
+        print("Use --recompute to recalculate automatic categories that already exist.")
+    return 0
+
+
+def cmd_lookup(args, conn) -> int:
+    from .online import candidates, run_lookup
+
+    scope = "all" if args.all else "uncategorized"
+    todo = candidates(conn, scope, args.refresh)
+    if args.limit:
+        todo = todo[: args.limit]
+    if not todo:
+        print("Nothing to look up.")
+        return 0
+    print(f"Looking up {len(todo)} book(s) on Open Library / Google Books.")
+    print("Only the ISBN, or the title and author, is sent. Ctrl+C stops (results so far are kept).")
+
+    def progress(status: str, label: str) -> None:
+        if not args.quiet:
+            print(f"  {status:9} {label}", file=sys.stderr)
+
+    try:
+        c = run_lookup(conn, scope=scope, refresh=args.refresh, limit=args.limit, progress=progress)
+    except KeyboardInterrupt:
+        print("Stopped.")
+        return 130
+    print(f"Found {c['found']}, not found {c['not_found']}, errors {c['errors']}; "
+          f"{c['filled']} empty field(s) filled.")
+    if c.get("stopped"):
+        print(c["stopped"], file=sys.stderr)
+        return 1
+    return 0
+
+
+def _file_shas(conn, ids):
+    shas = _shas_for(conn, ids)
+    if shas is None:
+        raise SystemExit(1)
+    return shas
+
+
+def cmd_category(args, conn) -> int:
+    try:
+        if args.action == "list":
+            for c in cats.list_categories(conn):
+                depth = c["path"].count("/")
+                name = c["path"].rsplit("/", 1)[-1]
+                extra = "  (not in list)" if c.get("unlisted") else ""
+                print(f"{'  ' * depth}{name}  {c['books']}{extra}")
+            n = conn.execute(
+                "SELECT COUNT(DISTINCT f.sha256) FROM files f LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
+                "WHERE f.missing = 0 AND bc.sha256 IS NULL"
+            ).fetchone()[0]
+            print(f"Uncategorized  {n}")
+        elif args.action == "set":
+            n = cats.set_manual(conn, _file_shas(conn, args.file_ids), args.category)
+            print(f'{n} book(s) set to "{cats.clean_category(args.category)}".')
+        elif args.action == "clear":
+            n = cats.clear_manual(conn, _file_shas(conn, args.file_ids))
+            print(f"Cleared {n} manual choice(s); automatic suggestions recalculated.")
+        elif args.action == "add":
+            print(f"Added {cats.add_category(conn, args.path)}")
+        elif args.action == "rename":
+            n = cats.rename_category(conn, args.old, args.new)
+            print(f"Renamed; {n} book(s) moved.")
+        elif args.action == "remove":
+            n = cats.remove_category(conn, args.path)
+            print(f"Removed; {n} book(s) are now uncategorized.")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_rules(args, conn) -> int:
+    try:
+        if args.action == "list":
+            for r in cats.list_rules(conn):
+                if args.category and not (r["category"] == args.category or r["category"].startswith(args.category + "/")):
+                    continue
+                print(f"[{r['id']}] {r['keyword']!r} -> {r['category']}")
+        elif args.action == "add":
+            cats.add_rule(conn, args.keyword, args.category)
+            print("Rule added. Run `ebookmgr categorize --recompute` to apply it to existing books.")
+        elif args.action == "remove":
+            print(f"Removed {cats.remove_rule(conn, args.rule_id)} rule(s).")
+        elif args.action == "reset":
+            cats.reset_rules(conn)
+            print("Rules reset to the defaults.")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 EXPORT_COLUMNS = [
     "id", "volume", "rel_path", "filename", "format", "size", "pages", "sha256",
     "title", "authors", "isbn", "publisher", "year", "language", "meta_source",
-    "meta_error", "first_seen", "last_seen", "missing",
+    "subjects", "category", "category_source", "meta_error", "first_seen", "last_seen", "missing",
 ]
 
 
 def cmd_export(args, conn) -> int:
     rows = conn.execute(
-        "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id ORDER BY v.name, f.rel_path"
+        "SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source FROM files f "
+        "JOIN volumes v ON v.id = f.volume_id LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
+        "ORDER BY v.name, f.rel_path"
     ).fetchall()
     out_path = Path(args.output)
     if out_path.suffix.lower() == ".json":
@@ -359,6 +475,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--volume")
     s.add_argument("--format")
     s.add_argument("--missing", action="store_true", help="show files no longer found")
+    s.add_argument("--category", help="only this category (and its sub-categories)")
+    s.add_argument("--uncategorized", action="store_true", help="only books without a category")
     s.add_argument("--limit", type=int, default=200, help="0 = no limit")
     s.set_defaults(func=cmd_list)
 
@@ -395,6 +513,46 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("not-dupes", help="mark files as different books so they are never grouped")
     s.add_argument("file_ids", type=int, nargs="+")
     s.set_defaults(func=cmd_not_dupes)
+
+    s = sub.add_parser("categorize", help="suggest categories from file subjects, folders and title keywords")
+    s.add_argument("--recompute", action="store_true", help="recalculate automatic categories too (manual ones are kept)")
+    s.set_defaults(func=cmd_categorize)
+
+    s = sub.add_parser("lookup", help="look books up online (Open Library, Google Books) to categorize them and fill missing data")
+    s.add_argument("--all", action="store_true", help="every book not looked up yet (default: only uncategorized or weakly categorized)")
+    s.add_argument("--refresh", action="store_true", help="look up again books already looked up")
+    s.add_argument("--limit", type=int, help="at most this many books")
+    s.add_argument("--quiet", "-q", action="store_true")
+    s.set_defaults(func=cmd_lookup)
+
+    s = sub.add_parser("category", help="list, set or edit categories")
+    csub = s.add_subparsers(dest="action", required=True)
+    csub.add_parser("list", help="category tree with book counts")
+    c = csub.add_parser("set", help="set the category of these files' books (manual: never changed automatically)")
+    c.add_argument("category")
+    c.add_argument("file_ids", type=int, nargs="+")
+    c = csub.add_parser("clear", help="forget manual choices for these files and suggest again")
+    c.add_argument("file_ids", type=int, nargs="+")
+    c = csub.add_parser("add", help='add a category, e.g. "Development/Rust"')
+    c.add_argument("path")
+    c = csub.add_parser("rename", help="rename a category and its sub-categories")
+    c.add_argument("old")
+    c.add_argument("new")
+    c = csub.add_parser("remove", help="remove a category; its books become uncategorized")
+    c.add_argument("path")
+    s.set_defaults(func=cmd_category)
+
+    s = sub.add_parser("rules", help="keyword rules used to suggest categories")
+    rsub = s.add_subparsers(dest="action", required=True)
+    r = rsub.add_parser("list")
+    r.add_argument("--category")
+    r = rsub.add_parser("add", help='e.g. ebookmgr rules add "spring boot" Development/Java')
+    r.add_argument("keyword")
+    r.add_argument("category")
+    r = rsub.add_parser("remove")
+    r.add_argument("rule_id", type=int)
+    rsub.add_parser("reset", help="restore the default rules")
+    s.set_defaults(func=cmd_rules, category=None)
 
     s = sub.add_parser("export", help="export the catalog to .csv or .json")
     s.add_argument("output")

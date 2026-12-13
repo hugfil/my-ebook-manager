@@ -55,6 +55,10 @@ internet connection is needed. Stop it with `Ctrl+C`.
   **Save choice**; the others are marked *discard*. **Not duplicates** separates
   books that only look alike. Decisions are stored in the catalog and can be
   reviewed or reset under *Decided*. Nothing is moved or deleted.
+- **Categories**: see how many books are categorized, suggest categories,
+  look books up online (optional), and edit the category list and the keyword
+  rules. In the Library, filter by category, tick books and set a category for
+  all of them at once, or change one book's category in its details panel.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress, and
   rescan folders of drives that are connected.
 
@@ -96,6 +100,59 @@ ebookmgr undecide 12             # clear the decision for file 12's group
 
 ebookmgr export catalog.csv      # or catalog.json (CSV opens in Excel)
 ```
+
+### Categories
+
+Every book gets at most one category from a hierarchical list
+(`Literature/Science Fiction`, `Development/Java`, `Music/Scores`, ...), which
+will be used to lay out the folders on the external disk. Identical copies
+share their category. Suggestions come from, in this order:
+
+1. **Subjects inside the file**: EPUB `dc:subject`, PDF keywords/subject,
+   MOBI/AZW3 subject, FB2 genre.
+2. **Online lookup** (optional, only when you run it): subjects from Open
+   Library or Google Books.
+3. **Folder names**, e.g. `Programacao/Java` (generic names like `ebooks` or
+   `Downloads` are ignored).
+4. **Keywords in the title** or publisher.
+
+Keyword rules (English and Portuguese) map words such as `spring boot`,
+`poesia` or `machine learning` to a category; when several match, the most
+specific wins. Both the category list and the rules can be edited. A category
+you set yourself is **never** changed automatically.
+
+```bash
+ebookmgr categorize                    # suggest categories (also runs after every scan)
+ebookmgr categorize --recompute        # recalculate automatic ones after changing rules
+ebookmgr category list                 # tree with book counts
+ebookmgr category set "Development/Java" 12 57   # by file id; stays as you set it
+ebookmgr category clear 12             # back to the automatic suggestion
+ebookmgr category add "Development/Rust"
+ebookmgr category rename "Development" "Programming"
+ebookmgr category remove "Comics & Graphic Novels"
+ebookmgr rules list --category Development/Java
+ebookmgr rules add "spring boot" "Development/Java"
+ebookmgr rules remove 42
+ebookmgr list --category Literature    # includes sub-categories
+ebookmgr list --uncategorized
+```
+
+#### Online lookup (optional)
+
+```bash
+ebookmgr lookup                 # uncategorized or weakly categorized books
+ebookmgr lookup --all           # every book not looked up yet
+ebookmgr lookup --limit 50
+```
+
+Only the **ISBN**, or the **title and first author** when there is no ISBN,
+is sent to Open Library and, if needed, Google Books. File names, folders and
+files never leave your computer. Answers are cached in the catalog, so each
+book is looked up once (`--refresh` to ask again). Besides subjects, the answer
+fills fields that are empty locally (publisher, year, pages, language); data
+read from the files is never overwritten. Results from a title search are only
+used when the title really matches. Google Books has a small anonymous daily
+quota; set `EBOOKMGR_GOOGLE_API_KEY` to use your own key.
 
 ### Where the catalog lives
 
@@ -150,7 +207,9 @@ When a file has no embedded title/author, the filename is parsed
 - [x] **Local UI.** Library, duplicates and scanning in the browser
   (`ebookmgr ui`), running only on this computer.
 - [ ] Rename and consolidation previews in the UI.
-- [ ] Later: optional metadata enrichment and cover thumbnails.
+- [x] **Categories** from file subjects, folders, keywords and optional online
+  lookup, with manual and bulk editing.
+- [ ] Later: cover thumbnails.
 
 ## Development
 
