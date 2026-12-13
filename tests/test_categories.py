@@ -37,7 +37,7 @@ def rules():
 def test_most_specific_rule_wins():
     assert cats.match_rules("Programming in Java", rules()).category == "Development/Java"
     assert cats.match_rules("COMPUTERS / Programming Languages / C#", rules()).category == "Development/.NET"
-    assert cats.match_rules("Science-Fiction & Fantasy", rules()).category == "Literature/Science Fiction"
+    assert cats.match_rules("Ficção científica", rules()).category == "Literature/Science Fiction"
     assert cats.match_rules("Science fiction", rules()).category == "Literature/Science Fiction"
     assert cats.match_rules("FICTION / Fantasy / Epic", rules()).category == "Literature/Fantasy"
     assert cats.best_match(["Fiction", "Science fiction"], rules())[0].category == "Literature/Science Fiction"
@@ -189,9 +189,3 @@ def test_lookup_network_errors_are_not_cached(conn, tmp_path):
     c = run_lookup(conn, fetch=broken, delay=0)
     assert c["errors"] == 1
     assert run_lookup(conn, fetch=fake_fetch({}, []), delay=0)["total"] == 1  # retried next time
-
-
-
-def test_default_rules_are_english_only():
-    for word in ("poesia", "programacao", "musica", "literatura", "ficcao"):
-        assert all(word not in kws for kws in cats.DEFAULT_RULES.values())

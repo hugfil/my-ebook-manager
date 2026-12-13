@@ -112,12 +112,12 @@ share their category. Suggestions come from, in this order:
    MOBI/AZW3 subject, FB2 genre.
 2. **Online lookup** (optional, only when you run it): subjects from Open
    Library or Google Books.
-3. **Folder names**, e.g. `Programming/Java` (generic names like `ebooks` or
+3. **Folder names**, e.g. `Programacao/Java` (generic names like `ebooks` or
    `Downloads` are ignored).
 4. **Keywords in the title** or publisher.
 
-Keyword rules (English only) map words such as `spring boot`,
-`poetry` or `machine learning` to a category; when several match, the most
+Keyword rules (English and Portuguese) map words such as `spring boot`,
+`poesia` or `machine learning` to a category; when several match, the most
 specific wins. Both the category list and the rules can be edited. A category
 you set yourself is **never** changed automatically.
 
