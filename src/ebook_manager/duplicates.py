@@ -19,7 +19,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from rapidfuzz import fuzz, process
+from rapidfuzz import fuzz
 
 from .db import not_duplicate_pairs
 from .normalize import author_surname, book_key, normalize_title
@@ -130,14 +130,13 @@ def find_duplicates(
         for items in blocks.values():
             if len(items) < 2:
                 continue
-            titles = [t for _, t in items]
-            matrix = process.cdist(
-                titles, titles, scorer=fuzz.token_sort_ratio, score_cutoff=fuzzy_threshold
-            )
             for i in range(len(items)):
                 for j in range(i + 1, len(items)):
-                    if matrix[i][j] >= fuzzy_threshold:
-                        link(items[i][0], items[j][0], "fuzzy", float(matrix[i][j]))
+                    score = fuzz.token_sort_ratio(
+                        items[i][1], items[j][1], score_cutoff=fuzzy_threshold
+                    )
+                    if score:
+                        link(items[i][0], items[j][0], "fuzzy", float(score))
 
     uf = _UnionFind()
     for a, b in edges:
