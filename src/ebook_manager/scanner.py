@@ -1,0 +1,244 @@
+"""Scan a folder (or a whole disk) and record every ebook in the catalog.
+
+Rescanning is incremental:
+  * files whose path, size and mtime are unchanged are not re-read;
+  * changed files are re-hashed and their metadata re-extracted;
+  * a file that disappeared from one path and appeared at another with the same
+    hash is recorded as moved (its history is kept);
+  * files no longer found are flagged ``missing`` (never deleted from the catalog).
+
+Only the scanned subtree is reconciled, so scanning ``D:/Books/Fiction`` never
+marks files elsewhere on ``D:`` as missing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable
+
+from . import db
+from .metadata import DEFAULT_EXTENSIONS, FORMATS, extract
+from .volume import mount_point, relative_to_mount, volume_id
+
+SKIP_DIRS = {
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    ".Trashes",
+    ".Spotlight-V100",
+    ".fseventsd",
+    ".Trash",
+    "lost+found",
+    "__MACOSX",
+}
+
+COMMIT_EVERY = 100
+
+
+class ScanError(Exception):
+    pass
+
+
+@dataclass
+class ScanResult:
+    volume: str
+    root: str
+    added: int = 0
+    updated: int = 0
+    moved: int = 0
+    missing: int = 0
+    unchanged: int = 0
+    errors: list[tuple[str, str]] = field(default_factory=list)
+
+
+def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while block := fh.read(chunk):
+            h.update(block)
+    return h.hexdigest()
+
+
+def iter_ebooks(root: Path, extensions: Iterable[str]) -> Iterable[Path]:
+    exts = {e.lower() if e.startswith(".") else "." + e.lower() for e in extensions}
+    for dirpath, dirnames, filenames in os.walk(root, onerror=None):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        for name in sorted(filenames):
+            if name.startswith("._"):  # macOS resource-fork companions
+                continue
+            if os.path.splitext(name)[1].lower() in exts:
+                yield Path(dirpath) / name
+
+
+def resolve_volume(
+    conn: sqlite3.Connection, name: str | None, vid: str | None, mount: Path
+) -> sqlite3.Row:
+    if name:
+        vol = db.get_volume(conn, name)
+        if vol is None:
+            return db.create_volume(conn, name, vid, str(mount))
+        if vol["volume_uuid"] and vid and vol["volume_uuid"] != vid:
+            raise ScanError(
+                f'Volume "{name}" was recorded with id {vol["volume_uuid"]}, but this disk '
+                f"has id {vid}. Use a different --name if this is another disk."
+            )
+        return vol
+    if vid:
+        matches = db.get_volume_by_uuid(conn, vid)
+        if len(matches) == 1:
+            return matches[0]
+    raise ScanError(
+        "This disk is not in the catalog yet (or cannot be identified). "
+        'Give it a name with --name "My external disk".'
+    )
+
+
+def scan(
+    conn: sqlite3.Connection,
+    folder: str | os.PathLike,
+    name: str | None = None,
+    extensions: Iterable[str] = DEFAULT_EXTENSIONS,
+    pdf_text_pages: int = 3,
+    progress: Callable[[str, str], None] | None = None,
+) -> ScanResult:
+    root = Path(folder).expanduser().resolve()
+    if not root.is_dir():
+        raise ScanError(f"Not a folder: {root}")
+    mount = mount_point(root)
+    rel_root = relative_to_mount(root, mount)
+    vid = volume_id(mount)
+    vol = resolve_volume(conn, name, vid, mount)
+    vol_id = vol["id"]
+    conn.execute(
+        "UPDATE volumes SET last_mount = ?, volume_uuid = COALESCE(volume_uuid, ?) WHERE id = ?",
+        (str(mount), vid, vol_id),
+    )
+
+    started = db.now_iso()
+    scan_id = conn.execute(
+        "INSERT INTO scans (volume_id, root, started_at) VALUES (?, ?, ?)",
+        (vol_id, rel_root, started),
+    ).lastrowid
+    conn.commit()
+
+    prefix = rel_root + "/" if rel_root else ""
+    existing = {
+        r["rel_path"]: r
+        for r in conn.execute(
+            "SELECT id, rel_path, size, mtime, sha256, missing FROM files "
+            "WHERE volume_id = ? AND (? = '' OR substr(rel_path, 1, ?) = ?)",
+            (vol_id, prefix, len(prefix), prefix),
+        )
+    }
+    result = ScanResult(volume=vol["name"], root=rel_root or "/")
+    seen: set[str] = set()
+    added_ids: dict[str, list[int]] = {}  # sha256 -> new row ids, for move detection
+    pending = 0
+
+    def note(event: str, rel: str) -> None:
+        if progress:
+            progress(event, rel)
+
+    for path in iter_ebooks(root, extensions):
+        rel = relative_to_mount(path, mount)
+        seen.add(rel)
+        try:
+            st = path.stat()
+            old = existing.get(rel)
+            now = db.now_iso()
+            if old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and not old["missing"]:
+                conn.execute("UPDATE files SET last_seen = ? WHERE id = ?", (now, old["id"]))
+                result.unchanged += 1
+                note("unchanged", rel)
+            else:
+                digest = sha256_file(path)
+                meta = extract(path, pdf_text_pages=pdf_text_pages)
+                values = dict(
+                    filename=path.name,
+                    ext=path.suffix.lower(),
+                    format=FORMATS.get(path.suffix.lower(), path.suffix.lower().lstrip(".")),
+                    size=st.st_size,
+                    mtime=st.st_mtime,
+                    ctime=getattr(st, "st_birthtime", st.st_ctime),
+                    sha256=digest,
+                    title=meta.title,
+                    authors="; ".join(meta.authors) or None,
+                    isbn=meta.isbn,
+                    publisher=meta.publisher,
+                    year=meta.year,
+                    language=meta.language,
+                    pages=meta.pages,
+                    meta_source=meta.source,
+                    meta_error=meta.error,
+                    last_seen=now,
+                )
+                if old:
+                    sets = ", ".join(f"{k} = :{k}" for k in values)
+                    conn.execute(
+                        f"UPDATE files SET {sets}, missing = 0 WHERE id = :id",
+                        {**values, "id": old["id"]},
+                    )
+                    result.updated += 1
+                    note("updated", rel)
+                else:
+                    values.update(volume_id=vol_id, rel_path=rel, first_seen=now)
+                    cols = ", ".join(values)
+                    marks = ", ".join(f":{k}" for k in values)
+                    new_id = conn.execute(
+                        f"INSERT INTO files ({cols}) VALUES ({marks})", values
+                    ).lastrowid
+                    added_ids.setdefault(digest, []).append(new_id)
+                    result.added += 1
+                    note("added", rel)
+        except OSError as exc:
+            result.errors.append((rel, f"{type(exc).__name__}: {exc}"))
+            note("error", rel)
+        pending += 1
+        if pending >= COMMIT_EVERY:
+            conn.commit()
+            pending = 0
+
+    # Reconcile files that vanished from their old path.
+    for rel, old in existing.items():
+        if rel in seen or old["missing"]:
+            continue
+        new_rows = added_ids.get(old["sha256"])
+        if new_rows:
+            # Same content showed up at a new path: it was moved or renamed.
+            new_id = new_rows.pop(0)
+            new = conn.execute("SELECT * FROM files WHERE id = ?", (new_id,)).fetchone()
+            conn.execute("DELETE FROM files WHERE id = ?", (new_id,))
+            conn.execute(
+                "UPDATE files SET rel_path = ?, filename = ?, mtime = ?, last_seen = ?, missing = 0 "
+                "WHERE id = ?",
+                (new["rel_path"], new["filename"], new["mtime"], new["last_seen"], old["id"]),
+            )
+            result.added -= 1
+            result.moved += 1
+            note("moved", new["rel_path"])
+        else:
+            conn.execute("UPDATE files SET missing = 1 WHERE id = ?", (old["id"],))
+            result.missing += 1
+            note("missing", rel)
+
+    finished = db.now_iso()
+    conn.execute(
+        "UPDATE scans SET finished_at = ?, added = ?, updated = ?, moved = ?, missing = ?, "
+        "unchanged = ?, errors = ? WHERE id = ?",
+        (
+            finished,
+            result.added,
+            result.updated,
+            result.moved,
+            result.missing,
+            result.unchanged,
+            len(result.errors),
+            scan_id,
+        ),
+    )
+    conn.execute("UPDATE volumes SET last_scan_at = ? WHERE id = ?", (finished, vol_id))
+    conn.commit()
+    return result

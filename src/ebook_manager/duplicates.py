@@ -1,0 +1,173 @@
+"""Find groups of files that are probably the same book.
+
+Files are first grouped by content (SHA-256). Distinct contents are then linked
+when they look like the same book:
+
+  exact  - byte-identical copies (same SHA-256)
+  isbn   - same ISBN
+  title  - same normalised title and same author surnames
+  fuzzy  - similar title (rapidfuzz) by the same first-author surname
+
+Links are merged into groups. Nothing is decided automatically: different
+contents in a group may be different editions, formats or scans, and the user
+chooses. Pairs the user marked as "not duplicates" are never linked.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from rapidfuzz import fuzz
+
+from .db import not_duplicate_pairs
+from .normalize import author_surname, book_key, normalize_title
+
+KINDS = ("exact", "isbn", "title", "fuzzy")
+
+
+@dataclass
+class Content:
+    sha256: str
+    files: list[sqlite3.Row]
+
+    @property
+    def best(self) -> sqlite3.Row:
+        # prefer a copy whose metadata came from inside the file
+        return sorted(self.files, key=lambda r: (r["meta_source"] != "embedded", r["id"]))[0]
+
+
+@dataclass
+class DuplicateGroup:
+    contents: list[Content]
+    reasons: set[str] = field(default_factory=set)
+    score: float | None = None  # lowest fuzzy score that linked this group
+
+    @property
+    def files(self) -> list[sqlite3.Row]:
+        return [f for c in self.contents for f in c.files]
+
+    @property
+    def title(self) -> str:
+        best = self.contents[0].best
+        return best["title"] or best["filename"]
+
+
+class _UnionFind:
+    def __init__(self) -> None:
+        self.parent: dict[str, str] = {}
+
+    def find(self, x: str) -> str:
+        self.parent.setdefault(x, x)
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+
+    def union(self, a: str, b: str) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.parent[rb] = ra
+
+
+def find_duplicates(
+    conn: sqlite3.Connection,
+    kinds: tuple[str, ...] = KINDS,
+    fuzzy_threshold: float = 88.0,
+    volume: str | None = None,
+) -> list[DuplicateGroup]:
+    sql = (
+        "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "WHERE f.missing = 0 ORDER BY f.id"
+    )
+    by_sha: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in conn.execute(sql):
+        by_sha[row["sha256"]].append(row)
+    contents = {sha: Content(sha, rows) for sha, rows in by_sha.items()}
+    ignored = not_duplicate_pairs(conn)
+
+    edges: dict[tuple[str, str], set[str]] = defaultdict(set)
+    scores: dict[tuple[str, str], float] = {}
+
+    def link(a: str, b: str, kind: str, score: float | None = None) -> None:
+        if a == b:
+            return
+        pair = (a, b) if a < b else (b, a)
+        if pair in ignored:
+            return
+        edges[pair].add(kind)
+        if score is not None:
+            scores[pair] = min(score, scores.get(pair, 100.0))
+
+    def link_buckets(buckets: dict[str, list[str]], kind: str) -> None:
+        for shas in buckets.values():
+            for other in shas[1:]:
+                link(shas[0], other, kind)
+
+    if "isbn" in kinds:
+        buckets: dict[str, list[str]] = defaultdict(list)
+        for c in contents.values():
+            if c.best["isbn"]:
+                buckets[c.best["isbn"]].append(c.sha256)
+        link_buckets(buckets, "isbn")
+
+    if "title" in kinds:
+        buckets = defaultdict(list)
+        for c in contents.values():
+            key = book_key(c.best["title"], c.best["authors"])
+            if key and not key.endswith("|"):  # require at least one author
+                buckets[key].append(c.sha256)
+        link_buckets(buckets, "title")
+
+    if "fuzzy" in kinds:
+        blocks: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for c in contents.values():
+            surname = author_surname(c.best["authors"])
+            title = normalize_title(c.best["title"])
+            if surname and len(title) >= 3:
+                blocks[surname].append((c.sha256, title))
+        for items in blocks.values():
+            if len(items) < 2:
+                continue
+            for i in range(len(items)):
+                for j in range(i + 1, len(items)):
+                    score = fuzz.token_sort_ratio(
+                        items[i][1], items[j][1], score_cutoff=fuzzy_threshold
+                    )
+                    if score:
+                        link(items[i][0], items[j][0], "fuzzy", float(score))
+
+    uf = _UnionFind()
+    for a, b in edges:
+        uf.union(a, b)
+    members: dict[str, list[str]] = defaultdict(list)
+    for sha in contents:
+        if sha in uf.parent:
+            members[uf.find(sha)].append(sha)
+
+    groups: list[DuplicateGroup] = []
+    for shas in members.values():
+        group = DuplicateGroup([contents[s] for s in shas])
+        shaset = set(shas)
+        for (a, b), ks in edges.items():
+            if a in shaset:
+                group.reasons |= ks
+                if (a, b) in scores:
+                    group.score = min(scores[(a, b)], group.score or 100.0)
+        groups.append(group)
+    # contents that are only linked to themselves: plain byte-identical copies
+    if "exact" in kinds:
+        for sha, c in contents.items():
+            if sha not in uf.parent and len(c.files) > 1:
+                groups.append(DuplicateGroup([c]))
+    for g in groups:
+        if any(len(c.files) > 1 for c in g.contents):
+            g.reasons.add("exact")
+        g.contents.sort(key=lambda c: (-len(c.files), c.best["format"], -c.best["size"]))
+
+    groups = [g for g in groups if g.reasons & set(kinds)]
+    if volume:
+        groups = [g for g in groups if any(f["volume"] == volume for f in g.files)]
+    groups.sort(key=lambda g: g.title.lower())
+    return groups
