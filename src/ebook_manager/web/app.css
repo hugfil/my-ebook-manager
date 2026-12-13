@@ -39,6 +39,8 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .count:empty { display: none; }
 .stats { margin-left: auto; color: var(--muted); font-size: 13px; }
 
+.stale { background: var(--warn-soft); color: var(--warn); padding: 10px 24px; border-bottom: 1px solid var(--line); font-weight: 500; }
+.stale code { font-weight: 600; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .toolbar input[type=search] { flex: 1; min-width: 260px; }
 .check { display: flex; gap: 6px; align-items: center; color: var(--muted); }
