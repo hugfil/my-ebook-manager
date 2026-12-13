@@ -85,3 +85,24 @@ def test_title_punctuation_variants_match(conn, tmp_path):
     _scan_all(conn, tmp_path)
     [g] = find_duplicates(conn)
     assert g.reasons & {"title", "fuzzy"}
+
+
+def test_formats_side_by_side_in_same_folder_are_flagged(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "Dune.epub", title="Dune", authors=["Frank Herbert"], isbn="9780306406157")
+    make_mobi(tmp_path / "laptop" / "Dune.mobi", title="Dune", authors=["Frank Herbert"], isbn="9780306406157")
+    (tmp_path / "usb").mkdir()
+    _scan_all(conn, tmp_path)
+    [g] = find_duplicates(conn)
+    assert len(g.same_folder_formats) == 1
+    assert g.same_folder_formats[0].startswith("Laptop:/") and g.same_folder_formats[0].endswith("/laptop")
+    assert g.status == "pending"  # only a notice: still listed for review
+
+
+def test_formats_in_different_folders_are_not_flagged(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "a" / "Dune.epub", title="Dune", authors=["Frank Herbert"], isbn="9780306406157")
+    make_mobi(tmp_path / "laptop" / "b" / "Dune.mobi", title="Dune", authors=["Frank Herbert"], isbn="9780306406157")
+    (tmp_path / "usb").mkdir()
+    make_epub(tmp_path / "laptop" / "a" / "Dune v2.epub", title="Dune", authors=["Frank Herbert"], isbn="9780306406157", body="v2")
+    _scan_all(conn, tmp_path)
+    [g] = find_duplicates(conn)
+    assert g.same_folder_formats == []  # two EPUBs in one folder are not "several formats"

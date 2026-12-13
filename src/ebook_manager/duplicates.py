@@ -56,6 +56,19 @@ class DuplicateGroup:
         return min(c.sha256 for c in self.contents)[:16]
 
     @property
+    def same_folder_formats(self) -> list[str]:
+        """Folders ('drive:/dir') holding this book in two or more formats.
+
+        Often intentional (e.g. book.epub next to book.pdf), so it is shown as a
+        notice only; the group is still listed for review.
+        """
+        formats: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for f in self.files:
+            folder = f["rel_path"].rsplit("/", 1)[0] if "/" in f["rel_path"] else ""
+            formats[(f["volume"], folder)].add(f["format"])
+        return sorted(f"{vol}:/{folder}" for (vol, folder), fmts in formats.items() if len(fmts) > 1)
+
+    @property
     def status(self) -> str:
         """'decided' when every version has a decision and at least one is kept."""
         ds = [c.decision for c in self.contents]
