@@ -11,11 +11,14 @@ import json
 from contextlib import contextmanager
 import os
 import secrets
+import socket
 import sqlite3
 import string
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -438,26 +441,82 @@ def make_handler(app: App):
     return Handler
 
 
+class LocalHTTPServer(ThreadingHTTPServer):
+    """HTTP server that never shares its port with another process.
+
+    http.server sets SO_REUSEADDR, which on Windows lets a second server bind a
+    port that is already in use, so the browser can end up talking to an old
+    server. On Windows we ask for exclusive use instead; elsewhere SO_REUSEADDR
+    only allows reusing ports in TIME_WAIT and is kept for quick restarts.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+class AlreadyRunning(Exception):
+    def __init__(self, url: str, version: str | None):
+        super().__init__(url)
+        self.url = url
+        self.version = version
+
+
+def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
+    """Return the version of an Ebook Manager UI already answering on this port."""
+    probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "localhost") else host
+    url = f"http://{probe_host}:{port}/api/summary"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            server = resp.headers.get("Server", "")
+    except urllib.error.HTTPError as exc:
+        server = exc.headers.get("Server", "") if exc.headers else ""
+    except (OSError, ValueError):
+        return None
+    if server.startswith("ebookmgr/"):
+        return server.split("/", 1)[1].split()[0]
+    return None
+
+
 def make_server(db_path: str | None, host: str = "127.0.0.1", port: int = 8765) -> tuple[ThreadingHTTPServer, App]:
+    if port:
+        version = running_instance(host, port)
+        if version is not None:
+            raise AlreadyRunning(f"http://127.0.0.1:{port}/", version)
     httpd = None
     for p in [port] + list(range(port + 1, port + 20)) if port else [0]:
         try:
-            httpd = ThreadingHTTPServer((host, p), None)  # handler set below
+            httpd = LocalHTTPServer((host, p), None)  # handler set below
             break
         except OSError:
-            continue
+            continue  # used by another program: try the next port
     if httpd is None:
-        raise OSError(f"no free port from {port}")
+        raise OSError(f"no free port from {port} to {port + 19}")
     real_port = httpd.server_address[1]
     hosts = {f"{h}:{real_port}" for h in ("127.0.0.1", "localhost", "[::1]", host)}
     app = App(db_path, hosts)
     httpd.RequestHandlerClass = make_handler(app)
-    httpd.daemon_threads = True
     return httpd, app
 
 
 def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> int:
-    httpd, _app = make_server(db_path, host, port)
+    try:
+        httpd, _app = make_server(db_path, host, port)
+    except AlreadyRunning as exc:
+        current = exc.version == __version__
+        print(f"Ebook Manager is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
+        if current:
+            print("Open that address in your browser, or stop the other server (Ctrl+C in its window) first.", file=sys.stderr)
+        else:
+            print(f"That server is an older version (this one is {__version__}). Stop it (Ctrl+C in its window) "
+                  "and run `ebookmgr ui` again.", file=sys.stderr)
+        print("To run a second one anyway, pick another port: ebookmgr ui --port 8800", file=sys.stderr)
+        return 1
     url = f"http://127.0.0.1:{httpd.server_address[1]}/" if host in ("127.0.0.1", "0.0.0.0", "localhost") else f"http://{host}:{httpd.server_address[1]}/"
     print(f"Ebook Manager UI running at {url}")
     print(f"Catalog: {db_path or db.default_db_path()}")
