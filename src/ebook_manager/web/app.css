@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
   --accent: #2f6fdf; --accent-soft: #e8f0fd; --keep: #1f8f4e; --keep-soft: #e6f5ec;
@@ -178,3 +179,7 @@ button.kpi:hover { border-color: var(--accent); }
 .cat-tree li.depth-3 { padding-left: 62px; }
 .cat-tree li.depth-4 { padding-left: 80px; }
 .cat-tree li.depth-0 { font-weight: 600; }
+
+.google-key { margin-top: 10px; }
+.google-key summary { cursor: pointer; color: var(--muted); }
+.google-key input { flex: 1; min-width: 220px; }

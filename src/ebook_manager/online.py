@@ -1,8 +1,9 @@
 """Optional online lookup of book data, run only when the user asks for it.
 
 Only the ISBN, or the title and first author when there is no ISBN, is sent to
-Open Library (openlibrary.org) and, when that finds nothing, Google Books
-(googleapis.com). File names, paths and file contents never leave the computer.
+Open Library (openlibrary.org) and, only when the user has set a Google API key
+and Open Library finds nothing, Google Books (googleapis.com). Google gives
+anonymous requests no quota, so without a key it is not asked at all. File names, paths and file contents never leave the computer.
 Answers are cached in the catalog, so a book is looked up once.
 
 What comes back is used to suggest a category (subjects/genres) and to fill
@@ -39,14 +40,60 @@ class LookupError_(Exception):
     pass
 
 
+class SourceUnavailable(LookupError_):
+    """The service answered but refuses us (quota, rate limit, bad key): skip it for this run."""
+
+    def __init__(self, host: str, code: int):
+        super().__init__(f"{host} refused the request (HTTP {code})")
+        self.host = host
+        self.code = code
+
+
+OPEN_LIBRARY = "openlibrary.org"
+GOOGLE_BOOKS = "www.googleapis.com"
+GOOGLE_KEY_SETTING = "google_api_key"
+
+
+def google_api_key(conn: sqlite3.Connection | None = None) -> str | None:
+    """The user's Google API key: environment variable first, then the catalog setting."""
+    key = os.environ.get("EBOOKMGR_GOOGLE_API_KEY", "").strip()
+    if not key and conn is not None:
+        from .db import get_setting
+
+        key = (get_setting(conn, GOOGLE_KEY_SETTING) or "").strip()
+    return key or None
+
+
+def google_key_source(conn: sqlite3.Connection) -> str | None:
+    """'env', 'settings' or None: where the Google key comes from (the key itself is never shown)."""
+    from .db import get_setting
+
+    if os.environ.get("EBOOKMGR_GOOGLE_API_KEY", "").strip():
+        return "env"
+    return "settings" if (get_setting(conn, GOOGLE_KEY_SETTING) or "").strip() else None
+
+
+def set_google_api_key(conn: sqlite3.Connection, key: str | None) -> None:
+    from .db import set_setting
+
+    key = (key or "").strip()
+    if any(c.isspace() for c in key) or len(key) > 200:
+        raise ValueError("that does not look like an API key")
+    set_setting(conn, GOOGLE_KEY_SETTING, key)
+
+
 def http_get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        host = urllib.parse.urlparse(url).netloc
         if exc.code == 404:
             return {}
+        # 429/403: rate limit or quota; 401, or 400 from Google: missing or invalid key
+        if exc.code in (401, 403, 429) or (exc.code == 400 and host == GOOGLE_BOOKS):
+            raise SourceUnavailable(host, exc.code) from exc
         raise LookupError_(f"HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}") from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise LookupError_(f"{urllib.parse.urlparse(url).netloc}: {getattr(exc, 'reason', exc)}") from exc
@@ -102,11 +149,8 @@ def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | N
     }
 
 
-def google_books(query: str, title: str | None, fetch: Fetch) -> dict | None:
-    params = {"q": query, "maxResults": 5, "printType": "books"}
-    key = os.environ.get("EBOOKMGR_GOOGLE_API_KEY")
-    if key:
-        params["key"] = key
+def google_books(query: str, title: str | None, fetch: Fetch, key: str) -> dict | None:
+    params = {"q": query, "maxResults": 5, "printType": "books", "key": key}
     items = fetch("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(params)).get("items", [])
     infos = [i.get("volumeInfo", {}) for i in items]
     info = _best_title_match(title, infos, lambda v: v.get("title")) if title else (infos[0] if infos else None)
@@ -134,14 +178,60 @@ def _best_title_match(title: str, items: list, get_title) -> dict | None:
     return best if best_score >= 85 else None
 
 
-def look_up(isbn: str | None, title: str | None, authors: str | None, fetch: Fetch = http_get_json) -> tuple[str, str | None, dict | None]:
-    """Return (query, provider, data). Raises LookupError_ on network problems."""
+class Sources:
+    """Which services to ask during one run; a service that refuses us is dropped."""
+
+    def __init__(self, google_key: str | None = None):
+        self.google_key = google_key
+        self.unavailable: dict[str, str] = {}  # host -> reason
+
+    def use_google(self) -> bool:
+        return bool(self.google_key) and GOOGLE_BOOKS not in self.unavailable
+
+    def use_openlibrary(self) -> bool:
+        return OPEN_LIBRARY not in self.unavailable
+
+    def any_left(self) -> bool:
+        return self.use_openlibrary() or self.use_google()
+
+
+def look_up(
+    isbn: str | None,
+    title: str | None,
+    authors: str | None,
+    fetch: Fetch = http_get_json,
+    sources: Sources | None = None,
+) -> tuple[str, str | None, dict | None]:
+    """Return (query, provider, data).
+
+    Raises LookupError_ on network problems, and SourceUnavailable when every
+    service still in use refused the request (the book was not really looked up).
+    """
+    sources = sources or Sources()
+
+    def ask(host: str, call):
+        try:
+            return call()
+        except SourceUnavailable as exc:
+            sources.unavailable[host] = str(exc)
+            if not sources.any_left():
+                raise
+            return None
+
+    def ol(call):
+        return ask(OPEN_LIBRARY, call) if sources.use_openlibrary() else None
+
+    def google(query: str, want_title: str | None):
+        if not sources.use_google():
+            return None
+        return ask(GOOGLE_BOOKS, lambda: google_books(query, want_title, fetch, sources.google_key))
+
     if isbn:
         query = f"isbn:{isbn}"
-        data = openlibrary_isbn(isbn, fetch)
+        data = ol(lambda: openlibrary_isbn(isbn, fetch))
         if data and data["subjects"]:
             return query, "openlibrary", data
-        g = google_books(f"isbn:{isbn}", None, fetch)
+        g = google(f"isbn:{isbn}", None)
         if g:
             return query, "googlebooks", _merge(data, g)
         if data:
@@ -149,11 +239,11 @@ def look_up(isbn: str | None, title: str | None, authors: str | None, fetch: Fet
     if title:
         surname = author_surname(authors)
         query = f"title:{title}" + (f" author:{surname}" if surname else "")
-        data = openlibrary_search(title, surname or None, fetch)
+        data = ol(lambda: openlibrary_search(title, surname or None, fetch))
         if data and data["subjects"]:
             return query, "openlibrary", data
         q = f'intitle:"{title}"' + (f" inauthor:{surname}" if surname else "")
-        g = google_books(q, title, fetch)
+        g = google(q, title)
         if g:
             return query, "googlebooks", _merge(data, g)
         return query, ("openlibrary" if data else None), data
@@ -221,7 +311,9 @@ def run_lookup(
     fetch: Fetch = http_get_json,
     delay: float = 0.4,
     progress: Callable[[str, str], None] | None = None,
+    google_key: str | None = None,
 ) -> dict:
+    sources = Sources(google_key if google_key is not None else google_api_key(conn))
     rows = candidates(conn, scope, refresh)
     if limit:
         rows = rows[:limit]
@@ -230,9 +322,13 @@ def run_lookup(
     for i, r in enumerate(rows):
         label = r["title"] or r["isbn"] or r["sha256"][:12]
         try:
-            query, provider, data = look_up(r["isbn"], r["title"], r["authors"], fetch)
+            query, provider, data = look_up(r["isbn"], r["title"], r["authors"], fetch, sources)
             status = "found" if data else "not_found"
             errors_in_a_row = 0
+        except SourceUnavailable:
+            # nothing left to ask: leave this book (and the rest) for a later run
+            counts["stopped"] = "; ".join(sources.unavailable.values()) + ". Try again later."
+            break
         except LookupError_ as exc:
             query, provider, data, status = "", None, {"error": str(exc)}, "error"
             counts["errors"] += 1
@@ -258,4 +354,7 @@ def run_lookup(
             break
         if delay and i + 1 < len(rows):
             time.sleep(delay)  # be polite to the free APIs
+    counts["sources"] = ["Open Library"] + (["Google Books"] if sources.google_key else [])
+    if sources.unavailable:
+        counts["skipped"] = list(sources.unavailable.values())
     return counts

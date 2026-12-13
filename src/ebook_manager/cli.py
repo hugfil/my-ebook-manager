@@ -321,8 +321,28 @@ def cmd_categorize(args, conn) -> int:
     return 0
 
 
+def cmd_google_key(args, conn) -> int:
+    from .online import google_key_source, set_google_api_key
+
+    if args.clear:
+        set_google_api_key(conn, "")
+        print("Google API key removed; online lookup uses Open Library only.")
+    elif args.key:
+        try:
+            set_google_api_key(conn, args.key)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print("Google API key saved in the catalog; online lookup also asks Google Books.")
+    src = google_key_source(conn)
+    print({"env": "Google Books: on (key from EBOOKMGR_GOOGLE_API_KEY)",
+           "settings": "Google Books: on (key saved in the catalog)",
+           None: "Google Books: off (no API key)"}[src])
+    return 0
+
+
 def cmd_lookup(args, conn) -> int:
-    from .online import candidates, run_lookup
+    from .online import candidates, google_api_key, run_lookup
 
     scope = "all" if args.all else "uncategorized"
     todo = candidates(conn, scope, args.refresh)
@@ -331,7 +351,8 @@ def cmd_lookup(args, conn) -> int:
     if not todo:
         print("Nothing to look up.")
         return 0
-    print(f"Looking up {len(todo)} book(s) on Open Library / Google Books.")
+    where = "Open Library and Google Books" if google_api_key(conn) else "Open Library"
+    print(f"Looking up {len(todo)} book(s) on {where}.")
     print("Only the ISBN, or the title and author, is sent. Ctrl+C stops (results so far are kept).")
 
     def progress(status: str, label: str) -> None:
@@ -345,6 +366,8 @@ def cmd_lookup(args, conn) -> int:
         return 130
     print(f"Found {c['found']}, not found {c['not_found']}, errors {c['errors']}; "
           f"{c['filled']} empty field(s) filled.")
+    for reason in c.get("skipped", []):
+        print(f"Skipped for the rest of the run: {reason}", file=sys.stderr)
     if c.get("stopped"):
         print(c["stopped"], file=sys.stderr)
         return 1
@@ -518,7 +541,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--recompute", action="store_true", help="recalculate automatic categories too (manual ones are kept)")
     s.set_defaults(func=cmd_categorize)
 
-    s = sub.add_parser("lookup", help="look books up online (Open Library, Google Books) to categorize them and fill missing data")
+    s = sub.add_parser("google-key", help="show, save or remove the Google API key used by lookup (optional)")
+    s.add_argument("key", nargs="?", help="the API key to save")
+    s.add_argument("--clear", action="store_true", help="remove the saved key")
+    s.set_defaults(func=cmd_google_key)
+
+    s = sub.add_parser("lookup", help="look books up online (Open Library; Google Books with an API key) to categorize them and fill missing data")
     s.add_argument("--all", action="store_true", help="every book not looked up yet (default: only uncategorized or weakly categorized)")
     s.add_argument("--refresh", action="store_true", help="look up again books already looked up")
     s.add_argument("--limit", type=int, help="at most this many books")

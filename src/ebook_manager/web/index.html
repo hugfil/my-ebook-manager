@@ -100,10 +100,19 @@
           </div>
           <div class="panel">
             <h2>Look up online</h2>
-            <p class="hint">Asks Open Library and Google Books for each book's subjects, to suggest a category and fill empty fields (publisher, year, pages, language). Only the <b>ISBN</b>, or the <b>title and author</b> when there is no ISBN, is sent. File names, folders and files never leave this computer. Each book is looked up once and the answer is kept in the catalog.</p>
+            <p class="hint">Asks Open Library (and Google Books, if you add an API key) for each book's subjects, to suggest a category and fill empty fields (publisher, year, pages, language). Only the <b>ISBN</b>, or the <b>title and author</b> when there is no ISBN, is sent. File names, folders and files never leave this computer. Each book is looked up once and the answer is kept in the catalog.</p>
             <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> <span id="lookup-scope-unc">Uncategorized or weakly categorized books</span></label>
             <label class="check"><input type="radio" name="lookup-scope" value="all"> <span id="lookup-scope-all">All books not looked up yet</span></label>
             <div class="row"><button id="lookup-btn" class="job-btn">Look up online</button> <span class="sub" id="lookup-done"></span></div>
+            <details id="google-key" class="google-key">
+              <summary id="google-key-state">Google Books: off</summary>
+              <p class="hint">Optional. Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
+              <form id="google-key-form" class="row">
+                <input id="google-key-input" type="password" placeholder="Google API key" autocomplete="off">
+                <button type="submit" class="secondary">Save key</button>
+                <button type="button" id="google-key-clear" class="link danger-link" hidden>Remove key</button>
+              </form>
+            </details>
           </div>
           <div class="job-status scan-status" data-kinds="categorize,lookup" hidden></div>
         </div>

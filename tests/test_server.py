@@ -199,3 +199,16 @@ def test_category_endpoints(server):
             break
         time.sleep(0.1)
     assert st["kind"] == "categorize" and st["result"]["keyword"] == 2
+
+
+def test_google_key_setting_is_saved_but_never_returned(server, monkeypatch):
+    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    base, app, _ = server
+    assert call(base, "/api/categories")[1]["lookup"]["google_key"] is None
+    status, res = call(base, "/api/settings/google-key", {"key": "AIza-secret"}, token=app.token)
+    assert status == 200 and res == {"google_key": "settings"}
+    _, summary = call(base, "/api/categories")
+    assert summary["lookup"]["google_key"] == "settings" and "AIza-secret" not in json.dumps(summary)
+    assert call(base, "/api/settings/google-key", {"key": "bad key"}, token=app.token)[0] == 400
+    call(base, "/api/settings/google-key", {"key": ""}, token=app.token)
+    assert call(base, "/api/categories")[1]["lookup"]["google_key"] is None
