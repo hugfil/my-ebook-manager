@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 4;
+const API_LEVEL = 5;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -111,6 +111,7 @@ async function loadCategoryList() {
   const cur = sel.value;
   put(sel, h("option", { value: "" }, "All categories"),
     h("option", { value: "__none__" }, `Uncategorized (${d.uncategorized})`),
+    h("option", { value: "__review__" }, `To review (${d.review})`),
     ...CATS.filter(c => c.books || !c.path.includes("/")).map(c =>
       h("option", { value: c.path }, " ".repeat(c.path.split("/").length - 1) + c.path.split("/").pop() + (c.books ? ` (${c.books})` : ""))));
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
@@ -123,8 +124,9 @@ const SOURCE_LABEL = {
 };
 function categoryCell(f) {
   if (!f.category) return h("span", { class: "sub" }, "—");
-  return h("span", { class: "cat src-" + f.category_source, title: `${SOURCE_LABEL[f.category_source] || ""}${f.category_detail ? ": " + f.category_detail : ""}` },
-    f.category);
+  const why = `${SOURCE_LABEL[f.category_source] || ""}${f.category_detail ? ": " + f.category_detail : ""}`;
+  return h("span", { class: "cat src-" + f.category_source + (f.category_review ? " review" : ""),
+    title: f.category_review ? `To review: ${why}` : why }, f.category);
 }
 
 // ------------------------------------------------------------------ library
@@ -252,7 +254,12 @@ async function openDrawer(id) {
       h("button", { class: "secondary", onclick: () => openFile(f.id, true) }, "Show in folder")),
     h("div", { class: "cat-box" },
       h("div", {}, h("b", {}, "Category: "), f.category || "none",
+        f.category_review ? h("span", { class: "badge review-badge" }, "to review") : null,
         f.category ? h("span", { class: "sub" }, ` · ${SOURCE_LABEL[f.category_source]}${f.category_detail ? " (" + f.category_detail + ")" : ""}`) : null),
+      f.online_match ? h("div", { class: "sub" }, "Online lookup found: ", onlineMatchText(f.online_match)) : null,
+      f.category_review ? h("div", { class: "row" },
+        h("button", { type: "button", onclick: () => saveCat("/api/review/accept", {}, "Category accepted.") }, "Accept"),
+        h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/review/reject", {}, "Suggestion rejected.") }, "Reject")) : null,
       h("form", { class: "row", onsubmit: e => { e.preventDefault(); const c = catInput.value.trim(); if (c) saveCat("/api/category/set", { category: c }, "Category saved."); } },
         catInput, h("button", {}, "Set"),
         f.category_source === "manual" ? h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/category/clear", {}, "Back to automatic.") }, "Use automatic") : null)),
@@ -376,7 +383,8 @@ async function loadCategories() {
       kpi(d.books, "books"),
       kpi(d.books - d.uncategorized, "categorized"),
       kpi(d.uncategorized, "uncategorized", () => showCategoryInLibrary("__none__")),
-      kpi(src.manual || 0, "set by you")),
+      kpi(src.manual || 0, "set by you"),
+      kpi(d.review, "to review", () => $("#review-panel").scrollIntoView({ behavior: "smooth" }))),
     h("div", { class: "sub" }, "Automatic: " + [
       ["embedded", "from file subjects"], ["online", "online"], ["folder", "folder names"], ["keyword", "title keywords"],
     ].map(([k, l]) => `${src[k] || 0} ${l}`).join(" · ")));
@@ -404,7 +412,61 @@ async function loadCategories() {
         h("button", { class: "link danger-link", onclick: () => removeCategory(c.path, c.books) }, "remove")));
   }));
   loadRules();
+  loadReview();
 }
+
+const MATCH_LABEL = { isbn: "same ISBN", title_author: "title and author match", title: "title only (no author to compare)" };
+function onlineMatchText(m) {
+  const who = (m.authors || []).slice(0, 2).join(", ");
+  return h("span", { class: m.match ? "" : "mismatch" },
+    (m.title ? `“${m.title}”` : "(no title in the answer)") + `${who ? " by " + who : ""} · ` + (m.match ? MATCH_LABEL[m.match] : "a different book, ignored"));
+}
+
+// review queue
+let REVIEW = [];
+const reviewSel = new Set();
+async function loadReview() {
+  const d = await api("/api/review");
+  REVIEW = d.items;
+  for (const sha of [...reviewSel]) if (!REVIEW.some(i => i.sha256 === sha)) reviewSel.delete(sha);
+  $("#review-count").textContent = d.total ? plural(d.total, "book") + (d.total > REVIEW.length ? `, first ${REVIEW.length} shown` : "") : "nothing to review";
+  $("#review-bulk").hidden = !REVIEW.length;
+  $("#review-all").checked = REVIEW.length > 0 && reviewSel.size === REVIEW.length;
+  put($("#review-list"), ...REVIEW.map(i => {
+    return h("tr", {},
+      h("td", {}, h("input", { type: "checkbox", checked: reviewSel.has(i.sha256),
+        onchange: e => { e.target.checked ? reviewSel.add(i.sha256) : reviewSel.delete(i.sha256); $("#review-all").checked = reviewSel.size === REVIEW.length; } })),
+      h("td", {}, h("button", { class: "link", onclick: () => openDrawer(i.id) }, i.title || i.filename),
+        i.authors ? h("div", { class: "sub" }, i.authors) : null),
+      h("td", {}, h("span", { class: "cat" }, i.category)),
+      h("td", { class: "sub" }, `${SOURCE_LABEL[i.source] || i.source}${i.detail ? ": " + i.detail : ""}`),
+      h("td", { class: "sub" }, i.online ? onlineMatchText(i.online) : "—"),
+      h("td", { class: "review-actions" },
+        h("button", { onclick: () => reviewAction("/api/review/accept", [i.sha256], "Accepted.") }, "Accept"),
+        h("button", { class: "secondary", onclick: () => reviewAction("/api/review/reject", [i.sha256], "Rejected.") }, "Reject")));
+  }));
+}
+async function reviewAction(path, shas, msg, extra = {}) {
+  if (!shas.length) return toast("Select at least one book.", true);
+  try {
+    await api(path, { shas, ...extra });
+    shas.forEach(s => reviewSel.delete(s));
+    toast(msg); CATS = []; loadCategories();
+  } catch (e) { toast(e.message, true); }
+}
+$("#review-all").addEventListener("change", e => {
+  reviewSel.clear();
+  if (e.target.checked) REVIEW.forEach(i => reviewSel.add(i.sha256));
+  $$("#review-list input[type=checkbox]").forEach(c => (c.checked = e.target.checked));
+});
+$("#review-accept").addEventListener("click", () => reviewAction("/api/review/accept", [...reviewSel], "Accepted."));
+$("#review-reject").addEventListener("click", () => reviewAction("/api/review/reject", [...reviewSel], "Rejected; the next best suggestion, if any, is shown."));
+$("#review-bulk").addEventListener("submit", e => {
+  e.preventDefault();
+  const category = $("#review-category").value.trim();
+  if (!category) return toast("Type or pick a category.", true);
+  reviewAction("/api/category/set", [...reviewSel], `Category set to ${category}.`, { category }).then(() => ($("#review-category").value = ""));
+});
 
 function kpi(n, label, onclick) {
   return h(onclick ? "button" : "div", { class: "kpi", onclick }, h("b", {}, n), h("span", {}, label));
@@ -438,17 +500,27 @@ function renderRules() {
   const rows = RULES.filter(r => !f || r.keyword.includes(f) || r.category.toLowerCase().includes(f));
   put($("#rule-list"), ...rows.slice(0, 400).map(r => h("tr", {},
     h("td", {}, h("code", {}, r.keyword)), h("td", {}, r.category),
+    h("td", {}, h("select", { class: "weight w" + r.priority, onchange: e => saveRule(r, { priority: +e.target.value }) },
+      [[1, "specific"], [0, "normal"], [-1, "generic"]].map(([v, l]) => h("option", { value: v, selected: v === r.priority }, l)))),
+    h("td", {}, h("button", { class: "link", title: "Edit the words that cancel this rule",
+      onclick: () => { const u = prompt(`Words that cancel “${r.keyword}” (comma separated):`, (r.unless || "").replace(/; /g, ", ")); if (u !== null) saveRule(r, { unless: u }); } },
+      r.unless ? r.unless.replace(/; /g, ", ") : "add")),
     h("td", { class: "num" }, h("button", { class: "link danger-link", onclick: () => catAction("/api/rules/remove", { id: r.id }, "Rule removed.") }, "remove")))),
-    rows.length > 400 ? h("tr", {}, h("td", { colspan: 3, class: "sub" }, `… ${rows.length - 400} more, use the filter`)) : null);
+    rows.length > 400 ? h("tr", {}, h("td", { colspan: 5, class: "sub" }, `… ${rows.length - 400} more, use the filter`)) : null);
   $("#rule-count").textContent = plural(RULES.length, "rule");
+}
+function saveRule(r, change) {
+  catAction("/api/rules/add", { keyword: r.keyword, category: r.category, priority: r.priority, unless: r.unless || "", ...change },
+    "Rule saved. Run “Suggest categories” with “Recalculate” to apply it.");
 }
 $("#rule-filter").addEventListener("input", debounce(renderRules, 150));
 $("#rule-add").addEventListener("submit", e => {
   e.preventDefault();
   const keyword = $("#rule-keyword").value.trim(), category = $("#rule-category").value.trim();
   if (!keyword || !category) return toast("Fill in the keyword and the category.", true);
-  catAction("/api/rules/add", { keyword, category }, "Rule added. Run “Suggest categories” to apply it.");
-  $("#rule-keyword").value = "";
+  catAction("/api/rules/add", { keyword, category, priority: +$("#rule-weight").value, unless: $("#rule-unless").value },
+    "Rule added. Run “Suggest categories” to apply it.");
+  $("#rule-keyword").value = ""; $("#rule-unless").value = "";
 });
 $("#rule-reset").addEventListener("click", () => {
   if (confirm("Replace all keyword rules with the defaults? Your own rules will be removed.")) catAction("/api/rules/reset", {}, "Rules reset.");
@@ -511,7 +583,8 @@ function jobLines(st) {
   }
   if (st.kind === "categorize") {
     if (st.running) return ["Categorizing …"];
-    return ["Categorizing finished.", `from file subjects ${r.embedded} · online ${r.online} · folders ${r.folder} · title keywords ${r.keyword} · kept ${r.kept} · set by you ${r.manual} · uncategorized ${r.uncategorized}`];
+    return ["Categorizing finished.", `from file subjects ${r.embedded} · online ${r.online} · folders ${r.folder} · title keywords ${r.keyword} · kept ${r.kept} · set by you ${r.manual} · uncategorized ${r.uncategorized}`,
+      ...(r.review ? [`${r.review} of them are guesses waiting in “To review”.`] : [])];
   }
   return [st.label || ""];
 }

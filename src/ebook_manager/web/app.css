@@ -158,7 +158,7 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .cat-box input { flex: 1; min-width: 180px; }
 .cat-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; align-items: start; }
 .cat-grid > div { display: flex; flex-direction: column; gap: 16px; }
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 8px; }
 .kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-weight: 400; }
 .kpi b { font-size: 20px; }
 .kpi span { color: var(--muted); font-size: 12px; }
@@ -183,3 +183,15 @@ button.kpi:hover { border-color: var(--accent); }
 .google-key { margin-top: 10px; }
 .google-key summary { cursor: pointer; color: var(--muted); }
 .google-key input { flex: 1; min-width: 220px; }
+
+.cat.review { font-style: italic; }
+.cat.review::after { content: " ?"; color: var(--warn); font-style: normal; font-weight: 600; }
+.review-badge { margin-left: 6px; background: var(--warn-soft); color: var(--warn); }
+.review-wrap { max-height: 520px; }
+.review-actions button + button { margin-left: 6px; }
+#review-category { flex: 1; min-width: 220px; }
+.mismatch { text-decoration: line-through; }
+select.weight.w1 { font-weight: 600; }
+select.weight.w-1 { color: var(--muted); }
+.review-wrap td { white-space: normal; max-width: 320px; }
+.review-wrap td.review-actions { white-space: nowrap; max-width: none; }

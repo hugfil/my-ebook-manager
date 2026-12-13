@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS category_rules (
     id            INTEGER PRIMARY KEY,
     keyword       TEXT NOT NULL,
     category      TEXT NOT NULL,
-    priority      INTEGER NOT NULL DEFAULT 0,
+    priority      INTEGER NOT NULL DEFAULT 0, -- weight: -1 generic, 0 normal, 1 specific
+    unless        TEXT,                      -- '; ' separated words that cancel the rule
     UNIQUE (keyword, category)
 );
 
@@ -94,9 +95,18 @@ CREATE TABLE IF NOT EXISTS book_categories (
     category      TEXT NOT NULL,
     source        TEXT NOT NULL CHECK (source IN ('manual', 'embedded', 'online', 'folder', 'keyword')),
     detail        TEXT,
+    review        INTEGER NOT NULL DEFAULT 0, -- 1: automatic guess waiting for the user to confirm
     updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_book_categories_category ON book_categories(category);
+
+-- Suggestions the user rejected for a content; never suggested again.
+CREATE TABLE IF NOT EXISTS category_rejections (
+    sha256        TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (sha256, category)
+);
 
 -- Cached answers of online lookups (only ISBN or title+author is sent).
 CREATE TABLE IF NOT EXISTS online_lookups (
@@ -155,6 +165,9 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
 
         seed_defaults(conn)
         set_setting(conn, "categories_seeded", now_iso())
+    from .categories import upgrade_defaults
+
+    upgrade_defaults(conn)
     return conn
 
 
@@ -170,6 +183,13 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE files ADD COLUMN subjects TEXT")
     if "meta_version" not in cols:
         conn.execute("ALTER TABLE files ADD COLUMN meta_version INTEGER NOT NULL DEFAULT 0")
+    for table, col, decl in (
+        ("book_categories", "review", "INTEGER NOT NULL DEFAULT 0"),
+        ("category_rules", "unless", "TEXT"),
+    ):
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if cols and col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
 def get_setting(conn: sqlite3.Connection, key: str) -> str | None:

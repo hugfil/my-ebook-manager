@@ -117,9 +117,23 @@ share their category. Suggestions come from, in this order:
 4. **Keywords in the title** or publisher.
 
 Keyword rules (English and Portuguese) map words such as `spring boot`,
-`poesia` or `machine learning` to a category; when several match, the most
-specific wins. Both the category list and the rules can be edited. A category
-you set yourself is **never** changed automatically.
+`poesia` or `machine learning` to a category. Each rule has a **weight**:
+*specific* terms (`claude`, `python`, `kubernetes`...) beat *normal* ones, which
+beat *generic* ones (`bible`, `handbook`, `history`...), so "The Claude Bible"
+goes to AI, not Religion; then the deepest category and the longest keyword
+win. A rule can also list words that **cancel** it (`claude` unless `monet`,
+`python` unless `monty`). Both the category list and the rules can be edited.
+
+**Review instead of silent guesses.** A suggestion is applied directly only
+when it is reliable: a non-generic subject inside the file, a folder name, a
+specific term in the title, or an online answer confirmed by ISBN or by title
+*and* author. Anything weaker (a generic word, an ordinary title keyword, an
+online match without an author to compare) is stored as a suggestion **to
+review**: in the UI (Categories → To review, or the Library filter "To review")
+you accept it, reject it (it is never suggested again for that book and the
+next best guess takes its place) or set another category, one by one or for
+many books at once. A category you set or accept is **never** changed
+automatically.
 
 ```bash
 ebookmgr categorize                    # suggest categories (also runs after every scan)
@@ -132,10 +146,16 @@ ebookmgr category rename "Development" "Programming"
 ebookmgr category remove "Comics & Graphic Novels"
 ebookmgr rules list --category Development/Java
 ebookmgr rules add "spring boot" "Development/Java"
+ebookmgr rules add claude "Development/Data Science & AI" --weight specific --unless "monet, debussy"
+ebookmgr review list                   # guesses waiting for confirmation
+ebookmgr review accept 12 57           # by file id (--all for every one)
+ebookmgr review reject 31
 ebookmgr rules remove 42
 ebookmgr list --category Literature    # includes sub-categories
 ebookmgr list --uncategorized
 ```
+
+![Review queue](docs/screenshots/review.png)
 
 #### Online lookup (optional)
 
@@ -152,7 +172,9 @@ so each book is looked up once (`--refresh` to ask again); books whose lookup
 failed are tried again next time. Besides subjects, the answer fills fields
 that are empty locally (publisher, year, pages, language); data read from the
 files is never overwritten. Results from a title search are only used when the
-title really matches.
+title really matches: every word of the title counts ("Claude Bible" is not
+"The Bible") and, when both sides name authors, the author must match too. The
+book that was found is shown next to the suggestion so you can check it.
 
 If a service refuses requests (rate limit, quota or invalid key: HTTP 429,
 403, 401) it is skipped for the rest of the run instead of counting as a

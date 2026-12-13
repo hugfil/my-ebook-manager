@@ -125,17 +125,31 @@
           <ul class="cat-tree" id="cat-tree"></ul>
         </div>
       </div>
+      <div class="panel" id="review-panel">
+        <h2>To review <span class="sub" id="review-count"></span></h2>
+        <p class="hint">Guesses are not applied silently: a generic word (e.g. “bible”, “handbook”), an ordinary keyword in the title, or an online match without an author to confirm it waits here. <b>Accept</b> keeps the category (it becomes yours), <b>Reject</b> never suggests it again for that book (the next best guess, if any, takes its place). To choose another category, tick the books and type it above the list, or open the book.</p>
+        <form id="review-bulk" class="row">
+          <label class="check"><input type="checkbox" id="review-all"> Select all</label>
+          <button type="button" id="review-accept">Accept selected</button>
+          <button type="button" class="secondary" id="review-reject">Reject selected</button>
+          <input id="review-category" list="category-names" placeholder="Category for the selected books" autocomplete="off">
+          <button type="submit" class="secondary">Set</button>
+        </form>
+        <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th></th><th>Book</th><th>Suggested category</th><th>Why</th><th>Online match</th><th></th></tr></thead><tbody id="review-list"></tbody></table></div>
+      </div>
       <div class="panel">
         <h2>Keyword rules <span class="sub" id="rule-count"></span></h2>
-        <p class="hint">A keyword found in a book's subjects, folder names or title suggests its category. When several match, the most specific category wins.</p>
+        <p class="hint">A keyword found in a book's subjects, folder names or title suggests its category. A <b>specific</b> keyword beats a normal one, which beats a <b>generic</b> one (so “The Claude Bible” goes to AI, not Religion); then the deepest category wins. <b>Unless</b> lists words that cancel the rule (e.g. “claude” unless “monet”). Generic keywords and ordinary title keywords only suggest a category to review.</p>
         <form id="rule-add" class="row">
           <input id="rule-keyword" placeholder="Keyword, e.g. spring boot" autocomplete="off">
           <input id="rule-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
+          <select id="rule-weight" title="Weight"><option value="1">specific</option><option value="0" selected>normal</option><option value="-1">generic</option></select>
+          <input id="rule-unless" placeholder="Unless (optional), e.g. monet, debussy" autocomplete="off">
           <button type="submit" class="secondary">Add rule</button>
           <input id="rule-filter" type="search" placeholder="Filter rules" autocomplete="off">
           <button type="button" class="link danger-link" id="rule-reset">Reset to defaults</button>
         </form>
-        <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
+        <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
       </div>
     </section>
 

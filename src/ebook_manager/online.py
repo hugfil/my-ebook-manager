@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
@@ -28,7 +29,7 @@ from . import __version__
 from .categories import categorize
 from .db import now_iso
 from .metadata import parse_year
-from .normalize import author_surname, normalize_title
+from .normalize import author_surname, normalize_author, normalize_title, split_authors
 
 USER_AGENT = f"ebook-manager/{__version__} (personal ebook catalog)"
 TIMEOUT = 15
@@ -135,7 +136,7 @@ def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | N
     if author:
         params["author"] = author
     docs = fetch("https://openlibrary.org/search.json?" + urllib.parse.urlencode(params)).get("docs", [])
-    doc = _best_title_match(title, docs, lambda d: d.get("title"))
+    doc = _best_match(title, author, docs, lambda d: d.get("title"), lambda d: d.get("author_name"))
     if not doc:
         return None
     return {
@@ -149,11 +150,12 @@ def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | N
     }
 
 
-def google_books(query: str, title: str | None, fetch: Fetch, key: str) -> dict | None:
+def google_books(query: str, title: str | None, fetch: Fetch, key: str, author: str | None = None) -> dict | None:
     params = {"q": query, "maxResults": 5, "printType": "books", "key": key}
     items = fetch("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(params)).get("items", [])
     infos = [i.get("volumeInfo", {}) for i in items]
-    info = _best_title_match(title, infos, lambda v: v.get("title")) if title else (infos[0] if infos else None)
+    info = (_best_match(title, author, infos, lambda v: v.get("title"), lambda v: v.get("authors"))
+            if title else (infos[0] if infos else None))
     if not info:
         return None
     return {
@@ -167,15 +169,73 @@ def google_books(query: str, title: str | None, fetch: Fetch, key: str) -> dict 
     }
 
 
-def _best_title_match(title: str, items: list, get_title) -> dict | None:
-    """The result whose title really is this book (avoids attaching a wrong book)."""
-    want = normalize_title(title)
+TITLE_THRESHOLD = 90
+AUTHOR_THRESHOLD = 85
+
+
+def _main_title(title: str) -> str:
+    return re.split(r"\s*[:\u2013\u2014]\s*|\s+-\s+", title, maxsplit=1)[0]
+
+
+def title_score(a: str | None, b: str | None) -> float:
+    """How alike two titles are, 0-100.
+
+    Word order is ignored but every word counts, so "Claude Bible" is not "The
+    Bible". A subtitle present on only one side is tolerated by also comparing
+    the main titles (the part before ':' or ' - ').
+    """
+    if not a or not b:
+        return 0.0
+    full = fuzz.token_sort_ratio(normalize_title(a), normalize_title(b))
+    main = fuzz.token_sort_ratio(normalize_title(_main_title(a)), normalize_title(_main_title(b)))
+    return max(full, main)
+
+
+def authors_agree(local: str | None, remote: Iterable[str] | None) -> bool | None:
+    """True/False when both sides name authors, None when one side has none."""
+    surname = author_surname(local)
+    remote = [r for r in (remote or []) if r]
+    if not surname or not remote:
+        return None
+    for name in remote:
+        words = normalize_author(name).split()
+        if words and (fuzz.ratio(surname, words[-1]) >= AUTHOR_THRESHOLD or surname in words):
+            return True
+    return False
+
+
+def _best_match(title: str, author: str | None, items: list, get_title, get_authors) -> dict | None:
+    """The result that really is this book: same title, and same author when both name one."""
     best, best_score = None, 0.0
     for item in items:
-        score = fuzz.token_set_ratio(want, normalize_title(get_title(item) or ""))
+        if authors_agree(author, get_authors(item)) is False:
+            continue
+        score = title_score(title, get_title(item))
         if score > best_score:
             best, best_score = item, score
-    return best if best_score >= 85 else None
+    return best if best_score >= TITLE_THRESHOLD else None
+
+
+def match_quality(title: str | None, authors: str | None, query: str | None, data: dict | None) -> str | None:
+    """How sure we are that an online answer is this book.
+
+    'isbn'          looked up by ISBN
+    'title_author'  title and author both match
+    'title'         title matches, but there is no author to compare
+    None            not the same book (the answer is ignored)
+    """
+    if not data:
+        return None
+    if (query or "").startswith("isbn:"):
+        return "isbn"
+    if not data.get("title"):
+        return "title"  # nothing to compare: keep it, but only as a suggestion to review
+    if title_score(title, data.get("title")) < TITLE_THRESHOLD:
+        return None
+    agree = authors_agree(authors, data.get("authors"))
+    if agree is False:
+        return None
+    return "title_author" if agree else "title"
 
 
 class Sources:
@@ -221,10 +281,10 @@ def look_up(
     def ol(call):
         return ask(OPEN_LIBRARY, call) if sources.use_openlibrary() else None
 
-    def google(query: str, want_title: str | None):
+    def google(query: str, want_title: str | None, author: str | None = None):
         if not sources.use_google():
             return None
-        return ask(GOOGLE_BOOKS, lambda: google_books(query, want_title, fetch, sources.google_key))
+        return ask(GOOGLE_BOOKS, lambda: google_books(query, want_title, fetch, sources.google_key, author))
 
     if isbn:
         query = f"isbn:{isbn}"
@@ -243,7 +303,7 @@ def look_up(
         if data and data["subjects"]:
             return query, "openlibrary", data
         q = f'intitle:"{title}"' + (f" inauthor:{surname}" if surname else "")
-        g = google(q, title)
+        g = google(q, title, surname or None)
         if g:
             return query, "googlebooks", _merge(data, g)
         return query, ("openlibrary" if data else None), data
@@ -268,7 +328,7 @@ def _merge(first: dict | None, second: dict) -> dict:
 def candidates(conn: sqlite3.Connection, scope: str = "uncategorized", refresh: bool = False) -> list[sqlite3.Row]:
     """One row per content to look up.
 
-    scope: 'uncategorized' (no category yet, or only a weak keyword/folder guess)
+    scope: 'uncategorized' (no category yet, a weak keyword/folder guess, or one to review)
            or 'all' (every book not looked up yet).
     """
     sql = (
@@ -278,7 +338,7 @@ def candidates(conn: sqlite3.Connection, scope: str = "uncategorized", refresh: 
         "WHERE f.missing = 0 AND (f.isbn IS NOT NULL OR f.title IS NOT NULL)"
     )
     if scope == "uncategorized":
-        sql += " AND (bc.source IS NULL OR bc.source IN ('keyword', 'folder'))"
+        sql += " AND (bc.source IS NULL OR bc.source IN ('keyword', 'folder') OR bc.review = 1)"
     if not refresh:
         sql += " AND (ol.status IS NULL OR ol.status = 'error')"
     sql += " ORDER BY f.isbn IS NULL, f.meta_source = 'embedded' DESC, f.id"
