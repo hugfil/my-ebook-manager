@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from . import db
-from .metadata import DEFAULT_EXTENSIONS, FORMATS, extract
+from .metadata import DEFAULT_EXTENSIONS, FORMATS, META_VERSION, extract
 from .volume import mount_point, relative_to_mount, volume_id
 
 SKIP_DIRS = {
@@ -128,7 +128,7 @@ def scan(
     existing = {
         r["rel_path"]: r
         for r in conn.execute(
-            "SELECT id, rel_path, size, mtime, sha256, missing FROM files "
+            "SELECT id, rel_path, size, mtime, sha256, missing, meta_version FROM files "
             "WHERE volume_id = ? AND (? = '' OR substr(rel_path, 1, ?) = ?)",
             (vol_id, prefix, len(prefix), prefix),
         )
@@ -136,6 +136,7 @@ def scan(
     result = ScanResult(volume=vol["name"], root=rel_root or "/")
     seen: set[str] = set()
     added_ids: dict[str, list[int]] = {}  # sha256 -> new row ids, for move detection
+    touched: set[str] = set()  # contents whose metadata was (re)read: recategorise them
     pending = 0
 
     def note(event: str, rel: str) -> None:
@@ -149,13 +150,29 @@ def scan(
             st = path.stat()
             old = existing.get(rel)
             now = db.now_iso()
-            if old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and not old["missing"]:
+            same = old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and not old["missing"]
+            if same and old["meta_version"] >= META_VERSION:
                 conn.execute("UPDATE files SET last_seen = ? WHERE id = ?", (now, old["id"]))
                 result.unchanged += 1
                 note("unchanged", rel)
+            elif same:
+                # Content unchanged, but a newer extractor reads more: refresh metadata only.
+                meta = extract(path, pdf_text_pages=pdf_text_pages)
+                conn.execute(
+                    "UPDATE files SET title = ?, authors = ?, isbn = ?, publisher = ?, year = ?, "
+                    "language = ?, pages = ?, subjects = ?, meta_source = ?, meta_error = ?, "
+                    "meta_version = ?, last_seen = ? WHERE id = ?",
+                    (meta.title, "; ".join(meta.authors) or None, meta.isbn, meta.publisher,
+                     meta.year, meta.language, meta.pages, "; ".join(meta.subjects) or None,
+                     meta.source, meta.error, META_VERSION, now, old["id"]),
+                )
+                touched.add(old["sha256"])
+                result.unchanged += 1
+                note("refreshed", rel)
             else:
                 digest = sha256_file(path)
                 meta = extract(path, pdf_text_pages=pdf_text_pages)
+                touched.add(digest)
                 values = dict(
                     filename=path.name,
                     ext=path.suffix.lower(),
@@ -171,6 +188,8 @@ def scan(
                     year=meta.year,
                     language=meta.language,
                     pages=meta.pages,
+                    subjects="; ".join(meta.subjects) or None,
+                    meta_version=META_VERSION,
                     meta_source=meta.source,
                     meta_error=meta.error,
                     last_seen=now,
@@ -223,6 +242,12 @@ def scan(
             conn.execute("UPDATE files SET missing = 1 WHERE id = ?", (old["id"],))
             result.missing += 1
             note("missing", rel)
+
+    # Suggest categories for new or changed contents (never overrides manual ones).
+    from .categories import categorize
+
+    if touched:
+        categorize(conn, shas=touched)
 
     finished = db.now_iso()
     conn.execute(

@@ -35,6 +35,9 @@ def extract_fb2(path: Path) -> BookMeta:
         if name:
             meta.authors.append(name)
     meta.language = _text(ti, "lang")
+    for genre in ti.findall("{*}genre") if ti is not None else []:
+        meta.add_subjects(clean(genre.text))
+    meta.add_subjects(_text(ti, "keywords"))
     meta.year = parse_year(_text(ti, "date"))
     pi = _find(desc, "publish-info")
     if pi is not None:

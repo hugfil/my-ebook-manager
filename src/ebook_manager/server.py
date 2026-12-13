@@ -26,13 +26,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__, db
+from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
+from .online import run_lookup
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 2
+API_LEVEL = 3
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -44,6 +46,7 @@ SORTS = {
     "size": "f.size",
     "year": "f.year",
     "volume": "v.name COLLATE NOCASE",
+    "category": "COALESCE(bc.category, '~') COLLATE NOCASE",
     "path": "f.rel_path COLLATE NOCASE",
 }
 
@@ -64,6 +67,7 @@ def file_dict(r: sqlite3.Row) -> dict:
         for k in (
             "id", "volume", "rel_path", "filename", "format", "size", "pages", "title",
             "authors", "isbn", "publisher", "year", "language", "meta_source", "missing",
+            "sha256", "subjects", "category", "category_source", "category_detail",
         )
         if k in keys
     }
@@ -155,6 +159,11 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     if q.get("format"):
         where.append("f.format = ?")
         params.append(q["format"])
+    if q.get("category") == "__none__":
+        where.append("bc.category IS NULL")
+    elif q.get("category"):
+        where.append("(bc.category = ? OR bc.category LIKE ? ESCAPE '\\')")
+        params += [q["category"], cats._like_prefix(q["category"])]
     if q.get("q"):
         like = f"%{q['q']}%"
         where.append("(f.title LIKE ? OR f.authors LIKE ? OR f.filename LIKE ? OR f.isbn = ? OR f.publisher LIKE ?)")
@@ -164,10 +173,14 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     direction = "DESC" if q.get("dir") == "desc" else "ASC"
     limit = max(1, min(int(q.get("limit", 100)), 1000))
     offset = max(0, int(q.get("offset", 0)))
-    base = f"FROM files f JOIN volumes v ON v.id = f.volume_id WHERE {sql_where}"
+    base = (
+        "FROM files f JOIN volumes v ON v.id = f.volume_id "
+        f"LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE {sql_where}"
+    )
     total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
     rows = conn.execute(
-        f"SELECT f.*, v.name AS volume, v.last_mount, "
+        f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        f"bc.detail AS category_detail, "
         f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies "
         f"{base} ORDER BY {order} {direction}, f.id LIMIT ? OFFSET ?",
         params + [limit, offset],
@@ -182,13 +195,17 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
 
 def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
     r = conn.execute(
-        "SELECT f.*, v.name AS volume, v.last_mount FROM files f JOIN volumes v ON v.id = f.volume_id "
-        "WHERE f.id = ?",
+        "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        "bc.detail AS category_detail, ol.status AS online_status, ol.provider AS online_provider, "
+        "ol.data AS online_data FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
+        "LEFT JOIN online_lookups ol ON ol.sha256 = f.sha256 WHERE f.id = ?",
         (file_id,),
     ).fetchone()
     if not r:
         raise ApiError(404, "file not found")
-    d = {k: r[k] for k in r.keys() if k not in ("last_mount",)}
+    d = {k: r[k] for k in r.keys() if k not in ("last_mount", "online_data")}
+    d["online_subjects"] = json.loads(r["online_data"] or "{}").get("subjects", []) if r["online_status"] == "found" else []
     d["full_path"] = full_path(r)
     d["copies"] = [
         {"id": c["id"], "volume": c["volume"], "rel_path": c["rel_path"]}
@@ -199,6 +216,33 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
         )
     ]
     return d
+
+
+def category_summary(conn: sqlite3.Connection) -> dict:
+    by_source = {
+        r[0]: r[1]
+        for r in conn.execute(
+            "SELECT bc.source, COUNT(DISTINCT bc.sha256) FROM book_categories bc "
+            "JOIN files f ON f.sha256 = bc.sha256 AND f.missing = 0 GROUP BY bc.source"
+        )
+    }
+    books = conn.execute("SELECT COUNT(DISTINCT sha256) FROM files WHERE missing = 0").fetchone()[0]
+    from .online import candidates
+
+    looked = conn.execute(
+        "SELECT status, COUNT(*) FROM online_lookups GROUP BY status"
+    ).fetchall()
+    return {
+        "categories": cats.list_categories(conn),
+        "books": books,
+        "uncategorized": books - sum(by_source.values()),
+        "by_source": by_source,
+        "lookup": {
+            "done": {r[0]: r[1] for r in looked},
+            "pending_uncategorized": len(candidates(conn, "uncategorized")),
+            "pending_all": len(candidates(conn, "all")),
+        },
+    }
 
 
 def browse(path: str | None) -> dict:
@@ -245,45 +289,41 @@ def open_path(path: str, reveal: bool) -> None:
 # ------------------------------------------------------------------ scan jobs
 
 
-class ScanJob:
-    """One background scan at a time, with progress the page can poll."""
+class Jobs:
+    """One background job at a time (scan, auto-categorize, online lookup) with
+    progress the page can poll."""
 
     def __init__(self, db_path: str | None):
         self.db_path = db_path
         self.lock = threading.Lock()
         self.state: dict = {"running": False}
 
-    def start(self, folder: str, name: str | None) -> dict:
+    def start(self, kind: str, label: str, fn) -> dict:
         with self.lock:
             if self.state.get("running"):
-                raise ApiError(409, "a scan is already running")
+                raise ApiError(409, f"please wait: {self.state.get('label')} is still running")
             self.state = {
-                "running": True, "folder": folder, "name": name, "processed": 0,
+                "running": True, "kind": kind, "label": label, "processed": 0,
                 "counts": {}, "recent": [], "result": None, "error": None,
             }
-        threading.Thread(target=self._run, args=(folder, name), daemon=True).start()
+        threading.Thread(target=self._run, args=(fn,), daemon=True).start()
         return self.status()
 
     def status(self) -> dict:
         with self.lock:
             return json.loads(json.dumps(self.state))
 
-    def _progress(self, event: str, rel: str) -> None:
+    def _progress(self, event: str, item: str) -> None:
         with self.lock:
             self.state["processed"] += 1
             self.state["counts"][event] = self.state["counts"].get(event, 0) + 1
             if event != "unchanged":
-                self.state["recent"] = (self.state["recent"] + [[event, rel]])[-12:]
+                self.state["recent"] = (self.state["recent"] + [[event, item]])[-12:]
 
-    def _run(self, folder: str, name: str | None) -> None:
+    def _run(self, fn) -> None:
         conn = db.connect(self.db_path)
         try:
-            res = scan(conn, folder, name=name or None, progress=self._progress)
-            result = {
-                "volume": res.volume, "root": res.root, "added": res.added,
-                "updated": res.updated, "moved": res.moved, "missing": res.missing,
-                "unchanged": res.unchanged, "errors": res.errors[:50],
-            }
+            result = fn(conn, self._progress)
             with self.lock:
                 self.state.update(running=False, result=result)
         except ScanError as exc:
@@ -296,6 +336,17 @@ class ScanJob:
             conn.close()
 
 
+def _scan_job(folder: str, name: str | None):
+    def run(conn, progress):
+        res = scan(conn, folder, name=name or None, progress=progress)
+        return {
+            "volume": res.volume, "root": res.root, "added": res.added,
+            "updated": res.updated, "moved": res.moved, "missing": res.missing,
+            "unchanged": res.unchanged, "errors": res.errors[:50],
+        }
+    return run
+
+
 # ------------------------------------------------------------------ HTTP
 
 
@@ -304,7 +355,7 @@ class App:
         self.db_path = db_path
         self.token = secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts
-        self.job = ScanJob(db_path)
+        self.job = Jobs(db_path)
 
     @contextmanager
     def connect(self):
@@ -333,10 +384,37 @@ class App:
                     status=q.get("status") if q.get("status") in ("pending", "decided") else None,
                 )
                 return {"groups": [group_dict(g) for g in groups]}
-        if path == "/api/scan":
+        if path == "/api/categories":
+            with self.connect() as conn:
+                return category_summary(conn)
+        if path == "/api/rules":
+            with self.connect() as conn:
+                return {"rules": cats.list_rules(conn)}
+        if path in ("/api/scan", "/api/job"):
             return self.job.status()
         if path == "/api/browse":
             return browse(q.get("path"))
+        raise ApiError(404, "not found")
+
+    def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
+        if path == "/api/category/set":
+            return {"books": cats.set_manual(conn, _shas(conn, body), body.get("category") or "")}
+        if path == "/api/category/clear":
+            return {"cleared": cats.clear_manual(conn, _shas(conn, body))}
+        if path == "/api/categories/add":
+            return {"path": cats.add_category(conn, body.get("path") or "")}
+        if path == "/api/categories/rename":
+            return {"moved": cats.rename_category(conn, body.get("old") or "", body.get("new") or "")}
+        if path == "/api/categories/remove":
+            return {"uncategorized": cats.remove_category(conn, body.get("path") or "")}
+        if path == "/api/rules/add":
+            cats.add_rule(conn, body.get("keyword") or "", body.get("category") or "")
+            return {"ok": True}
+        if path == "/api/rules/remove":
+            return {"removed": cats.remove_rule(conn, _int(body.get("id")))}
+        if path == "/api/rules/reset":
+            cats.reset_rules(conn)
+            return {"ok": True}
         raise ApiError(404, "not found")
 
     # POST routes
@@ -345,7 +423,8 @@ class App:
             folder = (body.get("folder") or "").strip()
             if not folder:
                 raise ApiError(400, "choose a folder to scan")
-            return self.job.start(folder, (body.get("name") or "").strip() or None)
+            name = (body.get("name") or "").strip() or None
+            return self.job.start("scan", f"scan of {folder}", _scan_job(folder, name))
         if path == "/api/open":
             with self.connect() as conn:
                 d = file_detail(conn, _int(body.get("id")))
@@ -353,6 +432,21 @@ class App:
                 raise ApiError(404, "unknown location")
             open_path(d["full_path"], reveal=bool(body.get("reveal")))
             return {"ok": True}
+        if path == "/api/categorize":
+            recompute = bool(body.get("recompute"))
+            return self.job.start("categorize", "auto-categorize",
+                                  lambda conn, progress: cats.categorize(conn, recompute=recompute))
+        if path == "/api/lookup":
+            scope = "all" if body.get("scope") == "all" else "uncategorized"
+            refresh = bool(body.get("refresh"))
+            return self.job.start("lookup", "online lookup",
+                                  lambda conn, progress: run_lookup(conn, scope=scope, refresh=refresh, progress=progress))
+        if path.startswith(("/api/categories/", "/api/rules/", "/api/category/")):
+            with self.connect() as conn:
+                try:
+                    return self._edit_categories(conn, path, body)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
         shas = [str(s) for s in body.get("shas", [])]
         if not shas:
             raise ApiError(400, "no versions given")
@@ -366,6 +460,17 @@ class App:
                 db.clear_decisions(conn, shas)
                 return {"pairs": db.add_not_duplicates(conn, shas)}
         raise ApiError(404, "not found")
+
+
+def _shas(conn: sqlite3.Connection, body: dict) -> list[str]:
+    shas = [str(x) for x in body.get("shas", [])]
+    ids = [_int(i) for i in body.get("file_ids", [])]
+    if ids:
+        marks = ",".join("?" * len(ids))
+        shas += [r[0] for r in conn.execute(f"SELECT sha256 FROM files WHERE id IN ({marks})", ids)]
+    if not shas:
+        raise ApiError(400, "no books selected")
+    return sorted(set(shas))
 
 
 def _int(value) -> int:

@@ -31,6 +31,9 @@ FORMATS: dict[str, str] = {
     ".txt": "txt",
 }
 
+# Bump when extraction changes, so rescans refresh metadata of unchanged files.
+META_VERSION = 2
+
 DEFAULT_EXTENSIONS = (
     ".epub .kepub .pdf .mobi .prc .azw .azw3 .kfx .fb2 .djvu .djv .cbz .cbr .lit .chm"
 ).split()
@@ -45,8 +48,19 @@ class BookMeta:
     year: int | None = None
     language: str | None = None
     pages: int | None = None
+    subjects: list[str] = field(default_factory=list)  # genres / keywords from the file
     source: str | None = None  # 'embedded' | 'filename'
     error: str | None = None
+
+    def add_subjects(self, *values: str | None) -> None:
+        """Add subjects, splitting ';' or ',' separated keyword strings."""
+        import re
+
+        for value in values:
+            for part in re.split(r"\s*[;,]\s*", value or ""):
+                part = clean(part)
+                if part and part not in self.subjects and len(part) <= 200:
+                    self.subjects.append(part)
 
     def set_isbn(self, *candidates: str | None) -> None:
         if self.isbn:

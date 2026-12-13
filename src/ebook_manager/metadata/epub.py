@@ -46,6 +46,8 @@ def extract_epub(path: Path) -> BookMeta:
                 role = el.get("{http://www.idpf.org/2007/opf}role") or el.get("role")
                 if role in (None, "aut"):
                     meta.authors.append(text)
+            elif name == "subject":
+                meta.add_subjects(text)
             elif name == "publisher" and not meta.publisher:
                 meta.publisher = text
             elif name == "language" and not meta.language:

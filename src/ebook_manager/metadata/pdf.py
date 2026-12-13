@@ -50,6 +50,7 @@ def extract_pdf(path: Path, text_pages: int = 3) -> BookMeta:
         author = _good(info.get("/Author"))
         if author:
             meta.authors = [author]
+        meta.add_subjects(clean(info.get("/Subject")), clean(info.get("/Keywords")))
         # /CreationDate is when the PDF file was produced (often a scan date),
         # not the publication year, so it is deliberately not used.
 
@@ -63,6 +64,8 @@ def extract_pdf(path: Path, text_pages: int = 3) -> BookMeta:
                 meta.title = _good(next(iter(xmp.dc_title.values()), None))
             if not meta.authors and xmp.dc_creator:
                 meta.authors = [a for a in (clean(c) for c in xmp.dc_creator) if a]
+            for subj in xmp.dc_subject or []:
+                meta.add_subjects(clean(subj))
             if not meta.publisher and xmp.dc_publisher:
                 meta.publisher = clean(xmp.dc_publisher[0])
             if not meta.language and xmp.dc_language:

@@ -9,10 +9,11 @@ from xml.sax.saxutils import escape
 
 
 def make_epub(path: Path, title="A Book", authors=("Jane Doe",), isbn=None, year="2010",
-              lang="en", publisher="Pub", body="Hello") -> Path:
+              lang="en", publisher="Pub", body="Hello", subjects=()) -> Path:
     title, publisher = escape(title), escape(publisher)
     creators = "".join(f'<dc:creator opf:role="aut">{escape(a)}</dc:creator>' for a in authors)
     ident = f'<dc:identifier opf:scheme="ISBN">{isbn}</dc:identifier>' if isbn else ""
+    ident += "".join(f"<dc:subject>{escape(x)}</dc:subject>" for x in subjects)
     opf = f"""<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
@@ -37,7 +38,7 @@ def make_epub(path: Path, title="A Book", authors=("Jane Doe",), isbn=None, year
     return path
 
 
-def make_pdf(path: Path, title=None, author=None, page_text="", pages=1) -> Path:
+def make_pdf(path: Path, title=None, author=None, page_text="", pages=1, keywords=None) -> Path:
     """Hand-written PDF so the first page can carry real, extractable text."""
     objs: list[bytes] = []
     kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(pages))
@@ -58,6 +59,8 @@ def make_pdf(path: Path, title=None, author=None, page_text="", pages=1) -> Path
         info.append(f"/Title ({title})")
     if author:
         info.append(f"/Author ({author})")
+    if keywords:
+        info.append(f"/Keywords ({keywords})")
     objs.append(f"<< {' '.join(info)} /CreationDate (D:20150101000000) >>".encode())
     info_num = len(objs)
 
@@ -77,8 +80,8 @@ def make_pdf(path: Path, title=None, author=None, page_text="", pages=1) -> Path
 
 
 def make_mobi(path: Path, title="A Book", authors=("Jane Doe",), isbn=None, publisher=None,
-              pubdate=None, text=b"Hello world") -> Path:
-    exth_records = []
+              pubdate=None, text=b"Hello world", subjects=()) -> Path:
+    exth_records = [(105, s.encode()) for s in subjects]
     for a in authors:
         exth_records.append((100, a.encode()))
     if publisher:
