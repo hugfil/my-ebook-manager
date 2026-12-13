@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 5;
+const API_LEVEL = 6;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -257,6 +257,10 @@ async function openDrawer(id) {
         f.category_review ? h("span", { class: "badge review-badge" }, "to review") : null,
         f.category ? h("span", { class: "sub" }, ` · ${SOURCE_LABEL[f.category_source]}${f.category_detail ? " (" + f.category_detail + ")" : ""}`) : null),
       f.online_match ? h("div", { class: "sub" }, "Online lookup found: ", onlineMatchText(f.online_match)) : null,
+      f.online_status && f.online_status !== "found" ? h("div", { class: "sub" },
+        f.online_status === "not_found" ? "Online lookup: not found." : "Online lookup failed last time.") : null,
+      h("div", { class: "row" }, h("button", { type: "button", class: "link", onclick: () => lookupOne(f) },
+        f.online_status ? "Look up online again" : "Look up online")),
       f.category_review ? h("div", { class: "row" },
         h("button", { type: "button", onclick: () => saveCat("/api/review/accept", {}, "Category accepted.") }, "Accept"),
         h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/review/reject", {}, "Suggestion rejected.") }, "Reject")) : null,
@@ -389,8 +393,8 @@ async function loadCategories() {
       ["embedded", "from file subjects"], ["online", "online"], ["folder", "folder names"], ["keyword", "title keywords"],
     ].map(([k, l]) => `${src[k] || 0} ${l}`).join(" · ")));
   const lk = d.lookup;
-  $("#lookup-scope-unc").textContent = `Uncategorized or weakly categorized books (${lk.pending_uncategorized})`;
-  $("#lookup-scope-all").textContent = `All books not looked up yet (${lk.pending_all})`;
+  LOOKUP_PENDING = lk.pending;
+  updateLookupButton();
   $("#lookup-done").textContent = Object.keys(lk.done).length
     ? "Already looked up: " + Object.entries(lk.done).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ")
     : "";
@@ -534,9 +538,37 @@ $("#google-key-form").addEventListener("submit", ev => {
   catAction("/api/settings/google-key", { key }, "Google API key saved.");
 });
 $("#google-key-clear").addEventListener("click", () => catAction("/api/settings/google-key", { key: "" }, "Google API key removed."));
+let LOOKUP_PENDING = null;
+const lookupChoice = () => ({ scope: $("input[name=lookup-scope]:checked").value, again: $("#lookup-again").value });
+function updateLookupButton() {
+  if (!LOOKUP_PENDING) return;
+  const { scope, again } = lookupChoice();
+  const n = LOOKUP_PENDING[scope][again];
+  $("#lookup-btn").textContent = n ? `Look up ${plural(n, "book")} online` : "Nothing to look up";
+  $("#lookup-btn").dataset.count = n;
+}
+$$("input[name=lookup-scope]").forEach(i => i.addEventListener("change", updateLookupButton));
+$("#lookup-again").addEventListener("change", updateLookupButton);
+function confirmLookup(n) {
+  return n <= 100 || confirm(`Look up ${n} books online? It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`);
+}
 $("#lookup-btn").addEventListener("click", () => {
-  const scope = $("input[name=lookup-scope]:checked").value;
-  startJob("/api/lookup", { scope });
+  const n = +($("#lookup-btn").dataset.count || 0);
+  if (!n) return toast("Nothing to look up with this choice. Pick “ask again for…” to repeat books already looked up.", true);
+  if (confirmLookup(n)) startJob("/api/lookup", lookupChoice());
+});
+let LOOKUP_DRAWER = null;  // file id whose drawer reopens when its lookup ends
+async function lookupOne(f) {
+  LOOKUP_DRAWER = f.id;
+  await startJob("/api/lookup", { file_ids: [f.id] });
+  toast("Looking up this book online…");
+}
+$("#bulk-lookup").addEventListener("click", () => {
+  const ids = [...lib.selected.keys()];
+  if (!ids.length || !confirmLookup(ids.length)) return;
+  lib.selected.clear();
+  startJob("/api/lookup", { file_ids: ids });
+  toast(`Looking up ${plural(ids.length, "book")} online; follow the progress in Categories.`);
 });
 
 // ------------------------------------------------------------------ drives & scan
@@ -559,9 +591,11 @@ async function loadDrives() {
 // ------------------------------------------------------------------ background jobs (scan, categorize, lookup)
 
 let polling = null;
+let JOB_STARTED_HERE = false;
 async function startJob(path, body) {
   try {
     await api(path, body);
+    JOB_STARTED_HERE = true;
     pollJob();
   } catch (e) { toast(e.message, true); }
 }
@@ -625,6 +659,15 @@ async function pollJob() {
     await loadSummary();
     if (!$("#view-drives").hidden) loadDrives();
     if (!$("#view-categories").hidden) loadCategories();
+    if (st.kind === "lookup" && JOB_STARTED_HERE) {
+      JOB_STARTED_HERE = false;
+      if (!$("#view-library").hidden) loadLibrary();
+      if (LOOKUP_DRAWER && !$("#drawer").hidden) openDrawer(LOOKUP_DRAWER);
+      LOOKUP_DRAWER = null;
+      const r = st.result || {};
+      if ($("#view-categories").hidden && r.looked_up !== undefined)
+        toast(`Online lookup finished: ${r.found} found, ${r.not_found} not found` + (r.errors ? `, ${r.errors} errors` : "") + ".");
+    }
     CATS = [];
   }
 }

@@ -376,7 +376,9 @@ def cmd_lookup(args, conn) -> int:
     from .online import candidates, google_api_key, run_lookup
 
     scope = "all" if args.all else "uncategorized"
-    todo = candidates(conn, scope, args.refresh)
+    again = "all" if args.refresh else "not_found" if args.retry_not_found else "none"
+    shas = _file_shas(conn, args.ids) if args.ids else None
+    todo = candidates(conn, scope, again=again, shas=shas)
     if args.limit:
         todo = todo[: args.limit]
     if not todo:
@@ -391,7 +393,7 @@ def cmd_lookup(args, conn) -> int:
             print(f"  {status:9} {label}", file=sys.stderr)
 
     try:
-        c = run_lookup(conn, scope=scope, refresh=args.refresh, limit=args.limit, progress=progress)
+        c = run_lookup(conn, scope=scope, again=again, shas=shas, limit=args.limit, progress=progress)
     except KeyboardInterrupt:
         print("Stopped.")
         return 130
@@ -581,7 +583,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("lookup", help="look books up online (Open Library; Google Books with an API key) to categorize them and fill missing data")
     s.add_argument("--all", action="store_true", help="every book not looked up yet (default: only uncategorized or weakly categorized)")
-    s.add_argument("--refresh", action="store_true", help="look up again books already looked up")
+    s.add_argument("--retry-not-found", action="store_true", help="also ask again for books not found last time")
+    s.add_argument("--refresh", action="store_true", help="look up again every book, even those already found")
+    s.add_argument("--ids", type=int, nargs="+", metavar="ID", help="only these files (by id), always asked again")
     s.add_argument("--limit", type=int, help="at most this many books")
     s.add_argument("--quiet", "-q", action="store_true")
     s.set_defaults(func=cmd_lookup)

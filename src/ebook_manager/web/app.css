@@ -195,3 +195,4 @@ select.weight.w1 { font-weight: 600; }
 select.weight.w-1 { color: var(--muted); }
 .review-wrap td { white-space: normal; max-width: 320px; }
 .review-wrap td.review-actions { white-space: nowrap; max-width: none; }
+.lookup-again select { margin-left: 6px; }

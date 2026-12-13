@@ -163,13 +163,18 @@ ebookmgr list --uncategorized
 ebookmgr lookup                 # uncategorized or weakly categorized books
 ebookmgr lookup --all           # every book not looked up yet
 ebookmgr lookup --limit 50
+ebookmgr lookup --all --retry-not-found   # also ask again for books not found last time
+ebookmgr lookup --all --refresh           # ask again for every book
+ebookmgr lookup --ids 12 57               # only these files (always asked again)
 ```
 
 Only the **ISBN**, or the **title and first author** when there is no ISBN,
 is sent to Open Library and, if you set up a key, Google Books. File names,
 folders and files never leave your computer. Answers are cached in the catalog,
-so each book is looked up once (`--refresh` to ask again); books whose lookup
-failed are tried again next time. Besides subjects, the answer fills fields
+so by default each book is looked up once; books whose lookup
+failed are tried again next time. To ask again (e.g. after adding a Google
+key), choose "ask again for those not found" or "for all of them" in the UI,
+or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
 that are empty locally (publisher, year, pages, language); data read from the
 files is never overwritten. Results from a title search are only used when the
 title really matches: every word of the title counts ("Claude Bible" is not

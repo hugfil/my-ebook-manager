@@ -41,6 +41,7 @@
         <b id="bulk-count"></b>
         <input id="bulk-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
         <button type="submit">Set category</button>
+        <button type="button" class="secondary" id="bulk-lookup" title="Ask Open Library (and Google Books, with a key) again for the selected books">Look up online</button>
         <button type="button" class="secondary" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic</button>
         <button type="button" class="link" id="bulk-none">Clear selection</button>
       </form>
@@ -100,10 +101,18 @@
           </div>
           <div class="panel">
             <h2>Look up online</h2>
-            <p class="hint">Asks Open Library (and Google Books, if you add an API key) for each book's subjects, to suggest a category and fill empty fields (publisher, year, pages, language). Only the <b>ISBN</b>, or the <b>title and author</b> when there is no ISBN, is sent. File names, folders and files never leave this computer. Each book is looked up once and the answer is kept in the catalog.</p>
-            <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> <span id="lookup-scope-unc">Uncategorized or weakly categorized books</span></label>
-            <label class="check"><input type="radio" name="lookup-scope" value="all"> <span id="lookup-scope-all">All books not looked up yet</span></label>
+            <p class="hint">Asks Open Library (and Google Books, if you add an API key) for each book's subjects, to suggest a category and fill empty fields (publisher, year, pages, language). Only the <b>ISBN</b>, or the <b>title and author</b> when there is no ISBN, is sent. File names, folders and files never leave this computer. Answers are kept in the catalog, so by default only new books are asked; choose below to ask again.</p>
+            <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> Uncategorized, weakly categorized or to review</label>
+            <label class="check"><input type="radio" name="lookup-scope" value="all"> All books</label>
+            <label class="row lookup-again">Books already looked up:
+              <select id="lookup-again">
+                <option value="none">skip them (only new books)</option>
+                <option value="not_found">ask again for those not found</option>
+                <option value="all">ask again for all of them</option>
+              </select>
+            </label>
             <div class="row"><button id="lookup-btn" class="job-btn">Look up online</button> <span class="sub" id="lookup-done"></span></div>
+            <p class="hint">To look up only some books (e.g. after adding a Google key), select them in the Library and use “Look up online”, or open a book.</p>
             <details id="google-key" class="google-key">
               <summary id="google-key-state">Google Books: off</summary>
               <p class="hint">Optional. Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
