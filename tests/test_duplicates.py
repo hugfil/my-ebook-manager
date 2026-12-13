@@ -70,3 +70,18 @@ def test_kind_filter(conn, tmp_path):
     _scan_all(conn, tmp_path)
     assert find_duplicates(conn, kinds=("isbn",)) == []
     assert len(find_duplicates(conn, kinds=("title",))) == 1
+
+
+def test_subtitle_is_part_of_the_title(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "a.epub", title="Harry Potter: Chamber of Secrets", authors=["J. K. Rowling"])
+    make_epub(tmp_path / "usb" / "b.epub", title="Harry Potter: Prisoner of Azkaban", authors=["J. K. Rowling"])
+    _scan_all(conn, tmp_path)
+    assert find_duplicates(conn) == []
+
+
+def test_title_punctuation_variants_match(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "a.epub", title="The Lord of the Rings: The Fellowship of the Ring", authors=["J. R. R. Tolkien"])
+    make_epub(tmp_path / "usb" / "b.epub", title="Lord of the Rings, The Fellowship of The Ring", authors=["Tolkien, J.R.R."])
+    _scan_all(conn, tmp_path)
+    [g] = find_duplicates(conn)
+    assert g.reasons & {"title", "fuzzy"}

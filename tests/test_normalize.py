@@ -24,7 +24,8 @@ def test_find_isbns_in_text():
 
 
 def test_normalize_title():
-    assert normalize_title("The Name of the Wind: Kingkiller Chronicle") == "name of the wind"
+    assert normalize_title("The Name of the Wind: Kingkiller Chronicle") == "name of the wind kingkiller chronicle"
+    assert normalize_title("Harry Potter: Chamber of Secrets") != normalize_title("Harry Potter: Prisoner of Azkaban")
     assert normalize_title("O Memorial do Convento") == "memorial do convento"
     assert normalize_title("Ensaio sobre a Cegueira (ePub)") == "ensaio sobre a cegueira"
 

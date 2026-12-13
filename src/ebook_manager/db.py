@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS not_duplicates (
     PRIMARY KEY (sha_a, sha_b),
     CHECK (sha_a < sha_b)
 );
+
+-- The user's choice for each version (content) inside a duplicate group.
+CREATE TABLE IF NOT EXISTS decisions (
+    sha256        TEXT PRIMARY KEY,
+    decision      TEXT NOT NULL CHECK (decision IN ('keep', 'discard')),
+    decided_at    TEXT NOT NULL
+);
 """
 
 
@@ -88,17 +95,17 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     db_path = Path(path) if path else default_db_path()
     if str(db_path) != ":memory:":
         db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0:
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    elif version > SCHEMA_VERSION:
+    if version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Catalog {db_path} was created by a newer version (schema {version})."
         )
+    if version < SCHEMA_VERSION:  # new tables are created above; nothing to migrate yet
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
     return conn
 
@@ -141,3 +148,38 @@ def add_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
 
 def not_duplicate_pairs(conn: sqlite3.Connection) -> set[tuple[str, str]]:
     return {(r[0], r[1]) for r in conn.execute("SELECT sha_a, sha_b FROM not_duplicates")}
+
+
+def set_decisions(conn: sqlite3.Connection, keep: list[str], discard: list[str]) -> None:
+    now = now_iso()
+    for sha, decision in [(s, "keep") for s in keep] + [(s, "discard") for s in discard]:
+        conn.execute(
+            "INSERT INTO decisions (sha256, decision, decided_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(sha256) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at",
+            (sha, decision, now),
+        )
+    conn.commit()
+
+
+def clear_decisions(conn: sqlite3.Connection, shas: list[str]) -> int:
+    n = 0
+    for sha in shas:
+        n += conn.execute("DELETE FROM decisions WHERE sha256 = ?", (sha,)).rowcount
+    conn.commit()
+    return n
+
+
+def remove_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
+    shas = sorted(set(shas))
+    n = 0
+    for i, a in enumerate(shas):
+        for b in shas[i + 1 :]:
+            n += conn.execute(
+                "DELETE FROM not_duplicates WHERE sha_a = ? AND sha_b = ?", (a, b)
+            ).rowcount
+    conn.commit()
+    return n
+
+
+def decisions(conn: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: r[1] for r in conn.execute("SELECT sha256, decision FROM decisions")}

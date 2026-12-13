@@ -37,7 +37,35 @@ python -m venv .venv
 pip install -e .
 ```
 
-## Usage
+## Graphical interface
+
+```bash
+ebookmgr ui
+```
+
+This starts a small server **on this computer only** (`127.0.0.1`) and opens
+the interface in your browser. Nothing is reachable from the network and no
+internet connection is needed. Stop it with `Ctrl+C`.
+
+- **Library**: search by title, author, file name, publisher or ISBN; filter by
+  drive and format; sort any column; click a book for every detail, its
+  identical copies, and buttons to open the file or show it in its folder.
+- **Duplicates**: each group shows its versions side by side, with the fields
+  that differ highlighted. Tick the version(s) to keep and press
+  **Save choice**; the others are marked *discard*. **Not duplicates** separates
+  books that only look alike. Decisions are stored in the catalog and can be
+  reviewed or reset under *Decided*. Nothing is moved or deleted.
+- **Drives & scan**: scan a folder (with a folder picker), watch progress, and
+  rescan folders of drives that are connected.
+
+![Library](docs/screenshots/library.png)
+![Duplicates](docs/screenshots/dupes.png)
+![Drives & scan](docs/screenshots/drives.png)
+
+Options: `--port 8765` (default; the next free port is used if busy) and
+`--no-browser`.
+
+## Command line
 
 ```bash
 # First scan of each disk needs a name
@@ -62,6 +90,9 @@ ebookmgr dupes --threshold 92    # stricter fuzzy title matching
 ebookmgr dupes --json > dupes.json
 
 ebookmgr not-dupes 12 57         # files 12 and 57 are different books: never group them
+ebookmgr keep 12                 # keep file 12's version; other versions in its group -> discard
+ebookmgr dupes --pending         # groups still to decide (or --decided)
+ebookmgr undecide 12             # clear the decision for file 12's group
 
 ebookmgr export catalog.csv      # or catalog.json (CSV opens in Excel)
 ```
@@ -107,9 +138,8 @@ When a file has no embedded title/author, the filename is parsed
 
 - [x] **Phase 1: catalog.** Scanner, accumulating SQLite catalog, incremental
   rescans, metadata extraction, duplicate detection, search and export.
-- [ ] **Phase 2: decisions.** For each duplicate group choose the copy to keep
-  (with side-by-side comparison: format, size, pages, year, metadata quality),
-  stored in the catalog and resumable.
+- [x] **Phase 2: decisions.** For each duplicate group choose the version(s) to
+  keep, side by side, stored in the catalog and resumable (UI and CLI).
 - [ ] **Phase 3: rename.** Rename files to a template such as
   `{author} - {title} ({year}).{ext}` with a preview, conflict handling,
   invalid-character cleanup and an undo log.
@@ -117,8 +147,9 @@ When a file has no embedded title/author, the filename is parsed
   the external disk (folder template, e.g. `{author}/{title}`), verifies the
   hash after copying and produces a report. Originals are never deleted
   automatically.
-- [ ] **Phase 5: local UI.** A small local web UI (runs on `localhost`) to
-  browse the catalog, review duplicates side by side and run the steps above.
+- [x] **Local UI.** Library, duplicates and scanning in the browser
+  (`ebookmgr ui`), running only on this computer.
+- [ ] Rename and consolidation previews in the UI.
 - [ ] Later: optional metadata enrichment and cover thumbnails.
 
 ## Development

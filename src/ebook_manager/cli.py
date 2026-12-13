@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, db
-from .duplicates import KINDS, find_duplicates
+from .duplicates import KINDS, find_duplicates, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
 from .scanner import ScanError, scan
 
@@ -175,12 +175,15 @@ def cmd_show(args, conn) -> int:
 def _group_dict(i: int, g) -> dict:
     return {
         "group": i,
+        "key": g.key,
+        "status": g.status,
         "title": g.title,
         "reasons": sorted(g.reasons),
         "fuzzy_score": g.score,
         "versions": [
             {
                 "sha256": c.sha256,
+                "decision": c.decision,
                 "title": c.best["title"],
                 "authors": c.best["authors"],
                 "format": c.best["format"],
@@ -199,7 +202,9 @@ def _group_dict(i: int, g) -> dict:
 
 def cmd_dupes(args, conn) -> int:
     kinds = tuple(args.kind) if args.kind else KINDS
-    groups = find_duplicates(conn, kinds=kinds, fuzzy_threshold=args.threshold, volume=args.volume)
+    groups = find_duplicates(
+        conn, kinds=kinds, fuzzy_threshold=args.threshold, volume=args.volume, status=args.status
+    )
     if args.json:
         json.dump([_group_dict(i, g) for i, g in enumerate(groups, 1)], sys.stdout, indent=2, ensure_ascii=False)
         print()
@@ -211,17 +216,20 @@ def cmd_dupes(args, conn) -> int:
         reasons = ", ".join(k for k in KINDS if k in g.reasons)
         if g.score is not None and not g.reasons & {"isbn", "title"}:
             reasons += f" ({g.score:.0f}%)"
-        print(f"#{i} {g.title}  [{reasons}]")
+        print(f"#{i} {g.title}  [{reasons}]  {g.status}")
         for v, c in enumerate(g.contents, 1):
             b = c.best
             label = f"version {v}" if len(g.contents) > 1 else "identical copies"
+            if c.decision:
+                label += f" ({c.decision.upper()})"
             print(f"  {label}: {b['authors'] or '?'} - {b['title'] or b['filename']}")
             for f in c.files:
                 print(_file_line(f, indent="    "))
         print()
     extra = sum(len(g.files) - 1 for g in groups)
     print(f"{len(groups)} group(s), {extra} extra file(s).")
-    print("If files in a group are different books: ebookmgr not-dupes <id> <id> ...")
+    print("Choose what to keep:          ebookmgr keep <id> [<id> ...]")
+    print("Different books, not copies:  ebookmgr not-dupes <id> <id> ...")
     return 0
 
 
@@ -242,6 +250,49 @@ def cmd_not_dupes(args, conn) -> int:
     added = db.add_not_duplicates(conn, list(shas))
     print(f"Recorded {added} pair(s) as not duplicates.")
     return 0
+
+
+def _shas_for(conn, file_ids: list[int]) -> list[str] | None:
+    rows = conn.execute(
+        f"SELECT id, sha256 FROM files WHERE id IN ({','.join('?' * len(file_ids))})", file_ids
+    ).fetchall()
+    unknown = sorted(set(file_ids) - {r["id"] for r in rows})
+    if unknown:
+        print(f"Unknown file ids: {unknown}", file=sys.stderr)
+        return None
+    return sorted({r["sha256"] for r in rows})
+
+
+def cmd_keep(args, conn) -> int:
+    shas = _shas_for(conn, args.file_ids)
+    if shas is None:
+        return 1
+    groups = keep_versions(conn, shas)
+    if not groups:
+        print("These files are not in any duplicate group.", file=sys.stderr)
+        return 1
+    discarded = sum(1 for g in groups for c in g.contents if c.sha256 not in shas)
+    print(f"Kept {len(shas)} version(s); {discarded} other version(s) marked to discard "
+          f"in {len(groups)} group(s).")
+    return 0
+
+
+def cmd_undecide(args, conn) -> int:
+    shas = _shas_for(conn, args.file_ids)
+    if shas is None:
+        return 1
+    groups = [g for g in find_duplicates(conn) if set(shas) & {c.sha256 for c in g.contents}]
+    group_shas = {c.sha256 for g in groups for c in g.contents} | set(shas)
+    n = db.clear_decisions(conn, sorted(group_shas))
+    print(f"Cleared {n} decision(s).")
+    return 0
+
+
+def cmd_ui(args, conn) -> int:
+    from .server import serve
+
+    conn.close()
+    return serve(args.db, host=args.host, port=args.port, open_browser=not args.no_browser)
 
 
 EXPORT_COLUMNS = [
@@ -317,7 +368,26 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--threshold", type=float, default=88.0, help="fuzzy title similarity, 0-100")
     s.add_argument("--volume", help="only groups with a file on this volume")
     s.add_argument("--json", action="store_true")
-    s.set_defaults(func=cmd_dupes)
+    st = s.add_mutually_exclusive_group()
+    st.add_argument("--pending", dest="status", action="store_const", const="pending",
+                    help="only groups without a decision")
+    st.add_argument("--decided", dest="status", action="store_const", const="decided",
+                    help="only groups already decided")
+    s.set_defaults(func=cmd_dupes, status=None)
+
+    s = sub.add_parser("keep", help="keep these files' versions; other versions in their groups are marked to discard")
+    s.add_argument("file_ids", type=int, nargs="+")
+    s.set_defaults(func=cmd_keep)
+
+    s = sub.add_parser("undecide", help="clear the decision of the groups containing these files")
+    s.add_argument("file_ids", type=int, nargs="+")
+    s.set_defaults(func=cmd_undecide)
+
+    s = sub.add_parser("ui", help="open the local graphical interface in your browser")
+    s.add_argument("--host", default="127.0.0.1", help="address to listen on (default: only this computer)")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    s.set_defaults(func=cmd_ui)
 
     s = sub.add_parser("not-dupes", help="mark files as different books so they are never grouped")
     s.add_argument("file_ids", type=int, nargs="+")
@@ -339,5 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect(args.db)
     try:
         return args.func(args, conn) or 0
+    except BrokenPipeError:  # output piped into `head` etc.
+        return 0
     finally:
         conn.close()
