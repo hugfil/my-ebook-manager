@@ -117,3 +117,13 @@ def test_browse(server, tmp_path):
     base, _, _ = server
     _, d = call(base, "/api/browse?path=" + urllib.request.quote(str(tmp_path)))
     assert {"a", "b"} <= set(d["dirs"])
+
+
+def test_api_level_matches_page():
+    import re
+    from pathlib import Path
+
+    from ebook_manager import server
+
+    js = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    assert int(re.search(r"const API_LEVEL = (\d+);", js).group(1)) == server.API_LEVEL

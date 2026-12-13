@@ -27,6 +27,9 @@ from .duplicates import KINDS, find_duplicates, keep_versions
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
+# Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
+# so a page served by an old, still-running server can ask for a restart.
+API_LEVEL = 2
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -129,6 +132,7 @@ def summary(conn: sqlite3.Connection) -> dict:
     pending = sum(1 for g in groups if g.status == "pending")
     return {
         "version": __version__,
+        "api_level": API_LEVEL,
         "volumes": vols,
         "files": tot["n"],
         "distinct": tot["u"],

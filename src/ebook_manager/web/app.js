@@ -3,6 +3,8 @@
 // inserted with textContent (never innerHTML) because it comes from files on disk.
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
+// Bump together with API_LEVEL in server.py whenever the page needs new API data.
+const API_LEVEL = 2;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -64,6 +66,11 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 let SUMMARY = null;
 async function loadSummary() {
   SUMMARY = await api("/api/summary");
+  if (SUMMARY.api_level !== API_LEVEL) {
+    // The page files are read fresh from disk, but the server keeps running the
+    // code it started with: after an update, the server must be restarted.
+    $("#stale").hidden = false;
+  }
   $("#stats").textContent =
     `${plural(SUMMARY.files, "file")} · ${size(SUMMARY.bytes)} · ${plural(SUMMARY.volumes.length, "drive")}`;
   $("#dupe-count").textContent = SUMMARY.dupe_pending || "";
@@ -247,7 +254,7 @@ function renderGroup(g) {
     act("/api/keep", keep, `Saved: keep ${keep.length}, discard ${allShas.length - keep.length}.`);
   };
 
-  card.append(
+  put(card,
     h("header", {},
       h("h3", {}, g.title),
       ...g.reasons.map(r => h("span", { class: "badge muted" }, REASON_LABEL[r] + (r === "fuzzy" && g.fuzzy_score && g.reasons.length === 1 ? ` ${Math.round(g.fuzzy_score)}%` : ""))),
