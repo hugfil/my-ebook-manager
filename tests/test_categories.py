@@ -268,3 +268,111 @@ def test_http_refusals_mark_the_source_unavailable(monkeypatch):
     with pytest.raises(online.LookupError_) as exc:
         online.http_get_json("https://openlibrary.org/search.json?q=x")
     assert not isinstance(exc.value, online.SourceUnavailable)
+
+
+# ---------------------------------------------------------------- weights, exceptions, review
+
+
+def test_specific_terms_beat_generic_ones():
+    r = rules_weighted()
+    assert cats.match_rules("The Claude Bible", r).category == "Development/Data Science & AI"
+    assert cats.match_rules("The Bible", r).category == "Religion & Spirituality"
+    assert cats.match_rules("Python Programming Bible", r).category == "Development/Python"
+    assert cats.match_rules("Programming in Java", r).category == "Development/Java"
+
+
+def test_exceptions_cancel_a_rule():
+    r = rules_weighted()
+    assert cats.match_rules("Claude Monet: Painter of Light", r) is None
+    assert cats.match_rules("Monty Python and the Holy Grail", r) is None
+
+
+def rules_weighted():
+    return [cats.Rule(kw, cat, w, cats._split_unless(u)) for kw, cat, w, u in cats._default_rule_rows()]
+
+
+def test_generic_or_title_only_guesses_wait_for_review(conn, tmp_path):
+    lib = tmp_path / "lib"
+    make_epub(lib / "a.epub", title="The Claude Bible", authors=["Ann Writer"])
+    make_epub(lib / "b.epub", title="The Bible", authors=["Various"])
+    make_epub(lib / "c.epub", title="Short Stories of the Sea")
+    scan(conn, lib, name="Disk")
+    review = {r[0]: r[1] for r in conn.execute(
+        "SELECT f.filename, bc.review FROM files f JOIN book_categories bc ON bc.sha256 = f.sha256")}
+    assert tuple(category_of(conn, "a.epub")) == ("Development/Data Science & AI", "keyword")
+    assert review["a.epub"] == 0  # "claude" is specific: applied directly
+    assert review["b.epub"] == 1  # "bible" is generic
+    assert review["c.epub"] == 1  # an ordinary title keyword is a guess
+    queue = cats.review_queue(conn)
+    assert queue["total"] == 2 and {i["filename"] for i in queue["items"]} == {"b.epub", "c.epub"}
+
+
+def test_accept_and_reject_suggestions(conn, tmp_path):
+    lib = tmp_path / "lib"
+    make_epub(lib / "b.epub", title="The Bible")
+    make_epub(lib / "c.epub", title="Short Stories of the Sea")
+    scan(conn, lib, name="Disk")
+    sha = {r[0]: r[1] for r in conn.execute("SELECT filename, sha256 FROM files")}
+    assert cats.accept_suggestions(conn, [sha["b.epub"]]) == 1
+    assert tuple(category_of(conn, "b.epub")) == ("Religion & Spirituality", "manual")
+    cats.categorize(conn, recompute=True)
+    assert category_of(conn, "b.epub")["source"] == "manual"  # accepted = never changed
+    before = category_of(conn, "c.epub")["category"]
+    assert cats.reject_suggestions(conn, [sha["c.epub"]]) == 1
+    assert category_of(conn, "c.epub")["category"] != before
+    cats.categorize(conn, recompute=True)
+    assert category_of(conn, "c.epub")["category"] != before  # never suggested again
+    assert cats.review_queue(conn)["total"] == (1 if category_of(conn, "c.epub")["category"] else 0)
+
+
+def test_wrong_online_match_is_ignored(conn, tmp_path):
+    make_epub(tmp_path / "lib" / "x.epub", title="Claude Bible", authors=["Ann Writer"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    sha = conn.execute("SELECT sha256 FROM files").fetchone()[0]
+    # cached answer from an older version that matched the wrong book
+    conn.execute(
+        "INSERT INTO online_lookups (sha256, query, provider, status, data, fetched_at) VALUES (?, ?, ?, 'found', ?, 'x')",
+        (sha, "title:Claude Bible author:writer", "openlibrary",
+         json.dumps({"title": "The Bible", "authors": [], "subjects": ["Bible", "Religion"]})),
+    )
+    cats.categorize(conn, recompute=True)
+    assert tuple(category_of(conn, "x.epub")) == ("Development/Data Science & AI", "keyword")
+
+
+def test_online_title_search_needs_title_and_author(tmp_path):
+    calls = []
+    search = {"docs": [{"title": "The Bible", "subject": ["Bible"]},
+                       {"title": "Dune", "author_name": ["Someone Else"], "subject": ["Cooking"]}]}
+    _, _, data = look_up(None, "Claude Bible", "Ann Writer", fake_fetch({"search.json": search}, calls))
+    assert data is None
+    _, _, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({"search.json": search}, calls))
+    assert data is None
+    search = {"docs": [{"title": "Dune", "author_name": ["Frank Herbert"], "subject": ["Science fiction"]}]}
+    _, _, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({"search.json": search}, calls))
+    assert data["title"] == "Dune"
+
+
+def test_rule_weight_and_exceptions_are_editable(conn):
+    cats.add_rule(conn, "Bible", "Religion & Spirituality", priority=-1, unless="claude, python")
+    rule = next(r for r in cats.list_rules(conn) if r["keyword"] == "bible" and r["category"] == "Religion & Spirituality")
+    assert rule["priority"] == -1 and rule["unless"] == "claude; python"
+    import pytest
+    with pytest.raises(ValueError):
+        cats.add_rule(conn, "x", "Y", priority=5)
+
+
+def test_old_catalog_gets_weights_and_is_recategorized(tmp_path):
+    path = tmp_path / "c.sqlite"
+    conn = db.connect(path)
+    make_epub(tmp_path / "lib" / "x.epub", title="The Claude Bible")
+    scan(conn, tmp_path / "lib", name="Disk")
+    # look like the previous version: no weights, no AI keywords, wrong category
+    conn.execute("UPDATE category_rules SET priority = 0, unless = NULL")
+    conn.execute("DELETE FROM category_rules WHERE keyword = 'claude'")
+    conn.execute("UPDATE book_categories SET category = 'Religion & Spirituality', review = 0")
+    db.set_setting(conn, "default_rules_version", "1")
+    conn.close()
+    conn = db.connect(path)
+    assert tuple(category_of(conn, "x.epub")) == ("Development/Data Science & AI", "keyword")
+    assert conn.execute("SELECT priority FROM category_rules WHERE keyword = 'bible'").fetchone()[0] == -1
+    conn.close()

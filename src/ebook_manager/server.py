@@ -28,13 +28,13 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__, db
 from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
-from .online import google_key_source, run_lookup, set_google_api_key
+from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 4
+API_LEVEL = 5
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -67,7 +67,7 @@ def file_dict(r: sqlite3.Row) -> dict:
         for k in (
             "id", "volume", "rel_path", "filename", "format", "size", "pages", "title",
             "authors", "isbn", "publisher", "year", "language", "meta_source", "missing",
-            "sha256", "subjects", "category", "category_source", "category_detail",
+            "sha256", "subjects", "category", "category_source", "category_detail", "category_review",
         )
         if k in keys
     }
@@ -161,6 +161,8 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
         params.append(q["format"])
     if q.get("category") == "__none__":
         where.append("bc.category IS NULL")
+    elif q.get("category") == "__review__":
+        where.append("bc.review = 1")
     elif q.get("category"):
         where.append("(bc.category = ? OR bc.category LIKE ? ESCAPE '\\')")
         params += [q["category"], cats._like_prefix(q["category"])]
@@ -180,7 +182,7 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
     rows = conn.execute(
         f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
-        f"bc.detail AS category_detail, "
+        f"bc.detail AS category_detail, bc.review AS category_review, "
         f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies "
         f"{base} ORDER BY {order} {direction}, f.id LIMIT ? OFFSET ?",
         params + [limit, offset],
@@ -196,16 +198,24 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
 def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
     r = conn.execute(
         "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
-        "bc.detail AS category_detail, ol.status AS online_status, ol.provider AS online_provider, "
-        "ol.data AS online_data FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "bc.detail AS category_detail, bc.review AS category_review, ol.status AS online_status, "
+        "ol.provider AS online_provider, ol.query AS online_query, ol.data AS online_data FROM files f JOIN volumes v ON v.id = f.volume_id "
         "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
         "LEFT JOIN online_lookups ol ON ol.sha256 = f.sha256 WHERE f.id = ?",
         (file_id,),
     ).fetchone()
     if not r:
         raise ApiError(404, "file not found")
-    d = {k: r[k] for k in r.keys() if k not in ("last_mount", "online_data")}
-    d["online_subjects"] = json.loads(r["online_data"] or "{}").get("subjects", []) if r["online_status"] == "found" else []
+    d = {k: r[k] for k in r.keys() if k not in ("last_mount", "online_data", "online_query")}
+    d["online_subjects"] = []
+    if r["online_status"] == "found":
+        data = json.loads(r["online_data"] or "{}")
+        d["online_subjects"] = data.get("subjects", [])
+        d["online_match"] = {
+            "title": data.get("title"),
+            "authors": data.get("authors") or [],
+            "match": match_quality(r["title"], r["authors"], r["online_query"], data),
+        }
     d["full_path"] = full_path(r)
     d["copies"] = [
         {"id": c["id"], "volume": c["volume"], "rel_path": c["rel_path"]}
@@ -237,6 +247,10 @@ def category_summary(conn: sqlite3.Connection) -> dict:
         "books": books,
         "uncategorized": books - sum(by_source.values()),
         "by_source": by_source,
+        "review": conn.execute(
+            "SELECT COUNT(DISTINCT bc.sha256) FROM book_categories bc "
+            "JOIN files f ON f.sha256 = bc.sha256 AND f.missing = 0 WHERE bc.review = 1"
+        ).fetchone()[0],
         "lookup": {
             "done": {r[0]: r[1] for r in looked},
             "pending_uncategorized": len(candidates(conn, "uncategorized")),
@@ -391,6 +405,9 @@ class App:
         if path == "/api/rules":
             with self.connect() as conn:
                 return {"rules": cats.list_rules(conn)}
+        if path == "/api/review":
+            with self.connect() as conn:
+                return cats.review_queue(conn)
         if path in ("/api/scan", "/api/job"):
             return self.job.status()
         if path == "/api/browse":
@@ -408,8 +425,13 @@ class App:
             return {"moved": cats.rename_category(conn, body.get("old") or "", body.get("new") or "")}
         if path == "/api/categories/remove":
             return {"uncategorized": cats.remove_category(conn, body.get("path") or "")}
+        if path == "/api/review/accept":
+            return {"accepted": cats.accept_suggestions(conn, _shas(conn, body))}
+        if path == "/api/review/reject":
+            return {"rejected": cats.reject_suggestions(conn, _shas(conn, body))}
         if path == "/api/rules/add":
-            cats.add_rule(conn, body.get("keyword") or "", body.get("category") or "")
+            cats.add_rule(conn, body.get("keyword") or "", body.get("category") or "",
+                          _int(body.get("priority", 0)), body.get("unless"))
             return {"ok": True}
         if path == "/api/rules/remove":
             return {"removed": cats.remove_rule(conn, _int(body.get("id")))}
@@ -449,7 +471,7 @@ class App:
                 except ValueError as exc:
                     raise ApiError(400, str(exc))
                 return {"google_key": google_key_source(conn)}
-        if path.startswith(("/api/categories/", "/api/rules/", "/api/category/")):
+        if path.startswith(("/api/categories/", "/api/rules/", "/api/category/", "/api/review/")):
             with self.connect() as conn:
                 try:
                     return self._edit_categories(conn, path, body)

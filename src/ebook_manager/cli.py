@@ -316,8 +316,39 @@ def cmd_categorize(args, conn) -> int:
         f"title keywords {c['keyword']}; kept {c['kept']}; set by you {c['manual']}; "
         f"still uncategorized {c['uncategorized']}."
     )
+    if c["review"]:
+        print(f"{c['review']} of them are guesses to confirm: `ebookmgr review list`.")
     if c["kept"]:
         print("Use --recompute to recalculate automatic categories that already exist.")
+    return 0
+
+
+WEIGHTS = {"generic": -1, "normal": 0, "specific": 1}
+
+
+def cmd_review(args, conn) -> int:
+    queue = cats.review_queue(conn, limit=100000)
+    if args.action == "list":
+        for i in queue["items"]:
+            online = i.get("online")
+            who = ", ".join(online["authors"][:2]) if online else ""
+            seen = f"  [online: {online['title'] or '?'}{' by ' + who if who else ''}]" if online else ""
+            print(f"[{i['id']}] {i['title'] or i['filename']}  ->  {i['category']}  ({i['detail']}){seen}")
+        print(f"{queue['total']} book(s) to review. `ebookmgr review accept ID...`, `review reject ID...` "
+              "or `category set CATEGORY ID...`.")
+        return 0
+    if args.all:
+        shas = [i["sha256"] for i in queue["items"]]
+    elif args.file_ids:
+        shas = _file_shas(conn, args.file_ids)
+    else:
+        print("error: give file ids or --all", file=sys.stderr)
+        return 2
+    if args.action == "accept":
+        print(f"Accepted {cats.accept_suggestions(conn, shas)} book(s).")
+    else:
+        print(f"Rejected {cats.reject_suggestions(conn, shas)} suggestion(s); "
+              f"{cats.review_queue(conn)['total']} book(s) still to review.")
     return 0
 
 
@@ -420,9 +451,11 @@ def cmd_rules(args, conn) -> int:
             for r in cats.list_rules(conn):
                 if args.category and not (r["category"] == args.category or r["category"].startswith(args.category + "/")):
                     continue
-                print(f"[{r['id']}] {r['keyword']!r} -> {r['category']}")
+                weight = cats.WEIGHT_LABELS.get(r["priority"], str(r["priority"]))
+                unless = f"  (unless: {r['unless']})" if r["unless"] else ""
+                print(f"[{r['id']}] {r['keyword']!r} -> {r['category']}  [{weight}]{unless}")
         elif args.action == "add":
-            cats.add_rule(conn, args.keyword, args.category)
+            cats.add_rule(conn, args.keyword, args.category, WEIGHTS[args.weight], args.unless)
             print("Rule added. Run `ebookmgr categorize --recompute` to apply it to existing books.")
         elif args.action == "remove":
             print(f"Removed {cats.remove_rule(conn, args.rule_id)} rule(s).")
@@ -570,6 +603,16 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("path")
     s.set_defaults(func=cmd_category)
 
+    s = sub.add_parser("review", help="confirm or reject automatic categories that are only guesses")
+    vsub = s.add_subparsers(dest="action", required=True)
+    vsub.add_parser("list")
+    for name, help_ in (("accept", "keep the suggested category (it becomes yours)"),
+                        ("reject", "never suggest that category for the book again")):
+        v = vsub.add_parser(name, help=help_)
+        v.add_argument("file_ids", type=int, nargs="*")
+        v.add_argument("--all", action="store_true", help="every book waiting for review")
+    s.set_defaults(func=cmd_review)
+
     s = sub.add_parser("rules", help="keyword rules used to suggest categories")
     rsub = s.add_subparsers(dest="action", required=True)
     r = rsub.add_parser("list")
@@ -577,6 +620,9 @@ def build_parser() -> argparse.ArgumentParser:
     r = rsub.add_parser("add", help='e.g. ebookmgr rules add "spring boot" Development/Java')
     r.add_argument("keyword")
     r.add_argument("category")
+    r.add_argument("--weight", choices=list(WEIGHTS), default="normal",
+                   help="specific terms beat normal ones, which beat generic ones (default: normal)")
+    r.add_argument("--unless", help='words that cancel the rule, e.g. "monet, debussy"')
     r = rsub.add_parser("remove")
     r.add_argument("rule_id", type=int)
     rsub.add_parser("reset", help="restore the default rules")

@@ -212,3 +212,28 @@ def test_google_key_setting_is_saved_but_never_returned(server, monkeypatch):
     assert call(base, "/api/settings/google-key", {"key": "bad key"}, token=app.token)[0] == 400
     call(base, "/api/settings/google-key", {"key": ""}, token=app.token)
     assert call(base, "/api/categories")[1]["lookup"]["google_key"] is None
+
+
+def test_review_endpoints(server):
+    base, app, _ = server
+    call(base, "/api/rules/add", {"keyword": "dune", "category": "Literature/Science Fiction", "priority": -1,
+                                   "unless": "messiah"}, token=app.token)
+    rule = next(r for r in call(base, "/api/rules")[1]["rules"] if r["keyword"] == "dune")
+    assert rule["priority"] == -1 and rule["unless"] == "messiah"
+    assert call(base, "/api/rules/add", {"keyword": "x", "category": "Y", "priority": 7}, token=app.token)[0] == 400
+    call(base, "/api/categorize", {"recompute": True}, token=app.token)
+    import time
+    for _ in range(50):
+        if not call(base, "/api/job")[1]["running"]:
+            break
+        time.sleep(0.1)
+    _, queue = call(base, "/api/review")
+    dune = [i for i in queue["items"] if i["category"] == "Literature/Science Fiction"]
+    assert dune and call(base, "/api/categories")[1]["review"] == queue["total"]
+    assert call(base, "/api/files?category=__review__")[1]["total"] >= len(dune)
+    status, res = call(base, "/api/review/accept", {"shas": [dune[0]["sha256"]]}, token=app.token)
+    assert status == 200 and res["accepted"] == 1
+    _, detail = call(base, f"/api/files/{dune[0]['id']}")
+    assert detail["category_source"] == "manual" and not detail["category_review"]
+    if len(dune) > 1:
+        assert call(base, "/api/review/reject", {"shas": [dune[1]["sha256"]]}, token=app.token)[1]["rejected"] == 1
