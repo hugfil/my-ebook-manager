@@ -34,7 +34,7 @@ from .scanner import ScanError, scan
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 5
+API_LEVEL = 6
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -237,7 +237,7 @@ def category_summary(conn: sqlite3.Connection) -> dict:
         )
     }
     books = conn.execute("SELECT COUNT(DISTINCT sha256) FROM files WHERE missing = 0").fetchone()[0]
-    from .online import candidates
+    from .online import pending_counts
 
     looked = conn.execute(
         "SELECT status, COUNT(*) FROM online_lookups GROUP BY status"
@@ -253,8 +253,7 @@ def category_summary(conn: sqlite3.Connection) -> dict:
         ).fetchone()[0],
         "lookup": {
             "done": {r[0]: r[1] for r in looked},
-            "pending_uncategorized": len(candidates(conn, "uncategorized")),
-            "pending_all": len(candidates(conn, "all")),
+            "pending": pending_counts(conn),
             "google_key": google_key_source(conn),
         },
     }
@@ -461,9 +460,16 @@ class App:
                                   lambda conn, progress: cats.categorize(conn, recompute=recompute))
         if path == "/api/lookup":
             scope = "all" if body.get("scope") == "all" else "uncategorized"
-            refresh = bool(body.get("refresh"))
-            return self.job.start("lookup", "online lookup",
-                                  lambda conn, progress: run_lookup(conn, scope=scope, refresh=refresh, progress=progress))
+            again = "all" if body.get("refresh") else body.get("again") or "none"
+            if again not in ("none", "not_found", "all"):
+                raise ApiError(400, "invalid choice of books to look up again")
+            shas = None
+            if body.get("file_ids") or body.get("shas"):
+                with self.connect() as conn:
+                    shas = _shas(conn, body)
+            label = f"online lookup of {len(shas)} book(s)" if shas is not None else "online lookup"
+            return self.job.start("lookup", label, lambda conn, progress: run_lookup(
+                conn, scope=scope, again=again, shas=shas, progress=progress))
         if path == "/api/settings/google-key":
             with self.connect() as conn:
                 try:

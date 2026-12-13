@@ -376,3 +376,27 @@ def test_old_catalog_gets_weights_and_is_recategorized(tmp_path):
     assert tuple(category_of(conn, "x.epub")) == ("Development/Data Science & AI", "keyword")
     assert conn.execute("SELECT priority FROM category_rules WHERE keyword = 'bible'").fetchone()[0] == -1
     conn.close()
+
+
+def test_lookup_again_choices(conn, tmp_path):
+    from ebook_manager.online import candidates, pending_counts
+
+    for name in ("Dune", "Emma", "Ulysses"):
+        make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    search = {"docs": [{"title": "Dune", "author_name": ["Someone"], "subject": ["Science fiction"]}]}
+    run_lookup(conn, scope="all", fetch=fake_fetch({"search.json": search}, []), delay=0)
+    status = {r[0]: r[1] for r in conn.execute(
+        "SELECT f.title, ol.status FROM files f JOIN online_lookups ol ON ol.sha256 = f.sha256")}
+    assert status == {"Dune": "found", "Emma": "not_found", "Ulysses": "not_found"}
+    assert candidates(conn, "all") == []
+    assert {r["title"] for r in candidates(conn, "all", again="not_found")} == {"Emma", "Ulysses"}
+    assert len(candidates(conn, "all", again="all")) == 3
+    assert pending_counts(conn)["all"] == {"none": 0, "not_found": 2, "all": 3}
+    dune = conn.execute("SELECT sha256 FROM files WHERE title = 'Dune'").fetchone()[0]
+    calls = []
+    c = run_lookup(conn, shas=[dune], fetch=fake_fetch({"search.json": search}, calls), delay=0)
+    assert c["looked_up"] == 1 and c["found"] == 1 and len(calls) == 1  # asked again although found
+    import pytest
+    with pytest.raises(ValueError):
+        candidates(conn, again="bogus")

@@ -325,30 +325,63 @@ def _merge(first: dict | None, second: dict) -> dict:
 # ------------------------------------------------------------------ catalog
 
 
-def candidates(conn: sqlite3.Connection, scope: str = "uncategorized", refresh: bool = False) -> list[sqlite3.Row]:
+AGAIN = ("none", "not_found", "all")
+
+
+def candidates(
+    conn: sqlite3.Connection,
+    scope: str = "uncategorized",
+    refresh: bool = False,
+    again: str = "none",
+    shas: Iterable[str] | None = None,
+) -> list[sqlite3.Row]:
     """One row per content to look up.
 
     scope: 'uncategorized' (no category yet, a weak keyword/folder guess, or one to review)
-           or 'all' (every book not looked up yet).
+           or 'all' (every book).
+    again: which books already looked up are asked again: 'none' (only books
+           never looked up, or whose lookup failed), 'not_found' (also those
+           not found) or 'all' (everything; `refresh=True` is the same).
+    shas:  only these contents, always asked again (scope and again are ignored).
     """
+    if refresh:
+        again = "all"
+    if again not in AGAIN:
+        raise ValueError(f"again must be one of {', '.join(AGAIN)}")
     sql = (
         "SELECT f.sha256, f.isbn, f.title, f.authors FROM files f "
         "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
         "LEFT JOIN online_lookups ol ON ol.sha256 = f.sha256 "
         "WHERE f.missing = 0 AND (f.isbn IS NOT NULL OR f.title IS NOT NULL)"
     )
-    if scope == "uncategorized":
-        sql += " AND (bc.source IS NULL OR bc.source IN ('keyword', 'folder') OR bc.review = 1)"
-    if not refresh:
-        sql += " AND (ol.status IS NULL OR ol.status = 'error')"
+    params: list = []
+    if shas is not None:
+        wanted = sorted(set(shas))
+        if not wanted:
+            return []
+        sql += f" AND f.sha256 IN ({','.join('?' * len(wanted))})"
+        params += wanted
+    else:
+        if scope == "uncategorized":
+            sql += " AND (bc.source IS NULL OR bc.source IN ('keyword', 'folder') OR bc.review = 1)"
+        if again == "none":
+            sql += " AND (ol.status IS NULL OR ol.status = 'error')"
+        elif again == "not_found":
+            sql += " AND (ol.status IS NULL OR ol.status IN ('error', 'not_found'))"
     sql += " ORDER BY f.isbn IS NULL, f.meta_source = 'embedded' DESC, f.id"
     seen: set[str] = set()
     out = []
-    for r in conn.execute(sql):
+    for r in conn.execute(sql, params):
         if r["sha256"] not in seen:
             seen.add(r["sha256"])
             out.append(r)
     return out
+
+
+def pending_counts(conn: sqlite3.Connection) -> dict:
+    """How many books each choice of the UI would look up: {scope: {again: n}}."""
+    return {scope: {again: len(candidates(conn, scope, again=again)) for again in AGAIN}
+            for scope in ("uncategorized", "all")}
 
 
 def apply_metadata(conn: sqlite3.Connection, sha: str, data: dict) -> int:
@@ -372,9 +405,11 @@ def run_lookup(
     delay: float = 0.4,
     progress: Callable[[str, str], None] | None = None,
     google_key: str | None = None,
+    again: str = "none",
+    shas: Iterable[str] | None = None,
 ) -> dict:
     sources = Sources(google_key if google_key is not None else google_api_key(conn))
-    rows = candidates(conn, scope, refresh)
+    rows = candidates(conn, scope, refresh, again, shas)
     if limit:
         rows = rows[:limit]
     counts = {"looked_up": 0, "found": 0, "not_found": 0, "errors": 0, "filled": 0, "total": len(rows)}

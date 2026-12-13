@@ -237,3 +237,10 @@ def test_review_endpoints(server):
     assert detail["category_source"] == "manual" and not detail["category_review"]
     if len(dune) > 1:
         assert call(base, "/api/review/reject", {"shas": [dune[1]["sha256"]]}, token=app.token)[1]["rejected"] == 1
+
+
+def test_lookup_choices_in_summary(server):
+    base, app, _ = server
+    pending = call(base, "/api/categories")[1]["lookup"]["pending"]
+    assert set(pending) == {"uncategorized", "all"} and set(pending["all"]) == {"none", "not_found", "all"}
+    assert call(base, "/api/lookup", {"again": "bogus"}, token=app.token)[0] == 400
