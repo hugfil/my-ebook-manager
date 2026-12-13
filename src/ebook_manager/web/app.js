@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 3;
+const API_LEVEL = 4;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -386,6 +386,12 @@ async function loadCategories() {
   $("#lookup-done").textContent = Object.keys(lk.done).length
     ? "Already looked up: " + Object.entries(lk.done).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ")
     : "";
+  $("#google-key-state").textContent = {
+    env: "Google Books: on (key from EBOOKMGR_GOOGLE_API_KEY)",
+    settings: "Google Books: on (key saved)",
+  }[lk.google_key] || "Google Books: off (optional API key)";
+  $("#google-key-clear").hidden = lk.google_key !== "settings";
+  $("#google-key-form").hidden = lk.google_key === "env";
 
   const tree = $("#cat-tree");
   put(tree, ...d.categories.map(c => {
@@ -448,6 +454,14 @@ $("#rule-reset").addEventListener("click", () => {
   if (confirm("Replace all keyword rules with the defaults? Your own rules will be removed.")) catAction("/api/rules/reset", {}, "Rules reset.");
 });
 $("#categorize-btn").addEventListener("click", () => startJob("/api/categorize", { recompute: $("#categorize-recompute").checked }));
+$("#google-key-form").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const key = $("#google-key-input").value.trim();
+  if (!key) return;
+  $("#google-key-input").value = "";
+  catAction("/api/settings/google-key", { key }, "Google API key saved.");
+});
+$("#google-key-clear").addEventListener("click", () => catAction("/api/settings/google-key", { key: "" }, "Google API key removed."));
 $("#lookup-btn").addEventListener("click", () => {
   const scope = $("input[name=lookup-scope]:checked").value;
   startJob("/api/lookup", { scope });
@@ -490,7 +504,10 @@ function jobLines(st) {
   }
   if (st.kind === "lookup") {
     if (st.running) return [`Looking up online … ${st.processed} books`, `found ${c.found || 0} · not found ${c.not_found || 0} · errors ${c.error || 0}`];
-    return ["Online lookup finished.", `looked up ${r.looked_up} · found ${r.found} · not found ${r.not_found} · errors ${r.errors} · ${r.filled} empty fields filled` + (r.stopped ? ` · stopped: ${r.stopped}` : "")];
+    return ["Online lookup finished" + (r.sources ? ` (${r.sources.join(", ")}).` : "."),
+      `looked up ${r.looked_up} · found ${r.found} · not found ${r.not_found} · errors ${r.errors} · ${r.filled} empty fields filled`,
+      ...(r.skipped || []).map(s => `Skipped for the rest of the run: ${s}`),
+      ...(r.stopped ? [`Stopped: ${r.stopped}`] : [])];
   }
   if (st.kind === "categorize") {
     if (st.running) return ["Categorizing …"];

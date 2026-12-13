@@ -28,13 +28,13 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__, db
 from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
-from .online import run_lookup
+from .online import google_key_source, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 3
+API_LEVEL = 4
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -241,6 +241,7 @@ def category_summary(conn: sqlite3.Connection) -> dict:
             "done": {r[0]: r[1] for r in looked},
             "pending_uncategorized": len(candidates(conn, "uncategorized")),
             "pending_all": len(candidates(conn, "all")),
+            "google_key": google_key_source(conn),
         },
     }
 
@@ -441,6 +442,13 @@ class App:
             refresh = bool(body.get("refresh"))
             return self.job.start("lookup", "online lookup",
                                   lambda conn, progress: run_lookup(conn, scope=scope, refresh=refresh, progress=progress))
+        if path == "/api/settings/google-key":
+            with self.connect() as conn:
+                try:
+                    set_google_api_key(conn, body.get("key"))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
+                return {"google_key": google_key_source(conn)}
         if path.startswith(("/api/categories/", "/api/rules/", "/api/category/")):
             with self.connect() as conn:
                 try:

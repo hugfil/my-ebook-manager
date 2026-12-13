@@ -5,7 +5,7 @@ from builders import make_epub, make_mobi, make_pdf
 from ebook_manager import categories as cats
 from ebook_manager import db
 from ebook_manager.metadata import extract
-from ebook_manager.online import look_up, run_lookup
+from ebook_manager.online import Sources, SourceUnavailable, google_api_key, look_up, run_lookup
 from ebook_manager.scanner import scan
 
 
@@ -173,8 +173,59 @@ def test_lookup_by_title_rejects_a_different_book(tmp_path):
 def test_lookup_falls_back_to_google_books(tmp_path):
     calls = []
     g = {"items": [{"volumeInfo": {"title": "Dune", "categories": ["Fiction"], "publishedDate": "1965-08-01", "pageCount": 412}}]}
-    q, provider, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({"googleapis.com": g}, calls))
+    q, provider, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({"googleapis.com": g}, calls), Sources("k"))
     assert provider == "googlebooks" and data["subjects"] == ["Fiction"] and data["year"] == 1965
+    assert "key=k" in calls[-1]
+
+
+def test_google_books_is_not_asked_without_a_key(monkeypatch):
+    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    calls = []
+    q, provider, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({}, calls))
+    assert data is None and calls and all("googleapis" not in u for u in calls)
+
+
+def refusing(host_part, code, responses=None):
+    calls = []
+    ok = fake_fetch(responses or {}, calls)
+
+    def fetch(url):
+        if host_part in url:
+            calls.append(url)
+            raise SourceUnavailable(host_part, code)
+        return ok(url)
+    return fetch, calls
+
+
+def test_a_refusing_source_is_skipped_for_the_rest_of_the_run(conn, tmp_path):
+    for name in ("Dune", "Emma", "Ulysses"):
+        make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    fetch, calls = refusing("googleapis.com", 429)
+    c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
+    assert c["errors"] == 0 and c["not_found"] == 3 and "stopped" not in c
+    assert len([u for u in calls if "googleapis" in u]) == 1  # asked once, then skipped
+    assert c["skipped"] and "429" in c["skipped"][0]
+
+
+def test_lookup_stops_when_every_source_refuses(conn, tmp_path):
+    for name in ("Dune", "Emma"):
+        make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    fetch, calls = refusing("openlibrary.org", 429)
+    c = run_lookup(conn, fetch=fetch, delay=0, google_key="")
+    assert c["looked_up"] == 0 and "429" in c["stopped"]
+    assert conn.execute("SELECT COUNT(*) FROM online_lookups").fetchone()[0] == 0  # nothing cached
+    assert run_lookup(conn, fetch=fake_fetch({}, []), delay=0, google_key="")["total"] == 2
+
+
+def test_google_key_from_settings(conn, monkeypatch):
+    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    assert google_api_key(conn) is None
+    db.set_setting(conn, "google_api_key", " abc ")
+    assert google_api_key(conn) == "abc"
+    monkeypatch.setenv("EBOOKMGR_GOOGLE_API_KEY", "env")
+    assert google_api_key(conn) == "env"
 
 
 def test_lookup_network_errors_are_not_cached(conn, tmp_path):
@@ -189,3 +240,31 @@ def test_lookup_network_errors_are_not_cached(conn, tmp_path):
     c = run_lookup(conn, fetch=broken, delay=0)
     assert c["errors"] == 1
     assert run_lookup(conn, fetch=fake_fetch({}, []), delay=0)["total"] == 1  # retried next time
+
+
+def test_http_refusals_mark_the_source_unavailable(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    import pytest
+
+    from ebook_manager import online
+
+    def raiser(code):
+        def urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, None)
+        return urlopen
+
+    monkeypatch.setattr(urllib.request, "urlopen", raiser(429))
+    with pytest.raises(online.SourceUnavailable):
+        online.http_get_json("https://www.googleapis.com/books/v1/volumes?q=x")
+    monkeypatch.setattr(urllib.request, "urlopen", raiser(400))
+    with pytest.raises(online.SourceUnavailable):
+        online.http_get_json("https://www.googleapis.com/books/v1/volumes?q=x")
+    with pytest.raises(online.LookupError_) as exc:
+        online.http_get_json("https://openlibrary.org/search.json?q=x")
+    assert not isinstance(exc.value, online.SourceUnavailable)
+    monkeypatch.setattr(urllib.request, "urlopen", raiser(500))
+    with pytest.raises(online.LookupError_) as exc:
+        online.http_get_json("https://openlibrary.org/search.json?q=x")
+    assert not isinstance(exc.value, online.SourceUnavailable)

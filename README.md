@@ -111,7 +111,7 @@ share their category. Suggestions come from, in this order:
 1. **Subjects inside the file**: EPUB `dc:subject`, PDF keywords/subject,
    MOBI/AZW3 subject, FB2 genre.
 2. **Online lookup** (optional, only when you run it): subjects from Open
-   Library or Google Books.
+   Library, and Google Books if you add an API key.
 3. **Folder names**, e.g. `Programacao/Java` (generic names like `ebooks` or
    `Downloads` are ignored).
 4. **Keywords in the title** or publisher.
@@ -146,13 +146,26 @@ ebookmgr lookup --limit 50
 ```
 
 Only the **ISBN**, or the **title and first author** when there is no ISBN,
-is sent to Open Library and, if needed, Google Books. File names, folders and
-files never leave your computer. Answers are cached in the catalog, so each
-book is looked up once (`--refresh` to ask again). Besides subjects, the answer
-fills fields that are empty locally (publisher, year, pages, language); data
-read from the files is never overwritten. Results from a title search are only
-used when the title really matches. Google Books has a small anonymous daily
-quota; set `EBOOKMGR_GOOGLE_API_KEY` to use your own key.
+is sent to Open Library and, if you set up a key, Google Books. File names,
+folders and files never leave your computer. Answers are cached in the catalog,
+so each book is looked up once (`--refresh` to ask again); books whose lookup
+failed are tried again next time. Besides subjects, the answer fills fields
+that are empty locally (publisher, year, pages, language); data read from the
+files is never overwritten. Results from a title search are only used when the
+title really matches.
+
+If a service refuses requests (rate limit, quota or invalid key: HTTP 429,
+403, 401) it is skipped for the rest of the run instead of counting as a
+connection error; when no service is left the run stops and the remaining books
+are kept for later.
+
+**Google Books (optional).** Google gives requests without a key no quota, so
+it is only asked when you provide your own free API key: in the
+[Google Cloud console](https://console.cloud.google.com/) create a project,
+enable the *Books API* and create an API key under *Credentials*. Then either
+paste it in the UI (Categories → Look up online → Google Books), run
+`ebookmgr google-key YOUR_KEY` (saved in the catalog file; `--clear` removes
+it), or set the `EBOOKMGR_GOOGLE_API_KEY` environment variable.
 
 ### Where the catalog lives
 
