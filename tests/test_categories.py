@@ -191,22 +191,7 @@ def test_lookup_network_errors_are_not_cached(conn, tmp_path):
     assert run_lookup(conn, fetch=fake_fetch({}, []), delay=0)["total"] == 1  # retried next time
 
 
-def test_default_rules_are_english_only_and_old_portuguese_ones_are_removed(tmp_path):
-    from ebook_manager.categories import DEFAULT_RULES, RETIRED_DEFAULT_RULES
 
-    defaults = {k for kws in DEFAULT_RULES.values() for k in kws}
-    assert not defaults & {k for k, _ in RETIRED_DEFAULT_RULES}
-
-    path = tmp_path / "old.sqlite"
-    conn = db.connect(path)
-    # a catalog seeded by the first version, plus a Portuguese rule the user added
-    conn.execute("INSERT INTO category_rules (keyword, category, priority) VALUES ('poesia', 'Literature/Poetry', 0)")
-    conn.execute("INSERT INTO category_rules (keyword, category, priority) VALUES ('romance policial', 'Literature/Mystery & Thriller', 5)")
-    db.set_setting(conn, "default_rules_version", "1")
-    conn.close()
-
-    conn = db.connect(path)
-    keywords = {r[0] for r in conn.execute("SELECT keyword FROM category_rules")}
-    assert "poesia" not in keywords
-    assert "romance policial" in keywords  # user rules are kept
-    assert "poetry" in keywords
+def test_default_rules_are_english_only():
+    for word in ("poesia", "programacao", "musica", "literatura", "ficcao"):
+        assert all(word not in kws for kws in cats.DEFAULT_RULES.values())

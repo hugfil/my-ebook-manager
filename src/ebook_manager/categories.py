@@ -94,101 +94,6 @@ DEFAULT_RULES: dict[str, list[str]] = {
     "Development/Games": ["game development", "game programming", "unity 3d", "unity game", "unreal engine", "godot"],
 }
 
-# Portuguese keywords shipped by the first version of the defaults. Catalogs
-# seeded with them get them removed once (rules stay English-only).
-RETIRED_DEFAULT_RULES: list[tuple[str, str]] = [
-    ("literatura", "Literature"),
-    ("ficcao", "Literature/Fiction"),
-    ("contos", "Literature/Fiction"),
-    ("classicos", "Literature/Classics"),
-    ("poesia", "Literature/Poetry"),
-    ("poemas", "Literature/Poetry"),
-    ("poeta", "Literature/Poetry"),
-    ("teatro", "Literature/Drama"),
-    ("ficcao cientifica", "Literature/Science Fiction"),
-    ("fantasia", "Literature/Fantasy"),
-    ("policial", "Literature/Mystery & Thriller"),
-    ("banda desenhada", "Comics & Graphic Novels"),
-    ("bd", "Comics & Graphic Novels"),
-    ("infantil", "Children & Young Adult"),
-    ("juvenil", "Children & Young Adult"),
-    ("biografia", "Biography & Memoir"),
-    ("autobiografia", "Biography & Memoir"),
-    ("memorias", "Biography & Memoir"),
-    ("historia", "History"),
-    ("filosofia", "Philosophy"),
-    ("religiao", "Religion & Spirituality"),
-    ("espiritualidade", "Religion & Spirituality"),
-    ("biblia", "Religion & Spirituality"),
-    ("teologia", "Religion & Spirituality"),
-    ("psicologia", "Psychology"),
-    ("autoajuda", "Self-Help"),
-    ("auto ajuda", "Self-Help"),
-    ("desenvolvimento pessoal", "Self-Help"),
-    ("produtividade", "Self-Help"),
-    ("economia", "Business & Economics"),
-    ("gestao", "Business & Economics"),
-    ("financas", "Business & Economics"),
-    ("investimento", "Business & Economics"),
-    ("empreendedorismo", "Business & Economics"),
-    ("lideranca", "Business & Economics"),
-    ("politica", "Politics & Society"),
-    ("sociologia", "Politics & Society"),
-    ("ciencia", "Science"),
-    ("ciencias", "Science"),
-    ("matematica", "Science/Mathematics"),
-    ("calculo", "Science/Mathematics"),
-    ("estatistica", "Science/Mathematics"),
-    ("fisica", "Science/Physics"),
-    ("biologia", "Science/Biology"),
-    ("quimica", "Science/Chemistry"),
-    ("astronomia", "Science/Astronomy"),
-    ("saude", "Health & Fitness"),
-    ("nutricao", "Health & Fitness"),
-    ("medicina", "Health & Fitness"),
-    ("dieta", "Health & Fitness"),
-    ("culinaria", "Cooking"),
-    ("receitas", "Cooking"),
-    ("cozinha", "Cooking"),
-    ("viagem", "Travel"),
-    ("viagens", "Travel"),
-    ("guia de viagem", "Travel"),
-    ("arte", "Art & Design"),
-    ("desenho", "Art & Design"),
-    ("pintura", "Art & Design"),
-    ("arquitetura", "Art & Design"),
-    ("fotografia", "Photography"),
-    ("musica", "Music"),
-    ("teoria musical", "Music/Theory"),
-    ("harmonia", "Music/Theory"),
-    ("solfejo", "Music/Theory"),
-    ("guitarra", "Music/Instruments"),
-    ("baixo", "Music/Instruments"),
-    ("bateria", "Music/Instruments"),
-    ("violino", "Music/Instruments"),
-    ("partituras", "Music/Scores"),
-    ("partitura", "Music/Scores"),
-    ("linguas", "Languages"),
-    ("gramatica", "Languages"),
-    ("dicionario", "Languages"),
-    ("ingles", "Languages"),
-    ("educacao", "Education"),
-    ("ensino", "Education"),
-    ("referencia", "Reference"),
-    ("enciclopedia", "Reference"),
-    ("computacao", "Computing"),
-    ("informatica", "Computing"),
-    ("redes", "Computing/Networking"),
-    ("seguranca", "Computing/Security"),
-    ("criptografia", "Computing/Security"),
-    ("programacao", "Development"),
-    ("engenharia de software", "Development"),
-    ("algoritmos", "Development"),
-    ("bases de dados", "Development/Databases"),
-    ("inteligencia artificial", "Development/Data Science & AI"),
-]
-DEFAULT_RULES_VERSION = "2"
-
 # Folder names that say nothing about the content.
 GENERIC_FOLDERS = {
     "books", "book", "ebooks", "ebook", "livros", "livro", "library", "biblioteca", "downloads",
@@ -238,20 +143,6 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
         [(norm_text(k).strip(), cat) for cat, kws in DEFAULT_RULES.items() for k in kws],
     )
     conn.commit()
-
-
-def upgrade_defaults(conn: sqlite3.Connection) -> None:
-    """Bring rules seeded by an older version of the defaults up to date."""
-    from .db import get_setting, set_setting
-
-    if get_setting(conn, "default_rules_version") == DEFAULT_RULES_VERSION:
-        return
-    conn.executemany(
-        "DELETE FROM category_rules WHERE keyword = ? AND category = ? AND priority = 0",
-        [(norm_text(k).strip(), c) for k, c in RETIRED_DEFAULT_RULES],
-    )
-    conn.commit()
-    set_setting(conn, "default_rules_version", DEFAULT_RULES_VERSION)
 
 
 def reset_rules(conn: sqlite3.Connection) -> None:

@@ -155,9 +155,6 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
 
         seed_defaults(conn)
         set_setting(conn, "categories_seeded", now_iso())
-    from .categories import upgrade_defaults
-
-    upgrade_defaults(conn)
     return conn
 
 
