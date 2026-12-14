@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -128,6 +128,39 @@ CREATE TABLE IF NOT EXISTS decisions (
     sha256        TEXT PRIMARY KEY,
     decision      TEXT NOT NULL CHECK (decision IN ('keep', 'discard')),
     decided_at    TEXT NOT NULL
+);
+
+-- Consolidated library folders (identified by the id in their .ebookmgr/library.json):
+-- which content was copied where, and a log of every run so it can be undone.
+CREATE TABLE IF NOT EXISTS library_copies (
+    library       TEXT NOT NULL,             -- id from the library's marker file
+    sha256        TEXT NOT NULL,
+    rel_path      TEXT NOT NULL,             -- inside the library, '/' separated
+    size          INTEGER NOT NULL,
+    copied_at     TEXT NOT NULL,
+    PRIMARY KEY (library, sha256)
+);
+CREATE TABLE IF NOT EXISTS organize_runs (
+    id            INTEGER PRIMARY KEY,
+    library       TEXT NOT NULL,
+    dest          TEXT NOT NULL,
+    folder_template TEXT NOT NULL,
+    name_template TEXT NOT NULL,
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    copied        INTEGER DEFAULT 0,
+    renamed       INTEGER DEFAULT 0,
+    failed        INTEGER DEFAULT 0,
+    undone_at     TEXT
+);
+CREATE TABLE IF NOT EXISTS organize_log (
+    id            INTEGER PRIMARY KEY,
+    run_id        INTEGER NOT NULL REFERENCES organize_runs(id) ON DELETE CASCADE,
+    action        TEXT NOT NULL CHECK (action IN ('copy', 'rename', 'adopt')),
+    sha256        TEXT NOT NULL,
+    src           TEXT,                      -- copy: 'drive:/path'; rename: old path in the library
+    dst           TEXT NOT NULL,             -- path in the library
+    done_at       TEXT NOT NULL
 );
 """
 

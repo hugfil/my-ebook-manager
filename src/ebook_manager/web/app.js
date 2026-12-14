@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 6;
+const API_LEVEL = 7;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -90,7 +90,7 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { library: loadLibrary, dupes: loadDupes, categories: loadCategories, drives: loadDrives };
+const VIEWS = { library: loadLibrary, dupes: loadDupes, categories: loadCategories, consolidate: loadConsolidate, drives: loadDrives };
 function show(view) {
   if (!VIEWS[view]) view = "library";
   for (const t of $$(".tab")) t.classList.toggle("on", t.dataset.view === view);
@@ -588,6 +588,198 @@ async function loadDrives() {
   )));
 }
 
+
+// ------------------------------------------------------------------ consolidate (rename + copy to the library)
+
+const ACTION_LABEL = { copy: "Copy", rename: "Rename", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
+const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null };
+
+async function loadConsolidate() {
+  if (!con.loaded) {
+    const d = await api("/api/organize");
+    $("#tpl-folder").value = d.folder_template;
+    $("#tpl-name").value = d.name_template;
+    con.defaults = d.defaults;
+    if (d.dest && !$("#plan-dest").value) $("#plan-dest").value = d.dest;
+    put($("#tpl-fields"), ...Object.entries(d.fields).map(([k, help]) =>
+      h("button", { type: "button", title: help, onclick: () => insertField(k) }, `{${k}}`)));
+    con.loaded = true;
+  }
+  previewTemplates();
+  if ($("#plan-dest").value.trim()) loadReport();
+}
+
+function insertField(name) {
+  const input = con.lastInput || $("#tpl-name");
+  const token = `{${name}}`;
+  const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, start) + token + input.value.slice(end);
+  input.focus();
+  input.setSelectionRange(start + token.length, start + token.length);
+  previewTemplates();
+}
+for (const id of ["#tpl-folder", "#tpl-name"]) {
+  $(id).addEventListener("focus", e => (con.lastInput = e.target));
+  $(id).addEventListener("input", debounce(previewTemplates, 250));
+}
+
+async function previewTemplates() {
+  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value, limit: 8 });
+  try {
+    const d = await api("/api/organize/preview?" + params);
+    $("#tpl-error").hidden = true;
+    put($("#tpl-examples"), ...d.examples.map(r => h("tr", {}, h("td", { class: "sub", title: r.current }, r.current), h("td", { title: r.new }, r.new))));
+    if (!d.examples.length) put($("#tpl-examples"), h("tr", {}, h("td", { colspan: 2, class: "sub" }, "Scan some books first.")));
+  } catch (e) {
+    $("#tpl-error").textContent = e.message;
+    $("#tpl-error").hidden = false;
+  }
+}
+
+async function saveTemplates(quiet = false) {
+  const d = await api("/api/organize/templates", { folder: $("#tpl-folder").value, name: $("#tpl-name").value });
+  $("#tpl-folder").value = d.folder_template;
+  $("#tpl-name").value = d.name_template;
+  if (!quiet) toast("Templates saved.");
+}
+$("#tpl-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try { await saveTemplates(); } catch (err) { toast(err.message, true); }
+});
+$("#tpl-reset").addEventListener("click", () => {
+  $("#tpl-folder").value = con.defaults.folder_template;
+  $("#tpl-name").value = con.defaults.name_template;
+  previewTemplates();
+});
+$("#tpl-preset").addEventListener("change", e => {
+  if (!e.target.value) return;
+  [$("#tpl-folder").value, $("#tpl-name").value] = e.target.value.split("|");
+  e.target.value = "";
+  previewTemplates();
+});
+
+$("#plan-browse").addEventListener("click", () => openBrowser($("#plan-dest")));
+
+$("#plan-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  await makePlan();
+});
+
+async function makePlan() {
+  const btn = $("#plan-btn");
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    await saveTemplates(true);
+    con.plan = await api("/api/organize/plan", { dest: $("#plan-dest").value.trim(), skip_undecided: $("#plan-skip").checked });
+    $("#plan-dest").value = con.plan.summary.dest;
+    renderPlan();
+    loadReport();
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Preview"; }
+}
+
+function renderPlan() {
+  const { summary: s, items } = con.plan;
+  $("#plan-out").hidden = false;
+  const todo = s.copy + s.rename + s.adopt;
+  const kpi = (n, label, cls) => h("div", { class: "kpi" + (cls ? " " + cls : "") }, h("b", {}, n), h("span", {}, label));
+  put($("#plan-kpis"),
+    kpi(s.books, "books in the library"),
+    kpi(s.copy + s.adopt, "to copy"),
+    kpi(s.rename, "to rename in the library"),
+    kpi(s.present, "already there"),
+    s.unavailable ? kpi(s.unavailable, "not reachable now", "bad") : null,
+    kpi(size(s.bytes_to_copy), "size to copy"),
+    kpi(s.free_bytes == null ? "?" : size(s.free_bytes), "free on the disk", s.enough_space ? "" : "bad"));
+  const notes = [];
+  if (!s.library) notes.push(["", "This folder is not a library yet: it is created on the first run."]);
+  if (!s.enough_space) notes.push(["bad", "Not enough free space for this run."]);
+  if (s.skipped_discarded) notes.push(["", `${plural(s.skipped_discarded, "version")} you marked to discard ${s.skipped_discarded === 1 ? "is" : "are"} left out.`]);
+  if (s.skipped_undecided) notes.push(["warn", `${plural(s.skipped_undecided, "version")} in undecided duplicate groups ${s.skipped_undecided === 1 ? "is" : "are"} left out.`]);
+  else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or tick “Leave out…”.`]);
+  if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review (Categories → To review).`]);
+  if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now because ${s.unavailable === 1 ? "its drive is" : "their drives are"} not connected; run again later to add ${s.unavailable === 1 ? "it" : "them"}.`]);
+  if (s.renamed_for_conflict) notes.push(["", `${plural(s.renamed_for_conflict, "name")} got a number because another book or file had the same name.`]);
+  if (s.extras) notes.push(["", `${plural(s.extras, "file")} in the library ${s.extras === 1 ? "is" : "are"} no longer wanted (discarded since). ${s.extras === 1 ? "It is" : "They are"} left there.`]);
+  put($("#plan-notes"), ...notes.map(([cls, t]) => h("li", { class: cls }, t)));
+
+  const counts = { todo, copy: s.copy + s.adopt, rename: s.rename, unavailable: s.unavailable, present: s.present, all: items.length };
+  const labels = { todo: "To do", copy: "Copy", rename: "Rename", unavailable: "Not reachable", present: "Already there", all: "All" };
+  if (!counts[con.filter] && con.filter !== "todo") con.filter = "todo";
+  put($("#plan-filter"), ...Object.keys(labels).filter(k => k === "todo" || k === "all" || counts[k]).map(k =>
+    h("button", { class: con.filter === k ? "on" : "", onclick: () => { con.filter = k; renderPlan(); } }, `${labels[k]} (${counts[k]})`)));
+  const match = {
+    todo: i => ["copy", "rename", "adopt"].includes(i.action), copy: i => i.action === "copy" || i.action === "adopt",
+    rename: i => i.action === "rename", unavailable: i => i.action === "unavailable", present: i => i.action === "present", all: () => true,
+  }[con.filter];
+  const rows = items.filter(match);
+  const LIMIT = 500;
+  $("#plan-shown").textContent = rows.length > LIMIT ? `showing the first ${LIMIT} of ${rows.length}` : "";
+  put($("#plan-list"), ...rows.slice(0, LIMIT).map(i => h("tr", {},
+    h("td", {}, h("span", { class: "badge " + i.action }, ACTION_LABEL[i.action])),
+    h("td", { class: "path sub", title: i.action === "rename" ? i.current : (i.source_path || i.source) }, i.action === "rename" ? i.current : i.source),
+    h("td", { class: "path", title: i.target }, i.target),
+    h("td", { class: "num" }, size(i.size)),
+    h("td", { class: "sub", title: i.notes.join("; ") }, [
+      i.undecided ? "undecided duplicate" : null, i.review ? "category to review" : null, ...i.notes].filter(Boolean).join("; ")))));
+  if (!rows.length) put($("#plan-list"), h("tr", {}, h("td", { colspan: 5, class: "sub" }, todo ? "Nothing here." : "Nothing to do: the library is up to date.")));
+  $("#plan-run").disabled = !todo || !s.enough_space;
+  $("#plan-run").textContent = todo ? `Start copying (${todo})` : "Nothing to do";
+}
+
+$("#plan-run").addEventListener("click", () => {
+  const s = con.plan.summary;
+  const msg = `Copy ${plural(s.copy + s.adopt, "book")} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") +
+    ` into ${s.dest}?\n\nYour original files are not touched. You can stop the app at any time and run again to resume.`;
+  if (confirm(msg)) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked });
+});
+
+async function loadReport() {
+  const dest = $("#plan-dest").value.trim();
+  if (!dest) return;
+  try {
+    con.report = await api("/api/consolidate/report?" + new URLSearchParams({ dest }));
+  } catch (e) { $("#report-panel").hidden = true; return; }
+  const r = con.report;
+  $("#report-panel").hidden = !r.library;
+  if (!r.library) return;
+  $("#report-count").textContent = `${plural(r.count, "file")} · ${size(r.bytes)}`;
+  $("#report-rest").textContent = r.not_in_library ? `${plural(r.not_in_library, "book")} on other drives ${r.not_in_library === 1 ? "is" : "are"} not in the library yet.` : "";
+  $("#report-csv").disabled = !r.count;
+  const LIMIT = 500;
+  put($("#report-list"), ...r.files.slice(0, LIMIT).map(f => h("tr", {},
+    h("td", {}, f.volume), h("td", { class: "path", title: f.full_path || f.rel_path }, f.rel_path),
+    h("td", { class: "num" }, size(f.size)), h("td", { class: "sub" }, f.reason),
+    h("td", { class: "path sub", title: f.library_file }, f.library_file))),
+    r.files.length > LIMIT ? h("tr", {}, h("td", { colspan: 5, class: "sub" }, `… and ${r.files.length - LIMIT} more in the downloaded list.`)) : null);
+  if (!r.count) put($("#report-list"), h("tr", {}, h("td", { colspan: 5, class: "sub" }, "Nothing yet.")));
+  const undoable = r.history.find(x => !x.undone_at);
+  put($("#run-list"), ...r.history.map(x => h("tr", {},
+    h("td", {}, x.id), h("td", {}, (x.started_at || "").replace("T", " ").slice(0, 16)),
+    h("td", { class: "sub", title: `${x.folder_template} | ${x.name_template}` }, `${x.folder_template || "(root)"} / ${x.name_template}`),
+    h("td", { class: "num" }, x.copied), h("td", { class: "num" }, x.renamed), h("td", { class: "num" }, x.failed),
+    h("td", {}, x.undone_at ? h("span", { class: "badge muted" }, "undone")
+      : x === undoable ? h("button", { class: "danger job-btn", title: "Remove the copies this run made from the library and put renamed books back", onclick: () => undoRun(x) }, "Undo") : ""))));
+}
+
+function undoRun(run) {
+  const msg = `Undo run ${run.id}? The ${run.copied} file(s) it copied into the library are removed (only if unchanged) and books it renamed get their old names back.\n\nFiles outside the library are not touched.`;
+  if (confirm(msg)) startJob("/api/consolidate/undo", { dest: con.report.dest, run_id: run.id });
+}
+
+$("#report-csv").addEventListener("click", () => {
+  const cols = ["volume", "rel_path", "full_path", "size", "title", "reason", "library_file"];
+  const esc = v => { const t = v == null ? "" : String(v); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const lines = [["drive", "path", "full_path", "size", "title", "reason", "library_file"].join(","),
+    ...con.report.files.map(f => cols.map(c => esc(f[c])).join(","))];
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: "deletable.csv" });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+});
+
 // ------------------------------------------------------------------ background jobs (scan, categorize, lookup)
 
 let polling = null;
@@ -619,6 +811,17 @@ function jobLines(st) {
     if (st.running) return ["Categorizing …"];
     return ["Categorizing finished.", `from file subjects ${r.embedded} · online ${r.online} · folders ${r.folder} · title keywords ${r.keyword} · kept ${r.kept} · set by you ${r.manual} · uncategorized ${r.uncategorized}`,
       ...(r.review ? [`${r.review} of them are guesses waiting in “To review”.`] : [])];
+  }
+  if (st.kind === "consolidate") {
+    if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · renamed ${c.renamed || 0} · already there ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
+    return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · renamed ${r.renamed} · already there ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
+      `${plural(r.deletable, "file")} on other drives (${size(r.deletable_bytes)}) now ${r.deletable === 1 ? "has" : "have"} a verified copy in the library: see the list below (also saved as ${r.report_file}).`,
+      ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
+  }
+  if (st.kind === "undo") {
+    if (st.running) return [`Undoing … ${st.processed} files`];
+    return [`Run ${r.run_id} undone.`, `removed ${r.removed} copies · restored ${r.restored} names · left ${r.skipped}`,
+      ...(r.notes || []).slice(0, 10).map(([p, n]) => `${p}: ${n}`)];
   }
   return [st.label || ""];
 }
@@ -659,6 +862,10 @@ async function pollJob() {
     await loadSummary();
     if (!$("#view-drives").hidden) loadDrives();
     if (!$("#view-categories").hidden) loadCategories();
+    if ((st.kind === "consolidate" || st.kind === "undo") && JOB_STARTED_HERE && !$("#view-consolidate").hidden) {
+      JOB_STARTED_HERE = false;
+      makePlan();
+    }
     if (st.kind === "lookup" && JOB_STARTED_HERE) {
       JOB_STARTED_HERE = false;
       if (!$("#view-library").hidden) loadLibrary();
@@ -695,12 +902,15 @@ function joinPath(base, name) {
   const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
   return base.endsWith(sep) ? base + name : base + sep + name;
 }
-$("#browse-btn").addEventListener("click", () => {
+let browseInput = null;
+function openBrowser(input) {
+  browseInput = input;
   $("#browser").showModal();
-  browseTo($("#scan-folder").value.trim() || null);
-});
+  browseTo(input.value.trim() || null);
+}
+$("#browse-btn").addEventListener("click", () => openBrowser($("#scan-folder")));
 $("#browser").addEventListener("close", () => {
-  if ($("#browser").returnValue === "ok" && browsePath) $("#scan-folder").value = browsePath;
+  if ($("#browser").returnValue === "ok" && browsePath && browseInput) browseInput.value = browsePath;
 });
 
 // ------------------------------------------------------------------ start

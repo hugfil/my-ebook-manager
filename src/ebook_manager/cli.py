@@ -13,6 +13,7 @@ from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
 from .scanner import ScanError, scan
+from . import organize as org
 
 
 def human_size(n: int | None) -> str:
@@ -498,6 +499,155 @@ def cmd_export(args, conn) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- rename + consolidate
+
+
+def cmd_template(args, conn) -> int:
+    if args.reset:
+        org.save_templates(conn, org.DEFAULT_FOLDER_TEMPLATE, org.DEFAULT_NAME_TEMPLATE)
+    elif args.folder is not None or args.name is not None:
+        try:
+            org.save_templates(conn, args.folder, args.name)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    folder, name = org.templates(conn)
+    print(f"Folder template: {folder or '(library root)'}")
+    print(f"Name template:   {name}   (the extension is added)")
+    print("Examples:")
+    for r in org.preview_names(conn, folder, name, limit=args.sample):
+        print(f"  {r['current']}\n    -> {r['new']}")
+    if args.fields:
+        print("Fields (text in [...] is left out when a field in it is empty):")
+        for k, v in org.FIELDS.items():
+            print(f"  {{{k}}}".ljust(18) + v)
+    return 0
+
+
+def _print_plan(plan, limit: int) -> None:
+    s = plan.summary()
+    print(f"Library: {s['dest']}" + ("" if s["library"] else " (new)"))
+    print(f"Templates: folder {s['folder_template'] or '(root)'!r}, name {s['name_template']!r}")
+    print(
+        f"{s['books']} books: copy {s['copy']}, already there {s['present']}, "
+        f"rename in the library {s['rename']}, same-size file to check {s['adopt']}, "
+        f"not reachable {s['unavailable']}"
+    )
+    print(f"To copy: {human_size(s['bytes_to_copy'])}; free: {human_size(s['free_bytes'])}"
+          + ("" if s["enough_space"] else "  ** NOT ENOUGH SPACE **"))
+    if s["skipped_discarded"]:
+        print(f"Left out: {s['skipped_discarded']} versions you marked to discard")
+    if s["skipped_undecided"]:
+        print(f"Left out: {s['skipped_undecided']} versions in duplicate groups you have not decided")
+    elif s["undecided"]:
+        print(f"Note: {s['undecided']} books are in duplicate groups you have not decided; "
+              "every version is copied (use --skip-undecided to leave them out)")
+    if s["review"]:
+        print(f"Note: {s['review']} books use a category that is still waiting for review")
+    if s["renamed_for_conflict"]:
+        print(f"Note: {s['renamed_for_conflict']} names were numbered because another book or file had the same name")
+    if s["extras"]:
+        print(f"Note: {s['extras']} files in the library are no longer wanted (discarded since); they are left there")
+    labels = {"copy": "copy", "rename": "rename", "adopt": "check", "unavailable": "missing", "present": "ok"}
+    shown = 0
+    for item in plan.items:
+        if item.action == "present":
+            continue
+        if limit and shown >= limit:
+            print(f"... {sum(1 for i in plan.items if i.action != 'present') - shown} more (--limit 0 for all, or --csv)")
+            break
+        shown += 1
+        frm = item.current if item.action == "rename" else item.source
+        print(f"  {labels[item.action]:7} {frm}\n          -> {item.target}"
+              + (f"  ({'; '.join(item.notes)})" if item.notes else ""))
+
+
+def _plan_csv(plan, path: str) -> None:
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["action", "source", "target", "size", "title", "authors", "category", "notes"])
+        for i in plan.items:
+            w.writerow([i.action, i.current if i.action == "rename" else i.source, i.target, i.size,
+                        i.title, i.authors, i.category, "; ".join(i.notes)])
+
+
+def cmd_consolidate(args, conn) -> int:
+    try:
+        if args.action in ("preview", "run"):
+            plan = org.build_plan(conn, args.dest, skip_undecided=args.skip_undecided)
+            if args.action == "preview":
+                _print_plan(plan, args.limit)
+                if args.csv:
+                    _plan_csv(plan, args.csv)
+                    print(f"Plan written to {args.csv}")
+                return 0
+            _print_plan(plan, 10)
+            todo = plan.count("copy") + plan.count("rename") + plan.count("adopt")
+            if not todo:
+                print("Nothing to do.")
+                return 0
+            if not args.yes and input(f"Copy/rename {todo} books now? Originals are not touched. [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Cancelled.")
+                return 1
+            counter = {"n": 0}
+
+            def progress(event: str, item: str) -> None:
+                counter["n"] += 1
+                if event in ("error",):
+                    print(f"  {event:9} {item}", file=sys.stderr)
+                elif counter["n"] % 25 == 0:
+                    print(f"  ... {counter['n']} of {len(plan.items)}", file=sys.stderr)
+
+            res = org.run_plan(conn, plan, progress=progress)
+            print(f"Run {res['run_id']}: copied {res['copied']}, renamed {res['renamed']}, "
+                  f"already there {res['present'] + res['adopted']}, not reachable {res['unavailable']}, "
+                  f"failed {res['failed']}")
+            for src, err in res["errors"][:20]:
+                print(f"  error: {src}: {err}", file=sys.stderr)
+            print(f"{res['deletable']} files elsewhere ({human_size(res['deletable_bytes'])}) now have a "
+                  f"verified copy in the library; list: {res['report_file']}")
+            print("Nothing was deleted. Run it again to resume or after connecting more drives.")
+            return 1 if res["failed"] else 0
+        if args.action == "report":
+            rep = org.deletable(conn, args.dest)
+            if not rep["library"]:
+                print(f"{args.dest} is not a library yet: run `ebookmgr consolidate run` first.")
+                return 1
+            for f in rep["files"][: args.limit] if args.limit else rep["files"]:
+                print(f"  {f['volume']}:/{f['rel_path']}  ({human_size(f['size'])})\n      {f['reason']}: {f['library_file']}")
+            if args.limit and rep["count"] > args.limit:
+                print(f"... {rep['count'] - args.limit} more (--limit 0 for all, or --csv)")
+            print(f"{rep['count']} files ({human_size(rep['bytes'])}) could be deleted; "
+                  f"{rep['not_in_library']} books are not in the library yet. Nothing is deleted by this tool.")
+            if args.csv:
+                org.write_report(rep, Path(args.dest), Path(args.csv))
+                print(f"List written to {args.csv}")
+            return 0
+        if args.action == "history":
+            runs = org.history(conn, args.dest)
+            if not runs:
+                print("No runs for this library.")
+            for r in runs:
+                state = f"undone {r['undone_at']}" if r["undone_at"] else ("unfinished" if not r["finished_at"] else "")
+                print(f"  run {r['id']}  {r['started_at']}  copied {r['copied']}, renamed {r['renamed']}, "
+                      f"failed {r['failed']}  {state}\n      folder {r['folder_template']!r} name {r['name_template']!r}")
+            return 0
+        if args.action == "undo":
+            if not args.yes and input("Remove the copies made by this run from the library (and undo its renames)? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Cancelled.")
+                return 1
+            res = org.undo_run(conn, args.dest, args.run)
+            print(f"Undid run {res['run_id']}: removed {res['removed']} copies, restored {res['restored']} names, "
+                  f"skipped {res['skipped']}")
+            for path, note in res["notes"][:20]:
+                print(f"  {path}: {note}")
+            return 0
+    except (org.OrganizeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 # ---------------------------------------------------------------- parser
 
 
@@ -631,6 +781,35 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("rule_id", type=int)
     rsub.add_parser("reset", help="restore the default rules")
     s.set_defaults(func=cmd_rules, category=None)
+
+    s = sub.add_parser("template", help="show or set the folder and file name templates used to consolidate")
+    s.add_argument("--folder", help='folder template, e.g. "{category}/{author_sort}" ("" = library root)')
+    s.add_argument("--name", help='file name template, e.g. "{author} - {title}[ ({year})]"')
+    s.add_argument("--reset", action="store_true", help="back to the default templates")
+    s.add_argument("--fields", action="store_true", help="list the fields you can use")
+    s.add_argument("--sample", type=int, default=8, help="how many examples to show")
+    s.set_defaults(func=cmd_template)
+
+    s = sub.add_parser("consolidate", help="copy one chosen copy of every book to a library folder (e.g. an external disk), renamed by the templates")
+    osub = s.add_subparsers(dest="action", required=True)
+    for name, help_ in (("preview", "show what a run would do (nothing is written)"),
+                        ("run", "copy and verify; resumable; originals are never touched"),
+                        ("report", "files elsewhere that now have a verified copy in the library (never deletes)"),
+                        ("history", "runs made into this library"),
+                        ("undo", "remove the copies of a run from the library and undo its renames")):
+        o = osub.add_parser(name, help=help_)
+        o.add_argument("dest", help="library folder, e.g. F:\\Ebooks")
+        if name in ("preview", "run"):
+            o.add_argument("--skip-undecided", action="store_true",
+                           help="leave out books in duplicate groups you have not decided yet")
+        if name in ("preview", "report"):
+            o.add_argument("--limit", type=int, default=40, help="lines to show (0: all)")
+            o.add_argument("--csv", help="also write the full list to this .csv file")
+        if name in ("run", "undo"):
+            o.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
+        if name == "undo":
+            o.add_argument("--run", type=int, help="run id (default: the latest one not undone)")
+    s.set_defaults(func=cmd_consolidate)
 
     s = sub.add_parser("export", help="export the catalog to .csv or .json")
     s.add_argument("output")

@@ -196,3 +196,35 @@ select.weight.w-1 { color: var(--muted); }
 .review-wrap td { white-space: normal; max-width: 320px; }
 .review-wrap td.review-actions { white-space: nowrap; max-width: none; }
 .lookup-again select { margin-left: 6px; }
+
+/* consolidate */
+.tpl-form { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 12px; align-items: end; margin-bottom: 10px; }
+.tpl-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
+.tpl-form input { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.tpl-actions { display: flex; gap: 10px; align-items: center; }
+.field-chips { margin: 4px 0 10px; }
+.field-chips button { padding: 3px 9px; border-radius: 14px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; background: var(--panel); color: var(--accent); border: 1px solid var(--line); font-weight: 400; }
+.tpl-error { background: var(--discard-soft); color: var(--discard); padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }
+.grid.examples td { max-width: 640px; }
+.grid.examples td:last-child { font-weight: 500; }
+.plan-form { grid-template-columns: 2fr 1.2fr auto; margin-bottom: 14px; }
+.plan-form label.check { flex-direction: row; align-self: center; font-size: 14px; }
+.kpis { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 10px; }
+.kpis .kpi { cursor: default; }
+.kpi.bad { border-color: var(--discard); }
+.kpi.bad b { color: var(--discard); }
+.plan-notes { margin: 0 0 12px; padding-left: 18px; color: var(--muted); }
+.plan-notes li.warn { color: var(--warn); }
+.plan-notes li.bad { color: var(--discard); font-weight: 600; }
+.run-btn { margin-left: auto; }
+.plan-wrap { max-height: 480px; }
+.plan-wrap .grid tbody tr { cursor: default; }
+.plan-wrap td.path { max-width: 460px; }
+.badge.copy { background: var(--accent-soft); color: var(--accent); }
+.badge.rename { background: var(--info-soft); color: var(--info); }
+.badge.adopt { background: var(--warn-soft); color: var(--warn); }
+.badge.unavailable { background: var(--discard-soft); color: var(--discard); }
+.badge.present { background: var(--keep-soft); color: var(--keep); }
+#report-panel { margin-top: 16px; }
+.view > .panel + .panel { margin-top: 16px; }
+@media (max-width: 900px) { .tpl-form, .plan-form { grid-template-columns: 1fr; } }
