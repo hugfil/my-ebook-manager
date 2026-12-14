@@ -1,11 +1,11 @@
 # Ebook Manager
 
 A **local-only** tool to catalog ebooks (PDF, EPUB, MOBI, AZW3, FB2, DJVU, ...)
-spread across many disks and devices, find duplicates, and eventually keep a
-single chosen copy of each book on one external disk.
+spread across many disks and devices, find duplicates, and keep a single
+chosen copy of each book on one external disk, renamed and organized by category.
 
 Nothing leaves your machine: the catalog is a single SQLite file and no
-online service is used.
+online service is used unless you run the optional online lookup.
 
 ## How it works
 
@@ -59,12 +59,18 @@ internet connection is needed. Stop it with `Ctrl+C`.
   look books up online (optional), and edit the category list and the keyword
   rules. In the Library, filter by category, tick books and set a category for
   all of them at once, or change one book's category in its details panel.
+- **Consolidate**: choose how files and folders are named (with examples
+  updated as you type), preview what will be copied to the library folder,
+  start copying, and see which files elsewhere could now be deleted. Runs can
+  be undone.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress, and
   rescan folders of drives that are connected.
 
 ![Library](docs/screenshots/library.png)
 ![Duplicates](docs/screenshots/dupes.png)
 ![Drives & scan](docs/screenshots/drives.png)
+![Consolidate: names and folders](docs/screenshots/templates.png)
+![Consolidate: preview](docs/screenshots/consolidate.png)
 
 Options: `--port 8765` (default; the next free port is used if busy) and
 `--no-browser`.
@@ -194,6 +200,68 @@ paste it in the UI (Categories → Look up online → Google Books), run
 `ebookmgr google-key YOUR_KEY` (saved in the catalog file; `--clear` removes
 it), or set the `EBOOKMGR_GOOGLE_API_KEY` environment variable.
 
+### Rename and consolidate
+
+Copy **one copy of every book** into a single *library* folder, for example on
+the external disk that will hold the final collection, with uniform names and
+one folder per category. Your original files are **never moved, renamed or
+deleted**.
+
+1. **Templates.** The folder template (default `{category}`) and the file name
+   template (default `{author} - {title}[ ({year})]`) build each book's path;
+   the extension is added. Fields: `{author}`, `{author_sort}` (Saramago,
+   José), `{surname}`, `{authors}` (up to three), `{title}`, `{short_title}`
+   (without subtitle), `{year}`, `{publisher}`, `{isbn}`, `{language}`,
+   `{format}`, `{category}` (each level becomes a folder), `{category_top}`,
+   `{category_last}`. Text in `[ ]` is left out when a field inside it is
+   empty. Names are made valid on Windows, macOS and Linux (`?*<>|"` removed, a
+   colon becomes ` - `, no trailing dots, reserved names such as `CON`
+   avoided, long names shortened) and books that would get the same name are
+   numbered `(2)`, `(3)`. A missing author becomes *Unknown Author*, a missing
+   title the file name, a missing category *Uncategorized*.
+2. **Preview.** Shows, for every book, which copy will be read and where it
+   goes. Versions you marked to *discard* are left out; every version of a
+   duplicate group you have not decided is copied unless you choose to leave
+   those groups out. Books whose drive is not connected are listed as *not
+   reachable* (the drive is recognised by its volume id even under another
+   drive letter). The free space on the disk is checked.
+3. **Run.** Each file is copied to a temporary `.part` file, the SHA-256 of the
+   source and of the copy are checked against the catalog, and only then the
+   file gets its name. A file that already exists is never overwritten. The run
+   can be stopped and started again: books already in the library are skipped,
+   and after you connect another drive only its books are copied. If you change
+   the templates, the next run **renames the books inside the library** instead
+   of copying them again.
+4. **Report.** Files on your other drives that now have a verified identical
+   copy in the library, or whose kept version is there, are listed as files you
+   *could* delete. The list is shown in the UI, saved as a CSV in the library's
+   `.ebookmgr` folder after each run, and can be downloaded. Ebook Manager does
+   not delete them.
+5. **Undo.** Every copy and rename is logged. Undoing a run (newest first)
+   removes the copies it made, only if they are unchanged, and gives renamed
+   books their previous names. Only files inside the library are touched.
+
+```bash
+ebookmgr template                                   # current templates with examples
+ebookmgr template --fields                          # list the fields
+ebookmgr template --folder "{category}/{author_sort}" --name "{title}[ ({year})]"
+ebookmgr template --reset
+
+ebookmgr consolidate preview "F:\Ebooks"            # nothing is written
+ebookmgr consolidate preview "F:\Ebooks" --skip-undecided --csv plan.csv
+ebookmgr consolidate run "F:\Ebooks"                # asks before starting (--yes to skip)
+ebookmgr consolidate report "F:\Ebooks" --csv deletable.csv
+ebookmgr consolidate history "F:\Ebooks"
+ebookmgr consolidate undo "F:\Ebooks"               # latest run (--run N for a given one)
+```
+
+The library folder gets a small `.ebookmgr/library.json` marker, so it is
+recognised after a drive letter change. If you later scan the library folder
+itself, its files show up as identical copies of the originals, which is
+expected.
+
+![Could be deleted elsewhere](docs/screenshots/deletable.png)
+
 ### Where the catalog lives
 
 By default `~/.ebook-manager/catalog.sqlite`. Use `--db PATH` or the
@@ -237,16 +305,17 @@ When a file has no embedded title/author, the filename is parsed
   rescans, metadata extraction, duplicate detection, search and export.
 - [x] **Phase 2: decisions.** For each duplicate group choose the version(s) to
   keep, side by side, stored in the catalog and resumable (UI and CLI).
-- [ ] **Phase 3: rename.** Rename files to a template such as
-  `{author} - {title} ({year}).{ext}` with a preview, conflict handling,
-  invalid-character cleanup and an undo log.
-- [ ] **Phase 4: consolidate.** Build a plan that copies each chosen copy to
-  the external disk (folder template, e.g. `{author}/{title}`), verifies the
-  hash after copying and produces a report. Originals are never deleted
-  automatically.
+- [x] **Phase 3: rename.** Name files by a template such as
+  `{author} - {title}[ ({year})]` with a preview, conflict numbering,
+  invalid-character cleanup and an undo log. Renaming is applied to the copies
+  in the library; originals keep their names.
+- [x] **Phase 4: consolidate.** Copy each chosen copy to the library folder
+  (folder template, e.g. `{category}/{author_sort}`), verify the hash after
+  copying, resume, and report what could be deleted elsewhere. Originals are
+  never deleted automatically.
 - [x] **Local UI.** Library, duplicates and scanning in the browser
   (`ebookmgr ui`), running only on this computer.
-- [ ] Rename and consolidation previews in the UI.
+- [x] Rename and consolidation previews in the UI.
 - [x] **Categories** from file subjects, folders, keywords and optional online
   lookup, with manual and bulk editing.
 - [ ] Later: cover thumbnails.

@@ -1,0 +1,196 @@
+import csv
+from pathlib import Path
+
+import pytest
+from builders import make_epub
+
+from ebook_manager import categories as cats
+from ebook_manager import db
+from ebook_manager.duplicates import keep_versions
+from ebook_manager.organize import (
+    OrganizeError,
+    book_fields,
+    build_plan,
+    clean_component,
+    deletable,
+    history,
+    library_id,
+    preview_names,
+    render,
+    run_plan,
+    save_templates,
+    target_path,
+    undo_run,
+    validate_template,
+)
+from ebook_manager.scanner import scan
+
+
+def _row(**kw):
+    base = {"title": "Dune", "authors": "Frank Herbert", "year": 1965, "publisher": "Chilton",
+            "isbn": None, "language": "en", "ext": ".epub", "format": "epub", "filename": "x.epub"}
+    base.update(kw)
+    return base
+
+
+def test_fields_and_optional_parts():
+    v = book_fields(_row(authors="Saramago, José; Someone Else"), "Literature/Novels")
+    assert v["author"] == "José Saramago"
+    assert v["author_sort"] == "Saramago, José"
+    assert v["authors"] == "Saramago, Else"
+    assert v["category_top"] == "Literature" and v["category_last"] == "Novels"
+    tpl = "{author} - {title}[ ({year})]"
+    assert render(tpl, v, folder=False) == "José Saramago - Dune (1965)"
+    v["year"] = ""
+    assert render(tpl, v, folder=False) == "José Saramago - Dune"
+
+
+def test_missing_metadata_defaults():
+    v = book_fields(_row(title=None, authors=None, filename="some scan.pdf", ext=".pdf"), None)
+    assert v["author"] == "Unknown Author" and v["title"] == "some scan"
+    assert target_path("{category}", "{author} - {title}", v) == "Uncategorized/Unknown Author - some scan.pdf"
+
+
+def test_category_levels_become_folders_but_slashes_in_titles_do_not():
+    v = book_fields(_row(title="AC/DC: The Story"), "Music/Rock")
+    assert target_path("{category}/{author}", "{title}", v) == "Music/Rock/Frank Herbert/AC-DC - The Story.epub"
+
+
+def test_windows_safe_names():
+    assert clean_component('What? "Why" <now>*', 50) == "What 'Why' now"
+    assert clean_component("con", 50) == "_con"
+    assert clean_component("Title. ", 50) == "Title"
+    assert clean_component("Author - ", 50) == "Author"
+    long = clean_component("word " * 60, 40)
+    assert len(long) <= 40 and not long.endswith(" ")
+
+
+def test_template_validation():
+    with pytest.raises(ValueError, match="unknown field"):
+        validate_template("{autor}", folder=False)
+    with pytest.raises(ValueError, match="folders"):
+        validate_template("{author}/{title}", folder=False)
+    with pytest.raises(ValueError):
+        validate_template("{title}[ ({year})", folder=False)
+    validate_template("{category}/{author_sort}", folder=True)
+    validate_template("", folder=True)  # everything in the library root
+
+
+@pytest.fixture
+def lib(tmp_path, conn):
+    src_a, src_b = tmp_path / "a", tmp_path / "b"
+    make_epub(src_a / "dune.epub", title="Dune", authors=["Frank Herbert"], year="1965")
+    make_epub(src_b / "copy of dune.epub", title="Dune", authors=["Frank Herbert"], year="1965")
+    make_epub(src_b / "dune-v2.epub", title="Dune", authors=["Frank Herbert"], year="1965", body="other")
+    make_epub(src_a / "neuromancer.epub", title="Neuromancer", authors=["William Gibson"], year="1984")
+    scan(conn, src_a, name="A")
+    scan(conn, src_b, name="B")
+    return tmp_path
+
+
+def _sha(conn, name):
+    return conn.execute("SELECT sha256 FROM files WHERE filename = ?", (name,)).fetchone()[0]
+
+
+def test_plan_preview_writes_nothing(conn, lib):
+    dest = lib / "library"
+    plan = build_plan(conn, dest)
+    assert not dest.exists()
+    s = plan.summary()
+    assert s["books"] == 3 and s["copy"] == 3 and s["undecided"] == 2
+    targets = sorted(i.target for i in plan.items)
+    # two different versions of Dune: the second one is numbered
+    assert any(t.endswith("Frank Herbert - Dune (1965) (2).epub") for t in targets)
+    plan = build_plan(conn, dest, skip_undecided=True)
+    assert plan.summary()["books"] == 1 and plan.skipped_undecided == 2
+
+
+def test_run_copies_verifies_and_is_resumable(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    dest = lib / "library"
+    plan = build_plan(conn, dest)
+    assert plan.skipped_discarded == 1 and plan.summary()["copy"] == 2
+    res = run_plan(conn, plan)
+    assert res["copied"] == 2 and res["failed"] == 0
+    files = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*.epub"))
+    assert files == ["Uncategorized/Frank Herbert - Dune (1965).epub",
+                     "Uncategorized/William Gibson - Neuromancer (1984).epub"]
+    assert library_id(dest)
+    # originals untouched
+    assert (lib / "a" / "dune.epub").exists() and (lib / "b" / "dune-v2.epub").exists()
+    # second run: nothing to copy
+    again = build_plan(conn, dest)
+    assert again.summary()["present"] == 2 and again.summary()["copy"] == 0
+    # report: the copy of Dune on B and the discarded version can go; the originals copied too
+    rep = deletable(conn, dest)
+    reasons = {Path(f["rel_path"]).name: f["reason"] for f in rep["files"]}
+    assert set(reasons) == {"dune.epub", "copy of dune.epub", "dune-v2.epub", "neuromancer.epub"}
+    assert "discarded" in reasons["dune-v2.epub"]
+    report_file = Path(res["report_file"])
+    with open(report_file, encoding="utf-8-sig") as fh:
+        assert len(list(csv.DictReader(fh))) == 4
+
+
+def test_template_change_renames_inside_library_and_undo(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    cats.set_manual(conn, [_sha(conn, "neuromancer.epub")], "Literature/Science Fiction")
+    dest = lib / "library"
+    run_plan(conn, build_plan(conn, dest))
+    assert (dest / "Literature/Science Fiction/William Gibson - Neuromancer (1984).epub").exists()
+    save_templates(conn, "{category_top}/{author_sort}", "{title}")
+    plan = build_plan(conn, dest)
+    assert plan.summary()["rename"] == 2 and plan.summary()["copy"] == 0
+    res = run_plan(conn, plan)
+    assert res["renamed"] == 2
+    assert (dest / "Literature/Gibson, William/Neuromancer.epub").exists()
+    assert not (dest / "Literature/Science Fiction").exists()  # empty folders are removed
+    # undo the rename, then the copy
+    assert undo_run(conn, dest)["restored"] == 2
+    assert (dest / "Literature/Science Fiction/William Gibson - Neuromancer (1984).epub").exists()
+    assert undo_run(conn, dest)["removed"] == 2
+    assert list(dest.rglob("*.epub")) == []
+    assert all(r["undone_at"] for r in history(conn, dest))
+    with pytest.raises(OrganizeError, match="nothing to undo"):
+        undo_run(conn, dest)
+
+
+def test_existing_files_are_never_overwritten(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    dest = lib / "library"
+    other = dest / "Uncategorized" / "Frank Herbert - Dune (1965).epub"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"something else")
+    identical = dest / "Uncategorized" / "William Gibson - Neuromancer (1984).epub"
+    identical.write_bytes((lib / "a" / "neuromancer.epub").read_bytes())
+    plan = build_plan(conn, dest)
+    by_title = {i.title: i for i in plan.items}
+    assert by_title["Dune"].target.endswith("Dune (1965) (2).epub")
+    assert by_title["Neuromancer"].action == "adopt"
+    res = run_plan(conn, plan)
+    assert res["copied"] == 1 and res["adopted"] == 1
+    assert other.read_bytes() == b"something else"
+
+
+def test_unavailable_when_drive_disconnected(conn, lib):
+    conn.execute("UPDATE volumes SET last_mount = ?", (str(lib / "gone"),))
+    plan = build_plan(conn, lib / "library")
+    assert plan.summary()["unavailable"] == 3
+    res = run_plan(conn, plan)
+    assert res["unavailable"] == 3 and res["copied"] == 0
+
+
+def test_changed_source_is_not_copied(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    plan = build_plan(conn, lib / "library")
+    src = next(i for i in plan.items if i.title == "Neuromancer").source_path
+    data = bytearray(Path(src).read_bytes())
+    data[-1] ^= 1  # same size, different content
+    Path(src).write_bytes(bytes(data))
+    res = run_plan(conn, plan)
+    assert res["failed"] == 1 and "changed since it was scanned" in res["errors"][0][1]
+    assert not list((lib / "library").rglob("*.part"))
+
+
+def test_preview_names(conn, lib):
+    rows = preview_names(conn, "{category}", "{author_sort} - {title}", limit=2)
+    assert len(rows) == 2 and rows[0]["new"].startswith("Uncategorized/")

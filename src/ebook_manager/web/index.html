@@ -17,6 +17,7 @@
       <button class="tab" data-view="library" role="tab">Library</button>
       <button class="tab" data-view="dupes" role="tab">Duplicates <span class="count" id="dupe-count"></span></button>
       <button class="tab" data-view="categories" role="tab">Categories</button>
+      <button class="tab" data-view="consolidate" role="tab">Consolidate</button>
       <button class="tab" data-view="drives" role="tab">Drives &amp; scan</button>
     </nav>
     <div class="stats" id="stats"></div>
@@ -159,6 +160,74 @@
           <button type="button" class="link danger-link" id="rule-reset">Reset to defaults</button>
         </form>
         <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- Consolidate -->
+    <section class="view" id="view-consolidate" hidden>
+      <p class="hint">Copies <b>one copy of every book</b> into a library folder (e.g. on your external disk), renamed and organized by the templates below. Versions you marked to <b>discard</b> are left out. Every copy is checked against the catalog (SHA-256). Your original files are <b>never</b> moved, renamed or deleted: at the end you get a list of what could be deleted elsewhere.</p>
+      <div class="panel">
+        <h2>Names and folders</h2>
+        <form id="tpl-form" class="tpl-form">
+          <label>Folders
+            <input id="tpl-folder" autocomplete="off" spellcheck="false" placeholder="empty: everything in the library folder">
+          </label>
+          <label title="The extension (.epub, .pdf…) is added">File name
+            <input id="tpl-name" autocomplete="off" spellcheck="false" required>
+          </label>
+          <label>Presets
+            <select id="tpl-preset">
+              <option value="">Choose…</option>
+              <option value="{category}|{author} - {title}[ ({year})]">Category / Author - Title (Year)</option>
+              <option value="{category}/{author_sort}|{title}[ ({year})]">Category / Surname, First / Title (Year)</option>
+              <option value="{category}|{author_sort} - {title}">Category / Surname, First - Title</option>
+              <option value="{author_sort}|{title}[ ({year})]">Surname, First / Title (Year)</option>
+              <option value="{category_top}|{title} - {author}">Top category / Title - Author</option>
+            </select>
+          </label>
+          <div class="tpl-actions">
+            <button type="submit" class="secondary">Save</button>
+            <button type="button" class="link" id="tpl-reset">Defaults</button>
+          </div>
+        </form>
+        <div class="chips field-chips" id="tpl-fields"></div>
+        <p class="hint">Click a field to insert it. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. In folders, each level of the category becomes a folder (<code>Literature/Science Fiction</code>). Characters Windows does not accept are removed, a colon becomes “ - ”, and books that would get the same name are numbered “(2)”.</p>
+        <div id="tpl-error" class="tpl-error" hidden></div>
+        <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
+      </div>
+
+      <div class="panel">
+        <h2>Copy to the library</h2>
+        <form id="plan-form" class="scan-form plan-form">
+          <label>Library folder
+            <span class="row">
+              <input id="plan-dest" required placeholder="e.g. F:\Ebooks" autocomplete="off">
+              <button type="button" id="plan-browse" class="secondary">Browse…</button>
+            </span>
+          </label>
+          <label class="check"><input type="checkbox" id="plan-skip"> Leave out books in duplicate groups I have not decided</label>
+          <button type="submit" id="plan-btn" class="job-btn">Preview</button>
+        </form>
+        <div id="plan-out" hidden>
+          <div class="kpis" id="plan-kpis"></div>
+          <ul class="plan-notes" id="plan-notes"></ul>
+          <div class="toolbar">
+            <div class="segmented" id="plan-filter"></div>
+            <span class="sub" id="plan-shown"></span>
+            <button id="plan-run" class="job-btn run-btn">Start copying</button>
+          </div>
+          <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
+        </div>
+        <div class="job-status scan-status" data-kinds="consolidate,undo" hidden></div>
+      </div>
+
+      <div class="panel" id="report-panel" hidden>
+        <h2>Could be deleted elsewhere · <span class="sub" id="report-count"></span></h2>
+        <p class="hint">These files are on your other drives and the library already holds a <b>verified identical copy</b> (or the version you chose to keep). Nothing is deleted by Ebook Manager; use the list to clean up yourself. A copy of the list is saved in the library's <code>.ebookmgr</code> folder after every run.</p>
+        <div class="row"><button class="secondary" id="report-csv">Download list (.csv)</button> <span class="sub" id="report-rest"></span></div>
+        <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Drive</th><th>Path</th><th class="num">Size</th><th>Why</th><th>Copy in the library</th></tr></thead><tbody id="report-list"></tbody></table></div>
+        <h2>Runs</h2>
+        <div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>Started</th><th>Templates</th><th class="num">Copied</th><th class="num">Renamed</th><th class="num">Failed</th><th></th></tr></thead><tbody id="run-list"></tbody></table></div>
       </div>
     </section>
 

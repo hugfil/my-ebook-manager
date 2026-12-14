@@ -244,3 +244,37 @@ def test_lookup_choices_in_summary(server):
     pending = call(base, "/api/categories")[1]["lookup"]["pending"]
     assert set(pending) == {"uncategorized", "all"} and set(pending["all"]) == {"none", "not_found", "all"}
     assert call(base, "/api/lookup", {"again": "bogus"}, token=app.token)[0] == 400
+
+
+def _wait_job(base):
+    import time
+    for _ in range(100):
+        _, st = call(base, "/api/job")
+        if not st["running"]:
+            return st
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def test_consolidate_flow(server, tmp_path):
+    base, app, _ = server
+    _, d = call(base, "/api/organize")
+    assert d["name_template"] and "author" in d["fields"]
+    status, _ = call(base, "/api/organize/preview?folder=&name=%7Bautor%7D")
+    assert status == 400
+    _, ex = call(base, "/api/organize/preview?folder=%7Bcategory%7D&name=%7Btitle%7D")
+    assert ex["examples"][0]["new"] == "Uncategorized/Dune.epub"
+    dest = str(tmp_path / "lib")
+    assert call(base, "/api/organize/plan", {"dest": dest})[0] == 403  # token required
+    _, plan = call(base, "/api/organize/plan", {"dest": dest}, token=app.token)
+    assert plan["summary"]["copy"] == 2 and plan["summary"]["undecided"] == 2
+    _, plan = call(base, "/api/organize/plan", {"dest": dest, "skip_undecided": True}, token=app.token)
+    assert plan["summary"]["books"] == 0
+    call(base, "/api/consolidate", {"dest": dest}, token=app.token)
+    st = _wait_job(base)
+    assert st["error"] is None and st["result"]["copied"] == 2
+    _, rep = call(base, "/api/consolidate/report?dest=" + urllib.request.quote(dest))
+    assert rep["count"] == 2 and len(rep["history"]) == 1
+    call(base, "/api/consolidate/undo", {"dest": dest}, token=app.token)
+    st = _wait_job(base)
+    assert st["result"]["removed"] == 2

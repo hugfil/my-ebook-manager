@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__, db
 from . import categories as cats
+from . import organize as org
 from .duplicates import KINDS, find_duplicates, keep_versions
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
@@ -34,7 +35,7 @@ from .scanner import ScanError, scan
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 6
+API_LEVEL = 7
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -340,7 +341,7 @@ class Jobs:
             result = fn(conn, self._progress)
             with self.lock:
                 self.state.update(running=False, result=result)
-        except ScanError as exc:
+        except (ScanError, org.OrganizeError) as exc:
             with self.lock:
                 self.state.update(running=False, error=str(exc))
         except Exception as exc:  # report, never kill the server
@@ -409,8 +410,66 @@ class App:
                 return cats.review_queue(conn)
         if path in ("/api/scan", "/api/job"):
             return self.job.status()
+        if path.startswith(("/api/organize", "/api/consolidate")):
+            with self.connect() as conn:
+                return self._organize_get(conn, path, q)
         if path == "/api/browse":
             return browse(q.get("path"))
+        raise ApiError(404, "not found")
+
+    def _organize_get(self, conn: sqlite3.Connection, path: str, q: dict):
+        if path == "/api/organize":
+            folder, name = org.templates(conn)
+            return {
+                "folder_template": folder, "name_template": name,
+                "defaults": {"folder_template": org.DEFAULT_FOLDER_TEMPLATE, "name_template": org.DEFAULT_NAME_TEMPLATE},
+                "fields": org.FIELDS, "dest": db.get_setting(conn, "library_dest") or "",
+            }
+        if path == "/api/organize/preview":
+            try:
+                return {"examples": org.preview_names(conn, q.get("folder", ""), q.get("name", ""),
+                                                      limit=min(_int(q.get("limit", 8)), 50))}
+            except ValueError as exc:
+                raise ApiError(400, str(exc))
+        dest = (q.get("dest") or "").strip()
+        if not dest:
+            raise ApiError(400, "choose the library folder")
+        if path == "/api/consolidate/report":
+            rep = org.deletable(conn, dest)
+            rep["history"] = org.history(conn, dest)
+            return rep
+        raise ApiError(404, "not found")
+
+    def _organize_post(self, path: str, body: dict):
+        if path == "/api/organize/templates":
+            with self.connect() as conn:
+                try:
+                    folder, name = org.save_templates(conn, body.get("folder"), body.get("name"))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
+            return {"folder_template": folder, "name_template": name}
+        dest = (body.get("dest") or "").strip()
+        if not dest:
+            raise ApiError(400, "choose the library folder (e.g. a folder on the external disk)")
+        skip = bool(body.get("skip_undecided"))
+        if path == "/api/organize/plan":
+            with self.connect() as conn:
+                try:
+                    plan = org.build_plan(conn, dest, skip_undecided=skip)
+                except (org.OrganizeError, ValueError) as exc:
+                    raise ApiError(400, str(exc))
+                db.set_setting(conn, "library_dest", plan.dest)
+            return {"summary": plan.summary(), "items": [i.as_dict() for i in plan.items],
+                    "extras": plan.extras[:200]}
+        if path == "/api/consolidate":
+            def run(conn, progress):
+                plan = org.build_plan(conn, dest, skip_undecided=skip)
+                return org.run_plan(conn, plan, progress=progress)
+            return self.job.start("consolidate", f"copy to {dest}", run)
+        if path == "/api/consolidate/undo":
+            run_id = _int(body["run_id"]) if body.get("run_id") is not None else None
+            return self.job.start("undo", f"undo of run {run_id or 'latest'}",
+                                  lambda conn, progress: org.undo_run(conn, dest, run_id, progress=progress))
         raise ApiError(404, "not found")
 
     def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
@@ -470,6 +529,8 @@ class App:
             label = f"online lookup of {len(shas)} book(s)" if shas is not None else "online lookup"
             return self.job.start("lookup", label, lambda conn, progress: run_lookup(
                 conn, scope=scope, again=again, shas=shas, progress=progress))
+        if path.startswith(("/api/organize/", "/api/consolidate")):
+            return self._organize_post(path, body)
         if path == "/api/settings/google-key":
             with self.connect() as conn:
                 try:
