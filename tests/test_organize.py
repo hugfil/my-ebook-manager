@@ -172,7 +172,8 @@ def test_existing_files_are_never_overwritten(conn, lib):
 
 
 def test_unavailable_when_drive_disconnected(conn, lib):
-    conn.execute("UPDATE volumes SET last_mount = ?", (str(lib / "gone"),))
+    # no id either, or Windows would find the drive again under another letter
+    conn.execute("UPDATE volumes SET last_mount = ?, volume_uuid = NULL", (str(lib / "gone"),))
     plan = build_plan(conn, lib / "library")
     assert plan.summary()["unavailable"] == 3
     res = run_plan(conn, plan)
