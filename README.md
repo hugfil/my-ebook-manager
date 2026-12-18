@@ -93,6 +93,7 @@ the installer's shortcut runs).
   updated as you type), preview what will be copied to the library folder,
   start copying, and see which files elsewhere could now be deleted. Runs can
   be undone.
+- **Lists**: reading lists to look at on your phone, also offline. See below.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress, and
   rescan folders of drives that are connected.
 
@@ -101,9 +102,39 @@ the installer's shortcut runs).
 ![Drives & scan](docs/screenshots/drives.png)
 ![Consolidate: names and folders](docs/screenshots/templates.png)
 ![Consolidate: preview](docs/screenshots/consolidate.png)
+![Lists: send to the phone](docs/screenshots/lists.png)
 
 Options: `--port 8765` (default; the next free port is used if busy) and
 `--no-browser`.
+
+### Lists for your phone
+
+Pick books in the **Library** and keep them as a named list: tick books and use
+**Add to list**, or search and filter and use **Save as list…** to take every
+match. In the **Lists** tab, each list can be:
+
+- **Sent to the phone with a QR code.** Shelfwise starts a second, read-only
+  server on your home network (port 8790 or the next free one), at a random
+  secret address. Scan the code with the phone's camera (same Wi-Fi), then tap
+  **download it** on the page to keep the list for offline use. Sharing stops by
+  itself after 30 minutes, with **Stop sharing now**, or when Shelfwise quits.
+  The first time, Windows may ask whether Shelfwise may use the network: allow
+  it on **private networks**.
+- **Downloaded as one `.html` file** to copy to the phone by cable, Google Drive
+  or OneDrive.
+
+The page works with no internet: search (accents ignored), sort by title,
+author, year, category or format, and tap a book for its details and the drives
+and folders where it is stored.
+
+While the page is open from the QR code, each book also has a **Download ebook**
+button: the file comes from the computer to the phone over the home Wi-Fi, to
+read offline in any EPUB or PDF reader app. Only books of that list can be
+downloaded, only from drives that are connected, and the files are only read.
+
+Lists are kept in `lists.json` next to the catalog. Making, changing or deleting
+a list, exporting it and sharing it **never write to the catalog** (it is
+opened read-only for this) and never touch your ebook files.
 
 ## Command line
 
@@ -366,6 +397,8 @@ When a file has no embedded title/author, the filename is parsed
 - [x] Rename and consolidation previews in the UI.
 - [x] **Categories** from file subjects, folders, keywords and optional online
   lookup, with manual and bulk editing.
+- [x] **Lists** of books for the phone: offline HTML page, shared on the home
+  network with a QR code.
 - [ ] Later: cover thumbnails.
 
 ## Development

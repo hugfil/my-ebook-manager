@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shelfwise"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local-only catalog of ebooks spread across disks and devices, with duplicate detection."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "pypdf>=4.0",
     "rapidfuzz>=3.0",
+    "segno>=1.5",  # QR codes (pure Python, no dependencies)
 ]
 
 [project.optional-dependencies]
