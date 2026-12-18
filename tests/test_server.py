@@ -391,3 +391,29 @@ def test_consolidate_only_a_drive_or_selection(server, tmp_path):
     _, p = call(base, "/api/organize/plan", {"dest": dest, "scope": {"kind": "selection", "file_ids": [files["items"][0]["id"]]}}, token=app.token)
     assert p["summary"]["books"] == 1
     assert call(base, "/api/organize/plan", {"dest": dest, "scope": {"kind": "list", "value": "nope"}}, token=app.token)[0] == 400
+
+
+def test_name_preview_shows_the_chosen_books(server):
+    import json as _json
+    base, app, _ = server
+    _, files = call(base, "/api/files?volume=B")
+    scope = urllib.parse.quote(_json.dumps({"kind": "selection", "file_ids": [files["items"][0]["id"]]}))
+    _, d = call(base, f"/api/organize/preview?folder=&name=%7Btitle%7D&limit=50&scope={scope}")
+    assert d["books"] == 1 and d["scope"] == "the Library selection"
+    assert [e["current"].split(":")[0] for e in d["examples"]] == ["B"]
+    _, d = call(base, "/api/organize/preview?folder=&name=%7Btitle%7D")
+    assert d["scope"] is None and len(d["examples"]) == 2
+
+
+def test_library_marks_books_already_copied(server, tmp_path):
+    from shelfwise import organize as org
+    base, app, dbp = server
+    _, files = call(base, "/api/files?volume=A")
+    sha = files["items"][0]["sha256"]
+    conn = db.connect(dbp)
+    org.run_plan(conn, org.build_plan(conn, tmp_path / "lib", only={sha}))
+    conn.close()
+    _, all_ = call(base, "/api/files")
+    assert {f["volume"]: bool(f["in_library"]) for f in all_["items"]} == {"A": True, "B": False}
+    assert [f["volume"] for f in call(base, "/api/files?copied=1")[1]["items"]] == ["A"]
+    assert [f["volume"] for f in call(base, "/api/files?copied=0")[1]["items"]] == ["B"]
