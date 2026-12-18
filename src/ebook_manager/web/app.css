@@ -32,7 +32,11 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 
 .topbar { display: flex; align-items: center; gap: 24px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
-.brand svg { width: 20px; height: 20px; color: var(--accent); }
+.brand img { width: 22px; height: 22px; display: block; }
+.quit { color: var(--muted); font-size: 13px; }
+.quit:hover { color: var(--discard); }
+.stopped { margin: 18vh auto; max-width: 460px; text-align: center; color: var(--muted); }
+.stopped h1 { color: var(--text); font-size: 20px; }
 .tabs { display: flex; gap: 4px; }
 .tab { background: none; color: var(--muted); padding: 8px 12px; }
 .tab.on { background: var(--accent-soft); color: var(--accent); }

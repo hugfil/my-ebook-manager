@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ebook-manager"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local-only catalog of ebooks spread across disks and devices, with duplicate detection."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,6 +18,9 @@ dev = ["pytest>=7"]
 
 [project.scripts]
 ebookmgr = "ebook_manager.cli:main"
+
+[project.gui-scripts]
+ebookmgr-app = "ebook_manager.launcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -39,6 +39,7 @@ API_LEVEL = 7
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 SORTS = {
     "title": "COALESCE(f.title, f.filename) COLLATE NOCASE",
@@ -371,6 +372,7 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts
         self.job = Jobs(db_path)
+        self.on_quit = None  # set by serve(): stops the server
 
     @contextmanager
     def connect(self):
@@ -500,6 +502,13 @@ class App:
 
     # POST routes
     def post(self, path: str, body: dict):
+        if path == "/api/quit":
+            if self.on_quit is None:
+                raise ApiError(400, "this server cannot be stopped from the page")
+            if self.job.status().get("running") and not body.get("force"):
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            threading.Timer(0.3, self.on_quit).start()  # answer first, then stop
+            return {"stopping": True}
         if path == "/api/scan":
             folder = (body.get("folder") or "").strip()
             if not folder:
@@ -706,9 +715,56 @@ def make_server(db_path: str | None, host: str = "127.0.0.1", port: int = 8765) 
     return httpd, app
 
 
+def state_file(db_path: str | None) -> Path:
+    """Where a running UI writes its port and token, so a new launch can stop it."""
+    return Path(db_path or db.default_db_path()).expanduser().parent / "ui-server.json"
+
+
+def stop_running(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, wait: float = 10.0) -> bool:
+    """Ask the UI that is running on this port to stop (e.g. an older version after an update).
+
+    Returns True once the port no longer answers. Servers from before this
+    feature cannot be asked and keep running (False).
+    """
+    import time
+
+    try:
+        info = json.loads(state_file(db_path).read_text(encoding="utf-8"))
+        if int(info["port"]) != port:
+            return False
+        token = str(info["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/quit", data=b'{"force": false}', method="POST",
+        headers={"Content-Type": "application/json", "X-Token": token, "Host": f"127.0.0.1:{port}"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        opener.open(req, timeout=3).close()
+    except (OSError, ValueError):
+        return False
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if running_instance(host, port, timeout=0.5) is None:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _write_state(db_path: str | None, port: int, token: str) -> Path | None:
+    path = state_file(db_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"port": port, "token": token, "pid": os.getpid(), "version": __version__}),
+                        encoding="utf-8")
+        return path
+    except OSError:
+        return None
+
+
 def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> int:
     try:
-        httpd, _app = make_server(db_path, host, port)
+        httpd, app = make_server(db_path, host, port)
     except AlreadyRunning as exc:
         current = exc.version == __version__
         print(f"Ebook Manager is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
@@ -723,12 +779,21 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     print(f"Ebook Manager UI running at {url}")
     print(f"Catalog: {db_path or db.default_db_path()}")
     print("Press Ctrl+C to stop.")
+    app.on_quit = httpd.shutdown
+    state = _write_state(db_path, httpd.server_address[1], app.token)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
         httpd.serve_forever()
+        print("Stopped from the page.")
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
         httpd.server_close()
+        if state is not None:
+            try:
+                if json.loads(state.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                    state.unlink()
+            except (OSError, ValueError):
+                pass
     return 0

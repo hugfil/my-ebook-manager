@@ -27,6 +27,31 @@ Scanning a sub-folder only reconciles that sub-folder.
 
 ## Install
 
+### Windows: installer (recommended)
+
+Download `EbookManager-Setup-<version>.exe` from the
+[Releases](https://github.com/hugfil/my-ebook-manager/releases) page and run
+it. It needs no Python and no administrator rights, and adds **Ebook Manager**
+to the Start menu (and, if you tick it, the desktop). Opening it starts the
+interface in your browser; opening it again while it runs just brings the page
+back. Stop it with **Quit** at the top right of the page.
+
+**Your data is safe across versions.** The catalog and settings live in
+`%USERPROFILE%\.ebook-manager\catalog.sqlite`, apart from the program
+(`%LOCALAPPDATA%\Programs\Ebook Manager`). To update, run the newer installer
+over the old one: it replaces only the program and closes a running copy first.
+Uninstalling also leaves the catalog where it is. When a new version changes
+the catalog's format, a copy of the old one is kept next to it first
+(`catalog.backup-schema5.sqlite`...). The installer can also add the
+`ebookmgr` command to `PATH` for the terminal.
+
+To publish a new installer: bump `__version__` in `src/ebook_manager/__init__.py`
+and the version in `pyproject.toml`, merge, then create a release with the tag
+`v<version>` (e.g. `v0.6.0`). GitHub Actions builds the installer and attaches
+it to that release (`.github/workflows/release.yml`, `packaging/windows/`).
+
+### From source (any system)
+
 Requires Python 3.10+.
 
 ```bash
@@ -45,7 +70,9 @@ ebookmgr ui
 
 This starts a small server **on this computer only** (`127.0.0.1`) and opens
 the interface in your browser. Nothing is reachable from the network and no
-internet connection is needed. Stop it with `Ctrl+C`.
+internet connection is needed. Stop it with `Ctrl+C` or the **Quit** button in
+the page. `ebookmgr-app` does the same without a terminal window (it is what
+the installer's shortcut runs).
 
 - **Library**: search by title, author, file name, publisher or ISBN; filter by
   drive and format; sort any column; click a book for every detail, its

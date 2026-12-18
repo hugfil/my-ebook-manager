@@ -1,0 +1,83 @@
+name: windows installer
+
+# Builds dist/EbookManager-Setup-<version>.exe.
+# - Push a tag like v0.6.0 (or publish a release with that tag) and the
+#   installer is attached to the GitHub Release of that tag.
+# - "Run workflow" (manual) builds it and keeps it as a downloadable artifact.
+# - Pull requests that change the packaging build it too, to catch problems early.
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  pull_request:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # attach the installer to the release
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install . pyinstaller
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = python -c "import ebook_manager; print(ebook_manager.__version__)"
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} but the code says $v" }
+      - run: python packaging/windows/build.py
+      - name: Smoke test (silent install, run, uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\EbookManager-Setup-*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\EbookManager"
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=`"$dir`"" -Wait
+          $env:EBOOKMGR_DB = "$env:RUNNER_TEMP\data\catalog.sqlite"
+          & "$dir\ebookmgr.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe failed" }
+          & "$dir\ebookmgr.exe" stats
+          if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe stats failed" }
+          if (-not (Test-Path "$dir\Ebook Manager.exe")) { throw "Ebook Manager.exe missing" }
+          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          if (-not (Test-Path $env:EBOOKMGR_DB)) { throw "uninstalling removed the catalog" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EbookManager-Setup
+          path: dist/EbookManager-Setup-*.exe
+          retention-days: 14
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = (Get-ChildItem dist\EbookManager-Setup-*.exe | Select-Object -First 1).FullName
+          gh release view "${{ github.ref_name }}" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "${{ github.ref_name }}" "$setup" --title "Ebook Manager ${{ github.ref_name }}" --generate-notes
+          } else {
+            gh release upload "${{ github.ref_name }}" "$setup" --clobber
+          }

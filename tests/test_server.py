@@ -52,6 +52,7 @@ def test_page_and_assets_served_with_token(server):
     assert status == 200 and app.token.encode() in html
     assert call(base, "/app.js")[0] == 200
     assert call(base, "/app.css")[0] == 200
+    assert call(base, "/icon.svg")[0] == 200
 
 
 def test_summary_and_files(server):

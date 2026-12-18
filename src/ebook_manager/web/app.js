@@ -920,3 +920,16 @@ loadSummary().then(() => {
   show(location.hash.slice(1) || (SUMMARY.files ? "library" : "drives"));
   api("/api/job").then(st => { if (st.running) pollJob(); });
 });
+
+
+// ------------------------------------------------------------------ quit
+
+$("#quit").addEventListener("click", async () => {
+  if (!confirm("Stop Ebook Manager? Open it again from its shortcut (or `ebookmgr ui`) when you need it.")) return;
+  try {
+    await api("/api/quit", {});
+  } catch (err) { toast(err.message, true); return; }
+  document.body.replaceChildren(h("div", { class: "stopped" },
+    h("h1", {}, "Ebook Manager stopped"),
+    h("p", {}, "You can close this tab. Your catalog is saved.")));
+});

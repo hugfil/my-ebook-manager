@@ -183,6 +183,7 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    _backup_before_upgrade(conn, db_path)
     _add_missing_columns(conn)
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -202,6 +203,28 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
 
     upgrade_defaults(conn)
     return conn
+
+
+def _backup_before_upgrade(conn: sqlite3.Connection, db_path: Path) -> Path | None:
+    """Copy the catalog aside before a newer version changes its format.
+
+    The copy (``catalog.backup-schema5.sqlite``...) is made once per old
+    format, so going back to an older version of the app is always possible.
+    """
+    if str(db_path) == ":memory:":
+        return None
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if not 0 < version < SCHEMA_VERSION:
+        return None
+    backup = db_path.with_name(f"{db_path.stem}.backup-schema{version}{db_path.suffix}")
+    if backup.exists():
+        return None
+    dest = sqlite3.connect(str(backup))
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+    return backup
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
