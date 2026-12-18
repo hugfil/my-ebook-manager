@@ -332,10 +332,18 @@ shelfwise template --reset                            # default templates, no st
 shelfwise consolidate preview "F:\Ebooks"            # nothing is written
 shelfwise consolidate preview "F:\Ebooks" --skip-undecided --csv plan.csv
 shelfwise consolidate run "F:\Ebooks"                # asks before starting (--yes to skip)
+shelfwise consolidate run "F:\Ebooks" --list "To read"   # only a part: --list, --category or --drive
 shelfwise consolidate report "F:\Ebooks" --csv deletable.csv
 shelfwise consolidate history "F:\Ebooks"
 shelfwise consolidate undo "F:\Ebooks"               # latest run (--run N for a given one)
 ```
+
+**A part at a time.** Under *Books to copy* choose all books, a list, a
+category (with its sub-categories), a drive, or the books ticked in the Library
+(**Copy to library…** in the selection bar). Only those books are previewed and
+copied; books already in the library are left as they are, so the library can
+be filled step by step. Running it with *All books* later copies whatever is
+still missing.
 
 The library folder gets a small `.shelfwise/library.json` marker, so it is
 recognised after a drive letter change. If you later scan the library folder

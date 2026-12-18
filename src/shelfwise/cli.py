@@ -628,10 +628,35 @@ def _plan_csv(plan, path: str) -> None:
                         i.title, i.authors, i.category, "; ".join(i.notes)])
 
 
+def _consolidate_scope(conn, args) -> tuple[set[str] | None, str | None]:
+    if getattr(args, "list", None):
+        from . import lists as rl
+
+        store = rl.ListStore(rl.lists_file(args.db))
+        match = [x for x in store.all() if x["name"].lower() == args.list.lower()]
+        if not match:
+            raise ValueError(f"no list called {args.list!r}")
+        return set(match[0]["shas"]), f"list {match[0]['name']!r}"
+    if getattr(args, "category", None):
+        rows = conn.execute("SELECT sha256 FROM book_categories WHERE category = ? OR category LIKE ? ESCAPE '\\'",
+                            (args.category, cats._like_prefix(args.category)))
+        return {r[0] for r in rows}, f"category {args.category!r}"
+    if getattr(args, "drive", None):
+        if db.get_volume(conn, args.drive) is None:
+            raise ValueError(f"no drive called {args.drive!r}")
+        rows = conn.execute("SELECT DISTINCT f.sha256 FROM files f JOIN volumes v ON v.id = f.volume_id "
+                            "WHERE v.name = ? AND f.missing = 0", (args.drive,))
+        return {r[0] for r in rows}, f"drive {args.drive!r}"
+    return None, None
+
+
 def cmd_consolidate(args, conn) -> int:
     try:
         if args.action in ("preview", "run"):
-            plan = org.build_plan(conn, args.dest, skip_undecided=args.skip_undecided)
+            only, scope = _consolidate_scope(conn, args)
+            plan = org.build_plan(conn, args.dest, skip_undecided=args.skip_undecided, only=only, scope=scope)
+            if scope:
+                print(f"Only {scope}: {len(plan.items)} book(s).")
             if args.action == "preview":
                 _print_plan(plan, args.limit)
                 if args.csv:
@@ -881,6 +906,10 @@ def build_parser() -> argparse.ArgumentParser:
         o = osub.add_parser(name, help=help_)
         o.add_argument("dest", help="library folder, e.g. F:\\Ebooks")
         if name in ("preview", "run"):
+            part = o.add_mutually_exclusive_group()
+            part.add_argument("--list", help="only the books of this list")
+            part.add_argument("--category", help="only this category (and its sub-categories)")
+            part.add_argument("--drive", help="only books found on this drive")
             o.add_argument("--skip-undecided", action="store_true",
                            help="leave out books in duplicate groups you have not decided yet")
         if name in ("preview", "report"):

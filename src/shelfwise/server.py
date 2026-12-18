@@ -572,6 +572,35 @@ class App:
             return rep
         raise ApiError(404, "not found")
 
+    def _scope(self, scope) -> tuple[set[str] | None, str | None]:
+        """Which books a consolidation covers: everything, a list, a category, a drive or a selection."""
+        if not isinstance(scope, dict) or scope.get("kind") in (None, "", "all"):
+            return None, None
+        kind, value = scope.get("kind"), str(scope.get("value") or "")
+        with self.connect() as conn:
+            if kind == "list":
+                try:
+                    item = self.lists.get(value)
+                except rl.ListError as exc:
+                    raise ApiError(400, str(exc))
+                return set(item["shas"]), f"list “{item['name']}”"
+            if kind == "category":
+                if value == "__none__":
+                    rows = conn.execute("SELECT DISTINCT sha256 FROM files WHERE missing = 0 AND sha256 NOT IN "
+                                        "(SELECT sha256 FROM book_categories)")
+                    return {r[0] for r in rows}, "uncategorized books"
+                rows = conn.execute("SELECT sha256 FROM book_categories WHERE category = ? OR category LIKE ? ESCAPE '\\'",
+                                    (value, cats._like_prefix(value)))
+                return {r[0] for r in rows}, f"category “{value}”"
+            if kind == "drive":
+                rows = conn.execute("SELECT DISTINCT f.sha256 FROM files f JOIN volumes v ON v.id = f.volume_id "
+                                    "WHERE v.name = ? AND f.missing = 0", (value,))
+                return {r[0] for r in rows}, f"drive “{value}”"
+            if kind == "selection":
+                shas = set(_shas(conn, {"file_ids": scope.get("file_ids") or []}))
+                return shas, "the Library selection"
+        raise ApiError(400, "unknown choice of books to copy")
+
     def _organize_post(self, path: str, body: dict):
         if path == "/api/organize/templates":
             with self.connect() as conn:
@@ -598,10 +627,11 @@ class App:
         if not dest:
             raise ApiError(400, "choose the library folder (e.g. a folder on the external disk)")
         skip = bool(body.get("skip_undecided"))
+        only, scope = self._scope(body.get("scope"))
         if path == "/api/organize/plan":
             with self.connect() as conn:
                 try:
-                    plan = org.build_plan(conn, dest, skip_undecided=skip)
+                    plan = org.build_plan(conn, dest, skip_undecided=skip, only=only, scope=scope)
                 except (org.OrganizeError, ValueError) as exc:
                     raise ApiError(400, str(exc))
                 db.set_setting(conn, "library_dest", plan.dest)
@@ -609,9 +639,9 @@ class App:
                     "extras": plan.extras[:200]}
         if path == "/api/consolidate":
             def run(conn, progress):
-                plan = org.build_plan(conn, dest, skip_undecided=skip)
+                plan = org.build_plan(conn, dest, skip_undecided=skip, only=only, scope=scope)
                 return org.run_plan(conn, plan, progress=progress)
-            return self.job.start("consolidate", f"copy to {dest}", run)
+            return self.job.start("consolidate", f"copy {scope or 'all books'} to {dest}", run)
         if path == "/api/consolidate/undo":
             run_id = _int(body["run_id"]) if body.get("run_id") is not None else None
             return self.job.start("undo", f"undo of run {run_id or 'latest'}",

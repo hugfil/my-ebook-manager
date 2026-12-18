@@ -570,6 +570,7 @@ class Plan:
     skipped_undecided: int = 0
     free_bytes: int | None = None
     extras: list[str] = field(default_factory=list)  # in the library but no longer wanted
+    scope: str | None = None  # label of the part of the catalog this plan covers (None: everything)
 
     def count(self, action: str) -> int:
         return sum(1 for i in self.items if i.action == action)
@@ -598,6 +599,7 @@ class Plan:
             "skipped_discarded": self.skipped_discarded,
             "skipped_undecided": self.skipped_undecided,
             "extras": len(self.extras),
+            "scope": self.scope,
             "bytes_to_copy": self.bytes_to_copy,
             "free_bytes": self.free_bytes,
             "enough_space": self.free_bytes is None or self.free_bytes > self.bytes_to_copy,
@@ -621,8 +623,15 @@ def build_plan(
     name_template: str | None = None,
     skip_undecided: bool = False,
     style: NameStyle | None = None,
+    only: set[str] | None = None,
+    scope: str | None = None,
 ) -> Plan:
-    """What a run would do. Reads the catalog and looks at the disks; writes nothing."""
+    """What a run would do. Reads the catalog and looks at the disks; writes nothing.
+
+    ``only`` limits the run to these contents (a list, a category, a drive...),
+    so a library can be filled a part at a time; books outside it are left as
+    they are. ``scope`` is a label for that part, shown in the summary.
+    """
     from .duplicates import find_duplicates
 
     dest = Path(dest).expanduser()
@@ -658,6 +667,8 @@ def build_plan(
     plan = Plan(str(dest_abs), lib, folder_tpl, name_tpl, [], style=style, free_bytes=_free_space(dest_abs))
     wanted: list[tuple[PlanItem, str]] = []  # item, base target
     for sha, copies in rows.items():
+        if only is not None and sha not in only:
+            continue
         if decisions.get(sha) == "discard":
             plan.skipped_discarded += 1
             continue
@@ -751,9 +762,10 @@ def build_plan(
             item.notes.append("no copy is reachable now: connect its drive")
         plan.items.append(item)
     for sha, rec in recorded.items():
-        if sha not in in_plan and (dest_abs / Path(*rec["rel_path"].split("/"))).is_file():
+        if only is None and sha not in in_plan and (dest_abs / Path(*rec["rel_path"].split("/"))).is_file():
             plan.extras.append(rec["rel_path"])
     plan.extras.sort(key=str.casefold)
+    plan.scope = scope
     plan.items.sort(key=lambda i: i.target.casefold())
     return plan
 

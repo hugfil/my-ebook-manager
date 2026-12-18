@@ -52,6 +52,7 @@
           <select id="bulk-list" aria-label="List"></select>
           <button type="button" class="secondary" id="bulk-list-add" title="Add the selected books to a reading list (nothing in the catalog changes)">Add to list</button>
         </span>
+        <button type="button" class="secondary" id="bulk-consolidate" title="Copy only the selected books to the library folder (Consolidate)">Copy to library…</button>
         <button type="button" class="link" id="bulk-none">Clear selection</button>
       </form>
       </div>
@@ -217,7 +218,7 @@
 
     <!-- Consolidate -->
     <section class="view" id="view-consolidate" hidden>
-      <p class="hint">Copies <b>one copy of every book</b> into a library folder (e.g. on your external disk), renamed and organized by the templates below. Versions you marked to <b>discard</b> are left out. Every copy is checked against the catalog (SHA-256). Your original files are <b>never</b> moved, renamed or deleted: at the end you get a list of what could be deleted elsewhere.</p>
+      <p class="hint">Copies <b>one copy of every book</b> (or only a list, a category, a drive or the books selected in the Library, so you can do it a part at a time) into a library folder (e.g. on your external disk), renamed and organized by the templates below. Versions you marked to <b>discard</b> are left out. Every copy is checked against the catalog (SHA-256). Your original files are <b>never</b> moved, renamed or deleted: at the end you get a list of what could be deleted elsewhere.</p>
       <div class="panel">
         <h2>Names and folders</h2>
         <form id="tpl-form" class="tpl-form">
@@ -290,6 +291,9 @@
               <input id="plan-dest" required placeholder="e.g. F:\Ebooks" autocomplete="off">
               <button type="button" id="plan-browse" class="secondary">Browse…</button>
             </span>
+          </label>
+          <label>Books to copy
+            <select id="plan-scope"><option value="all">All books</option></select>
           </label>
           <label class="check"><input type="checkbox" id="plan-skip"> Leave out books in duplicate groups I have not decided</label>
           <button type="submit" id="plan-btn" class="job-btn">Preview</button>
