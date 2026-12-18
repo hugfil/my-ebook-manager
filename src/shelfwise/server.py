@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__, db
 from . import categories as cats
+from . import lists as rl
 from . import organize as org
 from .duplicates import KINDS, find_duplicates, keep_versions
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
@@ -35,7 +36,7 @@ from .scanner import ScanError, scan
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 7
+API_LEVEL = 8
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -152,7 +153,8 @@ def summary(conn: sqlite3.Connection) -> dict:
     }
 
 
-def list_files(conn: sqlite3.Connection, q: dict) -> dict:
+def file_filter(q: dict) -> tuple[str, list]:
+    """FROM/WHERE part of the Library query for these filters, and its parameters."""
     where = ["f.missing = ?"]
     params: list = [1 if q.get("missing") == "1" else 0]
     if q.get("volume"):
@@ -173,14 +175,19 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
         where.append("(f.title LIKE ? OR f.authors LIKE ? OR f.filename LIKE ? OR f.isbn = ? OR f.publisher LIKE ?)")
         params += [like, like, like, q["q"].replace("-", ""), like]
     sql_where = " AND ".join(where)
-    order = SORTS.get(q.get("sort", "title"), SORTS["title"])
-    direction = "DESC" if q.get("dir") == "desc" else "ASC"
-    limit = max(1, min(int(q.get("limit", 100)), 1000))
-    offset = max(0, int(q.get("offset", 0)))
     base = (
         "FROM files f JOIN volumes v ON v.id = f.volume_id "
         f"LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE {sql_where}"
     )
+    return base, params
+
+
+def list_files(conn: sqlite3.Connection, q: dict) -> dict:
+    base, params = file_filter(q)
+    order = SORTS.get(q.get("sort", "title"), SORTS["title"])
+    direction = "DESC" if q.get("dir") == "desc" else "ASC"
+    limit = max(1, min(int(q.get("limit", 100)), 1000))
+    offset = max(0, int(q.get("offset", 0)))
     total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
     rows = conn.execute(
         f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
@@ -373,6 +380,8 @@ class App:
         self.allowed_hosts = allowed_hosts
         self.job = Jobs(db_path)
         self.on_quit = None  # set by serve(): stops the server
+        self.lists = rl.ListStore(rl.lists_file(db_path))
+        self.share: rl.ShareServer | None = None
 
     @contextmanager
     def connect(self):
@@ -417,7 +426,98 @@ class App:
                 return self._organize_get(conn, path, q)
         if path == "/api/browse":
             return browse(q.get("path"))
+        if path == "/api/lists" or path.startswith("/api/lists/"):
+            return self._lists_get(path)
+        if path == "/api/share":
+            return self.share_status(q.get("id"))
         raise ApiError(404, "not found")
+
+    # ---------------------------------------------------------------- reading lists
+    # Lists live in their own file; the catalog is only ever opened read-only here.
+
+    def _list_books(self, item: dict) -> tuple[list[dict], int]:
+        conn = rl.read_only(self.db_path)
+        try:
+            return rl.books(conn, item["shas"])
+        finally:
+            conn.close()
+
+    def _lists_get(self, path: str):
+        try:
+            if path == "/api/lists":
+                return {"lists": [rl.summary(x) for x in self.lists.all()], "share": self.share_status()}
+            item = self.lists.get(path.rsplit("/", 1)[1])
+        except rl.ListError as exc:
+            raise ApiError(404, str(exc))
+        books, gone = self._list_books(item)
+        return {**rl.summary(item), "items": books, "not_in_catalog": gone}
+
+    def export_list(self, list_id: str) -> tuple[bytes, str]:
+        try:
+            item = self.lists.get(list_id)
+        except rl.ListError as exc:
+            raise ApiError(404, str(exc))
+        books, _ = self._list_books(item)
+        return rl.render_html(item["name"], books).encode("utf-8"), f"{rl.slug(item['name'])}.html"
+
+    def _list_shas(self, body: dict) -> list[str]:
+        """Books chosen in the Library: ticked files, or everything matching the filters."""
+        if isinstance(body.get("filter"), dict):
+            base, params = file_filter({k: str(v) for k, v in body["filter"].items()})
+            conn = rl.read_only(self.db_path)
+            try:
+                shas = [r[0] for r in conn.execute(f"SELECT DISTINCT f.sha256 {base}", params)]
+            finally:
+                conn.close()
+            if not shas:
+                raise ApiError(400, "no books match the filters")
+            return shas
+        with self.connect() as conn:
+            return _shas(conn, body)
+
+    def _lists_post(self, path: str, body: dict):
+        list_id = str(body.get("id") or "")
+        try:
+            if path == "/api/lists/create":
+                shas = self._list_shas(body) if body.get("file_ids") or isinstance(body.get("filter"), dict) else []
+                item = self.lists.create(body.get("name") or "", shas)
+            elif path == "/api/lists/add":
+                item = self.lists.add(list_id, self._list_shas(body))
+            elif path == "/api/lists/remove":
+                item = self.lists.remove(list_id, [str(x) for x in body.get("shas", [])])
+            elif path == "/api/lists/rename":
+                item = self.lists.rename(list_id, body.get("name") or "")
+            elif path == "/api/lists/delete":
+                if not self.lists.delete(list_id):
+                    raise ApiError(404, "no list with that id")
+                return {"deleted": True}
+            else:
+                raise ApiError(404, "not found")
+        except rl.ListError as exc:
+            raise ApiError(400, str(exc))
+        return rl.summary(item)
+
+    def share_status(self, list_id: str | None = None) -> dict:
+        if self.share is None or not self.share.running:
+            return {"running": False}
+        return self.share.status(list_id)
+
+    def start_share(self, list_id: str) -> dict:
+        try:
+            self.lists.get(list_id)
+        except rl.ListError as exc:
+            raise ApiError(404, str(exc))
+        if self.share is None or not self.share.running:
+            try:
+                self.share = rl.ShareServer(self.db_path, self.lists)
+            except OSError as exc:
+                raise ApiError(500, str(exc))
+        return self.share.status(list_id)
+
+    def stop_share(self) -> None:
+        if self.share is not None:
+            self.share.stop()
+            self.share = None
 
     def _organize_get(self, conn: sqlite3.Connection, path: str, q: dict):
         if path == "/api/organize":
@@ -524,6 +624,7 @@ class App:
                 raise ApiError(400, "this server cannot be stopped from the page")
             if self.job.status().get("running") and not body.get("force"):
                 raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            self.stop_share()
             threading.Timer(0.3, self.on_quit).start()  # answer first, then stop
             return {"stopping": True}
         if path == "/api/scan":
@@ -557,6 +658,13 @@ class App:
                 conn, scope=scope, again=again, shas=shas, progress=progress))
         if path.startswith(("/api/organize/", "/api/consolidate")):
             return self._organize_post(path, body)
+        if path.startswith("/api/lists/"):
+            return self._lists_post(path, body)
+        if path == "/api/share/start":
+            return self.start_share(str(body.get("id") or ""))
+        if path == "/api/share/stop":
+            self.stop_share()
+            return {"running": False}
         if path == "/api/settings/google-key":
             with self.connect() as conn:
                 try:
@@ -610,9 +718,11 @@ def make_handler(app: App):
         def log_message(self, fmt, *args):  # keep the terminal quiet
             pass
 
-        def _send(self, status: int, body: bytes, ctype: str) -> None:
+        def _send(self, status: int, body: bytes, ctype: str, filename: str | None = None) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -641,6 +751,12 @@ def make_handler(app: App):
             if url.path in STATIC:
                 name, ctype = STATIC[url.path]
                 return self._send(200, (WEB_DIR / name).read_bytes(), ctype)
+            if url.path.startswith("/export/list/") and url.path.endswith(".html"):
+                try:
+                    page, filename = app.export_list(url.path[len("/export/list/"):-5])
+                except ApiError as exc:
+                    return self._send(exc.status, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                return self._send(200, page, "text/html; charset=utf-8", filename)
             if url.path.startswith("/api/"):
                 q = {k: v[-1] for k, v in parse_qs(url.query).items()}
                 return self._handle(lambda: app.get(url.path, q))
@@ -806,6 +922,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        app.stop_share()
         httpd.server_close()
         if state is not None:
             try:

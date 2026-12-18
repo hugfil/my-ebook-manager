@@ -18,6 +18,7 @@
       <button class="tab" data-view="library" role="tab">Library</button>
       <button class="tab" data-view="dupes" role="tab">Duplicates <span class="count" id="dupe-count"></span></button>
       <button class="tab" data-view="categories" role="tab">Categories</button>
+      <button class="tab" data-view="lists" role="tab">Lists</button>
       <button class="tab" data-view="consolidate" role="tab">Consolidate</button>
       <button class="tab" data-view="drives" role="tab">Drives &amp; scan</button>
     </nav>
@@ -38,6 +39,7 @@
         <select id="lib-category"><option value="">All categories</option></select>
         <select id="lib-format"><option value="">All formats</option></select>
         <label class="check"><input type="checkbox" id="lib-missing"> Missing only</label>
+        <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters above into a list">Save as list…</button>
       </div>
       <div id="bulk" hidden>
       <form class="bulk" id="bulk-form">
@@ -46,6 +48,10 @@
         <button type="submit">Set category</button>
         <button type="button" class="secondary" id="bulk-lookup" title="Ask Open Library (and Google Books, with a key) again for the selected books">Look up online</button>
         <button type="button" class="secondary" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic</button>
+        <span class="bulk-list">
+          <select id="bulk-list" aria-label="List"></select>
+          <button type="button" class="secondary" id="bulk-list-add" title="Add the selected books to a reading list (nothing in the catalog changes)">Add to list</button>
+        </span>
         <button type="button" class="link" id="bulk-none">Clear selection</button>
       </form>
       </div>
@@ -162,6 +168,50 @@
           <button type="button" class="link danger-link" id="rule-reset">Reset to defaults</button>
         </form>
         <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- Lists -->
+    <section class="view" id="view-lists" hidden>
+      <p class="hint">A list is a selection of books to look at on your phone, also without internet. Make one in the <b>Library</b>: tick books and use <b>Add to list</b>, or search and filter and use <b>Save as list…</b>. Lists are kept in their own file: the catalog and your ebook files are only read, never changed.</p>
+      <div class="lists-grid">
+        <div class="panel">
+          <h2>Your lists</h2>
+          <form id="list-new" class="row">
+            <input id="list-new-name" placeholder="New empty list, e.g. To read this summer" autocomplete="off" maxlength="80">
+            <button type="submit" class="secondary">Create</button>
+          </form>
+          <ul class="list-index" id="list-index"></ul>
+        </div>
+        <div class="panel" id="list-panel" hidden>
+          <div class="list-head">
+            <h2 id="list-name"></h2>
+            <span class="sub" id="list-count"></span>
+            <span class="list-actions">
+              <button type="button" class="link" id="list-rename">Rename</button>
+              <button type="button" class="link danger-link" id="list-delete">Delete list</button>
+            </span>
+          </div>
+          <div class="share-box">
+            <div class="share-actions">
+              <button type="button" id="share-start">Send to phone (QR code)</button>
+              <a class="button secondary" id="list-download" href="#" download>Download page (.html)</a>
+            </div>
+            <div id="share-out" class="share-out" hidden>
+              <img id="share-qr" alt="QR code with the address of this list" width="180" height="180">
+              <div>
+                <p><b>Scan with the phone's camera</b> (same Wi-Fi as this computer). On the page, tap <b>download it</b> to keep the list on the phone for offline use, and tap a book for <b>Download ebook</b> to copy the book itself to the phone (its drive must be connected).</p>
+                <p class="sub">Or type: <code id="share-url"></code></p>
+                <p class="sub" id="share-other"></p>
+                <p class="sub"><span id="share-left"></span> · only reading, at a secret address. <button type="button" class="link" id="share-stop">Stop sharing now</button></p>
+                <p class="sub">Not loading? Windows may ask once to let Shelfwise use the network: allow it on <b>private networks</b>.</p>
+              </div>
+            </div>
+            <p class="hint">Or copy the downloaded page to the phone by cable, Google Drive or OneDrive, and open it there.</p>
+          </div>
+          <div class="table-wrap list-wrap"><table class="grid"><thead><tr><th>Title</th><th>Authors</th><th>Category</th><th class="num">Year</th><th>Format</th><th></th></tr></thead><tbody id="list-books"></tbody></table></div>
+          <p class="sub" id="list-gone" hidden></p>
+        </div>
       </div>
     </section>
 

@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 7;
+const API_LEVEL = 8;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -90,7 +90,7 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { library: loadLibrary, dupes: loadDupes, categories: loadCategories, consolidate: loadConsolidate, drives: loadDrives };
+const VIEWS = { library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives };
 function show(view) {
   if (!VIEWS[view]) view = "library";
   for (const t of $$(".tab")) t.classList.toggle("on", t.dataset.view === view);
@@ -185,6 +185,7 @@ function renderBulk() {
   const n = lib.selected.size;
   $("#bulk").hidden = n === 0;
   $("#bulk-count").textContent = plural(n, "file") + " selected";
+  if (n && !$("#bulk-list").options.length) fillListSelect();
 }
 $("#lib-all").addEventListener("change", e => {
   for (const [id, sha] of lib.pageIds || []) e.target.checked ? lib.selected.set(id, sha) : lib.selected.delete(id);
@@ -223,6 +224,152 @@ function showCategoryInLibrary(path) {
   show("library");
   loadCategoryList().then(() => { $("#lib-category").value = path; reloadLibrary(); });
 }
+
+// ------------------------------------------------------------------ reading lists
+// Lists are stored apart from the catalog; nothing here changes books or files.
+
+const lists = { all: [], current: null, shareTimer: null };
+
+function libraryFilter() {
+  return { q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
+    category: $("#lib-category").value, missing: $("#lib-missing").checked ? "1" : "0" };
+}
+
+async function fillListSelect() {
+  lists.all = (await api("/api/lists")).lists;
+  const sel = $("#bulk-list");
+  const cur = sel.value;
+  put(sel, ...lists.all.map(l => h("option", { value: l.id }, `${l.name} (${l.books})`)), h("option", { value: "__new__" }, "New list…"));
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : sel.options[0].value;
+}
+
+function askListName(text, value = "") {
+  const name = prompt(text, value);
+  return name === null ? null : name.trim();
+}
+
+async function addToList(target, body, what) {
+  try {
+    let l;
+    if (target === "__new__") {
+      const name = askListName("Name of the new list:");
+      if (!name) return null;
+      l = await api("/api/lists/create", { name, ...body });
+    } else {
+      l = await api("/api/lists/add", { id: target, ...body });
+    }
+    toast(`${what} in “${l.name}”, which now has ${plural(l.books, "book")}.`);
+    await fillListSelect();
+    $("#bulk-list").value = l.id;
+    return l;
+  } catch (e) { toast(e.message, true); return null; }
+}
+
+$("#bulk-list-add").addEventListener("click", async () => {
+  const l = await addToList($("#bulk-list").value, { file_ids: [...lib.selected.keys()] }, "Added");
+  if (l) { lib.selected.clear(); loadLibrary(); }
+});
+$("#lib-to-list").addEventListener("click", async () => {
+  const f = libraryFilter();
+  const desc = [f.q && `“${f.q}”`, f.category && $("#lib-category").selectedOptions[0].textContent.trim(), f.volume, f.format].filter(Boolean).join(", ");
+  const name = askListName("Save every book that matches the search and filters as a new list. Name:", desc);
+  if (!name) return;
+  try {
+    const l = await api("/api/lists/create", { name, filter: f });
+    toast(`List “${l.name}” saved with ${plural(l.books, "book")}.`);
+    lists.current = l.id;
+    show("lists");
+  } catch (e) { toast(e.message, true); }
+});
+
+async function loadLists() {
+  const d = await api("/api/lists");
+  lists.all = d.lists;
+  if (!lists.all.some(l => l.id === lists.current)) lists.current = lists.all.length ? lists.all[0].id : null;
+  put($("#list-index"), lists.all.length ? lists.all.map(l => h("li", {
+      class: l.id === lists.current ? "on" : null,
+      onclick: () => { lists.current = l.id; loadLists(); } },
+    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book"))))
+    : h("li", { class: "empty" }, "No lists yet."));
+  $("#list-panel").hidden = !lists.current;
+  if (lists.current) await loadList();
+  renderShare(d.share);
+}
+
+async function loadList() {
+  const l = await api("/api/lists/" + encodeURIComponent(lists.current));
+  $("#list-name").textContent = l.name;
+  $("#list-count").textContent = plural(l.books, "book");
+  $("#list-download").href = `/export/list/${encodeURIComponent(l.id)}.html`;
+  put($("#list-books"), l.items.length ? l.items.map(b => h("tr", {},
+      h("td", { title: b.title }, b.title),
+      h("td", { title: b.authors }, b.authors || h("span", { class: "sub" }, "—")),
+      h("td", {}, b.category || h("span", { class: "sub" }, "—")),
+      h("td", { class: "num" }, b.year || ""),
+      h("td", {}, h("span", { class: "badge" }, b.format)),
+      h("td", {}, h("button", { class: "link danger-link", title: "Remove from this list (the book stays in the catalog)",
+        onclick: () => listAction("/api/lists/remove", { shas: [b.sha256] }, "Removed from the list.") }, "Remove"))))
+    : h("tr", {}, h("td", { colspan: 6, class: "empty" }, "This list is empty. Add books from the Library.")));
+  $("#list-gone").hidden = !l.not_in_catalog;
+  $("#list-gone").textContent = `${plural(l.not_in_catalog, "book")} of this list ${l.not_in_catalog === 1 ? "is" : "are"} no longer in the catalog (the drive was removed).`;
+}
+
+async function listAction(path, body, msg) {
+  try {
+    await api(path, { id: lists.current, ...body });
+    toast(msg);
+    $("#bulk-list").replaceChildren();
+    await loadLists();
+  } catch (e) { toast(e.message, true); }
+}
+
+$("#list-new").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    const l = await api("/api/lists/create", { name: $("#list-new-name").value });
+    $("#list-new-name").value = "";
+    lists.current = l.id;
+    $("#bulk-list").replaceChildren();
+    loadLists();
+  } catch (err) { toast(err.message, true); }
+});
+$("#list-rename").addEventListener("click", () => {
+  const name = askListName("New name:", $("#list-name").textContent);
+  if (name) listAction("/api/lists/rename", { name }, "List renamed.");
+});
+$("#list-delete").addEventListener("click", () => {
+  if (confirm(`Delete the list “${$("#list-name").textContent}”? Only the list goes; the books stay in the catalog.`))
+    listAction("/api/lists/delete", {}, "List deleted.");
+});
+
+function renderShare(st) {
+  clearInterval(lists.shareTimer);
+  const on = st && st.running;
+  $("#share-out").hidden = !on;
+  $("#share-start").textContent = on ? "Show QR code for this list" : "Send to phone (QR code)";
+  if (!on) return;
+  $("#share-qr").src = st.qr || "";
+  $("#share-qr").hidden = !st.qr;
+  $("#share-url").textContent = st.url;
+  const others = (st.addresses || []).filter(u => u !== st.url);
+  $("#share-other").textContent = others.length ? "If that does not open, try: " + others.join("  ·  ") : "";
+  let left = st.expires_in;
+  const tick = () => {
+    if (left <= 0) { clearInterval(lists.shareTimer); $("#share-out").hidden = true; $("#share-start").textContent = "Send to phone (QR code)"; return; }
+    $("#share-left").textContent = `Stops by itself in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    left--;
+  };
+  tick();
+  lists.shareTimer = setInterval(tick, 1000);
+}
+$("#share-start").addEventListener("click", async () => {
+  try { renderShare(await api("/api/share/start", { id: lists.current })); }
+  catch (e) { toast(e.message, true); }
+});
+$("#share-stop").addEventListener("click", async () => {
+  try { renderShare(await api("/api/share/stop", {})); toast("Stopped sharing with the phone."); }
+  catch (e) { toast(e.message, true); }
+});
 
 // ------------------------------------------------------------------ file drawer
 
