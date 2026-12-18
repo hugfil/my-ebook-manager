@@ -1,20 +1,60 @@
 name: tests
 
+# CI minutes are limited, so this workflow is kept deliberately lean:
+# - runs only for pull requests targeting main (plus manual runs);
+#   a separate run after merging would just repeat the PR run.
+# - docs-only changes are skipped.
+# - a new push to the same PR cancels the run that is still in progress.
+# - the matrix covers the oldest and newest supported Python on Linux, plus
+#   Windows (the main target platform) on the newest Python. macOS runners
+#   are billed at 10x the Linux rate, so they are only used on manual runs.
 on:
-  push:
   pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "screenshots/**"
+      - "LICENSE"
+  workflow_dispatch:
+    inputs:
+      full-matrix:
+        description: "Also run on macOS and every Python/OS combination"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      fail-fast: true
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.10", "3.13"]
+        include: ${{ fromJSON(inputs.full-matrix && '[
+          {"os":"ubuntu-latest","python-version":"3.10"},
+          {"os":"ubuntu-latest","python-version":"3.13"},
+          {"os":"windows-latest","python-version":"3.10"},
+          {"os":"windows-latest","python-version":"3.13"},
+          {"os":"macos-latest","python-version":"3.10"},
+          {"os":"macos-latest","python-version":"3.13"}
+          ]' || '[
+          {"os":"ubuntu-latest","python-version":"3.10"},
+          {"os":"ubuntu-latest","python-version":"3.13"},
+          {"os":"windows-latest","python-version":"3.13"}
+          ]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
