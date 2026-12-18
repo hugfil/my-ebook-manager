@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 8;
+const API_LEVEL = 9;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -732,7 +732,32 @@ async function loadDrives() {
     h("div", { class: "roots" }, v.roots.map(r => h("div", {},
       h("code", {}, "/" + r.root),
       h("button", { class: "secondary", disabled: !v.online || !r.folder, onclick: () => startScan(r.folder, v.name) }, "Rescan")))),
+    h("div", { class: "drive-actions" },
+      h("button", { class: "link", onclick: () => renameDrive(v) }, "Rename"),
+      h("button", { class: "link danger-link", onclick: () => removeDrive(v) }, "Remove from catalog")),
   )));
+}
+
+async function renameDrive(v) {
+  const name = prompt(`New name for the drive “${v.name}” (no rescan needed):`, v.name);
+  if (name === null || name.trim() === v.name) return;
+  try {
+    const r = await api("/api/volumes/rename", { name: v.name, new_name: name });
+    toast(`Drive renamed to “${r.name}”.`);
+    loadDrives();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function removeDrive(v) {
+  if (!confirm(`Remove the drive “${v.name}” and its ${plural(v.files, "file record")} from the catalog?\n\n` +
+    "Your ebook files are not touched, and a copy of the catalog is saved first. Categories, duplicate choices and lists are kept, " +
+    "and the books come back if you scan the drive again.")) return;
+  try {
+    const r = await api("/api/volumes/remove", { name: v.name });
+    toast(`Removed “${r.name}” (${plural(r.files, "file record")}).`);
+    lib.selected.clear();
+    loadDrives();
+  } catch (e) { toast(e.message, true); }
 }
 
 
@@ -1071,6 +1096,11 @@ function renderJob(st) {
       continue;
     }
     box.hidden = !(st.running || st.result || st.error);
+    if (st.stopped) {
+      box.className = "job-status scan-status";
+      put(box, h("b", {}, "Stopped: "), st.error);
+      continue;
+    }
     if (st.error) {
       box.className = "job-status scan-status err";
       put(box, h("b", {}, "Failed: "), st.error);
@@ -1080,11 +1110,19 @@ function renderJob(st) {
     const [head, ...rest] = jobLines(st);
     box.className = "job-status scan-status" + (st.running ? "" : " ok");
     const errors = st.kind === "scan" && st.result ? st.result.errors.slice(0, 10).map(([p, e]) => `${p}: ${e}`) : [];
-    put(box, h("b", {}, head), ...rest.map(t => h("div", {}, t)),
+    put(box, h("b", {}, head),
+      st.running && st.stopping ? h("span", { class: "sub" }, " stopping …") : null,
+      st.running && !st.stopping ? h("button", { class: "link danger-link job-stop", onclick: stopJob }, "Stop") : null,
+      ...rest.map(t => h("div", {}, t)),
       st.running ? h("ul", {}, (st.recent || []).slice(-6).map(([ev, item]) => h("li", {}, `${ev}: ${item}`))) : null,
       errors.length ? h("ul", {}, errors.map(e => h("li", {}, e))) : null);
   }
   for (const b of $$(".job-btn")) b.disabled = !!st.running;
+}
+
+async function stopJob() {
+  try { await api("/api/job/stop", { wait: 0 }); pollJob(); }
+  catch (e) { toast(e.message, true); }
 }
 
 async function pollJob() {
@@ -1159,9 +1197,14 @@ loadSummary().then(() => {
 // ------------------------------------------------------------------ quit
 
 $("#quit").addEventListener("click", async () => {
-  if (!confirm("Stop Shelfwise? Open it again from its shortcut (or `shelfwise ui`) when you need it.")) return;
+  const job = await api("/api/job").catch(() => ({}));
+  const msg = job.running
+    ? `${job.label[0].toUpperCase() + job.label.slice(1)} is still running. Stop it and quit Shelfwise?\n\nEverything done so far is kept; run it again later to finish.`
+    : "Stop Shelfwise? Open it again from its shortcut (or `shelfwise ui`) when you need it.";
+  if (!confirm(msg)) return;
+  if (job.running) toast(`Stopping ${job.label} …`);
   try {
-    await api("/api/quit", {});
+    await api("/api/quit", { force: !!job.running });
   } catch (err) { toast(err.message, true); return; }
   document.body.replaceChildren(h("div", { class: "stopped" },
     h("h1", {}, "Shelfwise stopped"),

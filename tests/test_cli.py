@@ -54,3 +54,34 @@ def test_cli_keep_and_undecide(tmp_path, capsys):
     capsys.readouterr()
     main(["--db", dbp, "dupes", "--pending", "--json"])
     assert len(json.loads(capsys.readouterr().out)) == 1
+
+
+def test_volume_rename_and_remove(tmp_path, capsys):
+    from builders import make_epub
+    from shelfwise import db
+    from shelfwise.cli import main
+
+    dbp = str(tmp_path / "c.sqlite")
+    make_epub(tmp_path / "a" / "dune.epub", title="Dune", authors=["Frank Herbert"])
+    make_epub(tmp_path / "b" / "dune.epub", title="Dune", authors=["Frank Herbert"])
+    assert main(["--db", dbp, "scan", str(tmp_path / "a"), "--name", "Arquivo Mal"]) == 0
+    assert main(["--db", dbp, "scan", str(tmp_path / "b"), "--name", "Other"]) == 0
+    assert main(["--db", dbp, "volume", "rename", "Arquivo Mal", "other"]) == 1  # taken (any case)
+    assert main(["--db", dbp, "volume", "rename", "Arquivo Mal", "  Arquivo  "]) == 0
+    conn = db.connect(dbp)
+    assert [r[0] for r in conn.execute("SELECT name FROM volumes ORDER BY name")] == ["Arquivo", "Other"]
+    sha = conn.execute("SELECT sha256 FROM files LIMIT 1").fetchone()[0]
+    conn.execute("INSERT INTO book_categories (sha256, category, source, updated_at) VALUES (?, 'Fiction', 'manual', 'x')", (sha,))
+    conn.commit()
+    conn.close()
+    assert main(["--db", dbp, "volume", "remove", "Nope", "--yes"]) == 1
+    assert main(["--db", dbp, "volume", "remove", "Other", "--yes"]) == 0
+    assert "Copy of the catalog" in capsys.readouterr().out
+    conn = db.connect(dbp)
+    assert [r[0] for r in conn.execute("SELECT name FROM volumes")] == ["Arquivo"]
+    assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM scans s JOIN volumes v ON v.id = s.volume_id").fetchone()[0] == \
+        conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+    assert conn.execute("SELECT category FROM book_categories").fetchone()[0] == "Fiction"
+    assert (tmp_path / "b" / "dune.epub").exists()
+    assert list(tmp_path.glob("c.before-remove-*.sqlite"))

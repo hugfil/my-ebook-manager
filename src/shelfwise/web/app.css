@@ -273,3 +273,6 @@ a.button.secondary { background: var(--panel); color: var(--text); border: 1px s
 .share-out code { user-select: all; overflow-wrap: anywhere; }
 .list-wrap { max-height: 60vh; }
 @media (max-width: 900px) { .lists-grid { grid-template-columns: 1fr; } }
+
+.drive-actions { display: flex; gap: 16px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.job-stop { margin-left: 12px; }
