@@ -599,7 +599,10 @@ async function loadConsolidate() {
     const d = await api("/api/organize");
     $("#tpl-folder").value = d.folder_template;
     $("#tpl-name").value = d.name_template;
+    setStyle(d.style);
     con.defaults = d.defaults;
+    con.plainStyle = d.plain_style;
+    renderPresets(d.presets);
     if (d.dest && !$("#plan-dest").value) $("#plan-dest").value = d.dest;
     put($("#tpl-fields"), ...Object.entries(d.fields).map(([k, help]) =>
       h("button", { type: "button", title: help, onclick: () => insertField(k) }, `{${k}}`)));
@@ -623,8 +626,94 @@ for (const id of ["#tpl-folder", "#tpl-name"]) {
   $(id).addEventListener("input", debounce(previewTemplates, 250));
 }
 
+// naming style: letters, spaces, separator between parts, accents
+
+function choose(select, other, value) {
+  const known = [...select.options].some(o => o.value === value && value !== "other");
+  select.value = known ? value : "other";
+  other.hidden = known;
+  if (!known) other.value = value;
+}
+
+function setStyle(st) {
+  $("#st-case").value = st.case;
+  choose($("#st-spaces"), $("#st-spaces-other"), st.spaces);
+  choose($("#st-sep"), $("#st-sep-other"), st.separator === null ? "keep" : st.separator);
+  $("#st-accents").checked = st.strip_accents;
+  $("#st-folders").checked = st.folders;
+}
+
+function getStyle() {
+  const pick = (select, other) => select.value === "other" ? other.value : select.value;
+  const sep = pick($("#st-sep"), $("#st-sep-other"));
+  return {
+    case: $("#st-case").value,
+    spaces: pick($("#st-spaces"), $("#st-spaces-other")),
+    separator: sep === "keep" ? null : sep,
+    strip_accents: $("#st-accents").checked,
+    folders: $("#st-folders").checked,
+  };
+}
+
+for (const [sel, other] of [["#st-spaces", "#st-spaces-other"], ["#st-sep", "#st-sep-other"]]) {
+  $(sel).addEventListener("change", () => {
+    $(other).hidden = $(sel).value !== "other";
+    if (!$(other).hidden) $(other).focus();
+  });
+}
+for (const id of ["#st-case", "#st-spaces", "#st-sep", "#st-accents", "#st-folders"]) $(id).addEventListener("change", previewTemplates);
+for (const id of ["#st-spaces-other", "#st-sep-other"]) $(id).addEventListener("input", debounce(previewTemplates, 250));
+
+// presets: templates + style, built-in or saved by you
+function presetKey(p) { return (p.builtin ? "b:" : "u:") + p.name; }
+
+function renderPresets(list) {
+  con.presets = list;
+  const opt = p => h("option", { value: presetKey(p) }, p.name);
+  const mine = list.filter(p => !p.builtin);
+  put($("#tpl-preset"),
+    h("option", { value: "" }, "Choose…"),
+    h("optgroup", { label: "Built-in" }, ...list.filter(p => p.builtin).map(opt)),
+    ...(mine.length ? [h("optgroup", { label: "Yours" }, ...mine.map(opt))] : []));
+  $("#preset-delete").hidden = true;
+}
+
+function currentPreset() { return (con.presets || []).find(p => presetKey(p) === $("#tpl-preset").value); }
+
+$("#tpl-preset").addEventListener("change", () => {
+  const p = currentPreset();
+  $("#preset-delete").hidden = !p || p.builtin;
+  if (!p) return;
+  $("#tpl-folder").value = p.folder;
+  $("#tpl-name").value = p.name_template;
+  setStyle(p.style);
+  previewTemplates();
+});
+
+$("#preset-save").addEventListener("click", async () => {
+  const p = currentPreset();
+  const name = prompt("Name for this preset (templates and style):", p && !p.builtin ? p.name : "");
+  if (!name || !name.trim()) return;
+  try {
+    const d = await api("/api/organize/presets", { name, folder: $("#tpl-folder").value, name_template: $("#tpl-name").value, style: getStyle() });
+    renderPresets(d.presets);
+    const saved = d.presets.find(x => !x.builtin && x.name.toLowerCase() === name.trim().replace(/\s+/g, " ").toLowerCase());
+    if (saved) { $("#tpl-preset").value = presetKey(saved); $("#preset-delete").hidden = false; }
+    toast(`Preset “${name.trim()}” saved.`);
+  } catch (err) { toast(err.message, true); }
+});
+
+$("#preset-delete").addEventListener("click", async () => {
+  const p = currentPreset();
+  if (!p || p.builtin || !confirm(`Delete the preset “${p.name}”?`)) return;
+  try {
+    renderPresets((await api("/api/organize/presets/delete", { name: p.name })).presets);
+    toast("Preset deleted.");
+  } catch (err) { toast(err.message, true); }
+});
+
 async function previewTemplates() {
-  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value, limit: 8 });
+  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value, limit: 8, style: JSON.stringify(getStyle()) });
   try {
     const d = await api("/api/organize/preview?" + params);
     $("#tpl-error").hidden = true;
@@ -637,9 +726,10 @@ async function previewTemplates() {
 }
 
 async function saveTemplates(quiet = false) {
-  const d = await api("/api/organize/templates", { folder: $("#tpl-folder").value, name: $("#tpl-name").value });
+  const d = await api("/api/organize/templates", { folder: $("#tpl-folder").value, name: $("#tpl-name").value, style: getStyle() });
   $("#tpl-folder").value = d.folder_template;
   $("#tpl-name").value = d.name_template;
+  setStyle(d.style);
   if (!quiet) toast("Templates saved.");
 }
 $("#tpl-form").addEventListener("submit", async e => {
@@ -649,12 +739,9 @@ $("#tpl-form").addEventListener("submit", async e => {
 $("#tpl-reset").addEventListener("click", () => {
   $("#tpl-folder").value = con.defaults.folder_template;
   $("#tpl-name").value = con.defaults.name_template;
-  previewTemplates();
-});
-$("#tpl-preset").addEventListener("change", e => {
-  if (!e.target.value) return;
-  [$("#tpl-folder").value, $("#tpl-name").value] = e.target.value.split("|");
-  e.target.value = "";
+  setStyle(con.plainStyle);
+  $("#tpl-preset").value = "";
+  $("#preset-delete").hidden = true;
   previewTemplates();
 });
 
@@ -757,7 +844,7 @@ async function loadReport() {
   const undoable = r.history.find(x => !x.undone_at);
   put($("#run-list"), ...r.history.map(x => h("tr", {},
     h("td", {}, x.id), h("td", {}, (x.started_at || "").replace("T", " ").slice(0, 16)),
-    h("td", { class: "sub", title: `${x.folder_template} | ${x.name_template}` }, `${x.folder_template || "(root)"} / ${x.name_template}`),
+    h("td", { class: "sub", title: `${x.folder_template} | ${x.name_template} | ${x.style}` }, `${x.folder_template || "(root)"} / ${x.name_template}` + (x.style && x.style !== "as written" ? ` · ${x.style}` : "")),
     h("td", { class: "num" }, x.copied), h("td", { class: "num" }, x.renamed), h("td", { class: "num" }, x.failed),
     h("td", {}, x.undone_at ? h("span", { class: "badge muted" }, "undone")
       : x === undoable ? h("button", { class: "danger job-btn", title: "Remove the copies this run made from the library and put renamed books back", onclick: () => undoRun(x) }, "Undo") : ""))));

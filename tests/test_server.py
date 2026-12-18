@@ -1,6 +1,7 @@
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -279,3 +280,23 @@ def test_consolidate_flow(server, tmp_path):
     call(base, "/api/consolidate/undo", {"dest": dest}, token=app.token)
     st = _wait_job(base)
     assert st["result"]["removed"] == 2
+
+
+def test_naming_style_and_presets_endpoints(server):
+    base, app, _ = server
+    _, d = call(base, "/api/organize")
+    assert d["style"] == d["plain_style"] and any(p["builtin"] for p in d["presets"])
+    style = json.dumps({"case": "lower", "spaces": "-", "separator": "_", "strip_accents": True})
+    q = urllib.parse.urlencode({"folder": "", "name": "{author} - {title}", "style": style})
+    _, ex = call(base, "/api/organize/preview?" + q)
+    assert ex["examples"][0]["new"] == "frank-herbert_dune.epub"
+    bad = urllib.parse.urlencode({"folder": "", "name": "{title}", "style": json.dumps({"spaces": "?"})})
+    assert call(base, "/api/organize/preview?" + bad)[0] == 400
+    _, saved = call(base, "/api/organize/templates", {"folder": "", "name": "{title}", "style": json.loads(style)}, token=app.token)
+    assert saved["style"]["case"] == "lower"
+    _, r = call(base, "/api/organize/presets", {"name": "Mine", "folder": "", "name_template": "{title}",
+                                                "style": json.loads(style)}, token=app.token)
+    assert [p["name"] for p in r["presets"] if not p["builtin"]] == ["Mine"]
+    _, r = call(base, "/api/organize/presets/delete", {"name": "Mine"}, token=app.token)
+    assert not [p for p in r["presets"] if not p["builtin"]]
+    assert call(base, "/api/organize/presets/delete", {"name": "Mine"}, token=app.token)[0] == 404

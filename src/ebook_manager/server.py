@@ -426,12 +426,15 @@ class App:
                 "folder_template": folder, "name_template": name,
                 "defaults": {"folder_template": org.DEFAULT_FOLDER_TEMPLATE, "name_template": org.DEFAULT_NAME_TEMPLATE},
                 "fields": org.FIELDS, "dest": db.get_setting(conn, "library_dest") or "",
+                "style": org.name_style(conn).as_dict(), "plain_style": org.PLAIN.as_dict(),
+                "presets": org.presets(conn),
             }
         if path == "/api/organize/preview":
             try:
+                style = org.NameStyle.from_dict(json.loads(q["style"])) if q.get("style") else None
                 return {"examples": org.preview_names(conn, q.get("folder", ""), q.get("name", ""),
-                                                      limit=min(_int(q.get("limit", 8)), 50))}
-            except ValueError as exc:
+                                                      limit=min(_int(q.get("limit", 8)), 50), style=style)}
+            except (ValueError, TypeError, AttributeError) as exc:
                 raise ApiError(400, str(exc))
         dest = (q.get("dest") or "").strip()
         if not dest:
@@ -446,10 +449,24 @@ class App:
         if path == "/api/organize/templates":
             with self.connect() as conn:
                 try:
+                    style = org.NameStyle.from_dict(body["style"]) if body.get("style") is not None else None
                     folder, name = org.save_templates(conn, body.get("folder"), body.get("name"))
-                except ValueError as exc:
+                    style = org.save_name_style(conn, style) if style else org.name_style(conn)
+                except (ValueError, TypeError, AttributeError) as exc:
                     raise ApiError(400, str(exc))
-            return {"folder_template": folder, "name_template": name}
+            return {"folder_template": folder, "name_template": name, "style": style.as_dict()}
+        if path in ("/api/organize/presets", "/api/organize/presets/delete"):
+            with self.connect() as conn:
+                try:
+                    if path.endswith("/delete"):
+                        if not org.delete_preset(conn, body.get("name") or ""):
+                            raise ApiError(404, "no preset of yours with that name")
+                    else:
+                        org.save_preset(conn, body.get("name") or "", body.get("folder") or "",
+                                        body.get("name_template") or "", body.get("style"))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise ApiError(400, str(exc))
+                return {"presets": org.presets(conn)}
         dest = (body.get("dest") or "").strip()
         if not dest:
             raise ApiError(400, "choose the library folder (e.g. a folder on the external disk)")

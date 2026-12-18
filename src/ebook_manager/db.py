@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS organize_runs (
     dest          TEXT NOT NULL,
     folder_template TEXT NOT NULL,
     name_template TEXT NOT NULL,
+    name_style    TEXT,                      -- JSON of the naming style; NULL = as written
     started_at    TEXT NOT NULL,
     finished_at   TEXT,
     copied        INTEGER DEFAULT 0,
@@ -242,6 +243,7 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
     for table, col, decl in (
         ("book_categories", "review", "INTEGER NOT NULL DEFAULT 0"),
         ("category_rules", "unless", "TEXT"),
+        ("organize_runs", "name_style", "TEXT"),
     ):
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and col not in cols:

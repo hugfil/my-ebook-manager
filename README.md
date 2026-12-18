@@ -246,6 +246,18 @@ deleted**.
    avoided, long names shortened) and books that would get the same name are
    numbered `(2)`, `(3)`. A missing author becomes *Unknown Author*, a missing
    title the file name, a missing category *Uncategorized*.
+
+   **Style** reshapes what the templates produce: letters as written,
+   lowercase or UPPERCASE; what replaces spaces (`-`, `_`, `.`, nothing or any
+   valid character); what goes **between parts** instead of the text written
+   between fields when it is only spaces and punctuation (` - `, `, `), e.g.
+   `_`; removing accents (`ç` → `c`); and whether folders get the style too.
+   With lowercase, spaces as `-`, `_` between parts and no accents,
+   `Rui Sousa - O Livro` becomes `rui-sousa_o-livro`.
+
+   **Presets** keep templates and style together under a name. A few are
+   built in (including *Lowercase: author-name_book-title*); save your own from
+   the UI (*Save as preset…*) or with `ebookmgr template --save-preset NAME`.
 2. **Preview.** Shows, for every book, which copy will be read and where it
    goes. Versions you marked to *discard* are left out; every version of a
    duplicate group you have not decided is copied unless you choose to leave
@@ -272,7 +284,13 @@ deleted**.
 ebookmgr template                                   # current templates with examples
 ebookmgr template --fields                          # list the fields
 ebookmgr template --folder "{category}/{author_sort}" --name "{title}[ ({year})]"
-ebookmgr template --reset
+ebookmgr template --case lower --spaces - --separator _ --no-accents   # rui-sousa_o-livro
+ebookmgr template --separator keep --case as-is --spaces " " --accents   # style back to as written
+ebookmgr template --save-preset "My style"           # templates + style under a name
+ebookmgr template --presets                          # built-in and saved presets
+ebookmgr template --preset "Lowercase: author-name_book-title"
+ebookmgr template --delete-preset "My style"
+ebookmgr template --reset                            # default templates, no style
 
 ebookmgr consolidate preview "F:\Ebooks"            # nothing is written
 ebookmgr consolidate preview "F:\Ebooks" --skip-undecided --csv plan.csv

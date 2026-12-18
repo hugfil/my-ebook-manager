@@ -503,19 +503,48 @@ def cmd_export(args, conn) -> int:
 
 
 def cmd_template(args, conn) -> int:
-    if args.reset:
-        org.save_templates(conn, org.DEFAULT_FOLDER_TEMPLATE, org.DEFAULT_NAME_TEMPLATE)
-    elif args.folder is not None or args.name is not None:
-        try:
+    try:
+        if args.list_presets:
+            for p in org.presets(conn):
+                style = org.NameStyle.from_dict(p["style"]).describe()
+                kind = "built-in" if p["builtin"] else "yours"
+                print(f"{p['name']}  ({kind})\n    folder {p['folder'] or '(root)'!r}  name {p['name_template']!r}  style: {style}")
+            return 0
+        if args.delete_preset:
+            if not org.delete_preset(conn, args.delete_preset):
+                print(f"error: no preset of yours named {args.delete_preset!r}", file=sys.stderr)
+                return 2
+            print(f"Deleted preset {args.delete_preset!r}.")
+            return 0
+        if args.reset:
+            org.save_templates(conn, org.DEFAULT_FOLDER_TEMPLATE, org.DEFAULT_NAME_TEMPLATE)
+            org.save_name_style(conn, org.PLAIN)
+        if args.preset:
+            org.apply_preset(conn, args.preset)
+        if args.folder is not None or args.name is not None:
             org.save_templates(conn, args.folder, args.name)
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-    folder, name = org.templates(conn)
+        changes = {k: v for k, v in (
+            ("case", args.case), ("spaces", args.spaces), ("separator", args.separator),
+            ("strip_accents", args.strip_accents), ("folders", args.style_folders)) if v is not None}
+        if changes:
+            style = org.name_style(conn).as_dict()
+            style.update(changes)
+            if style.get("separator") == "keep":
+                style["separator"] = None
+            org.save_name_style(conn, style)
+        folder, name = org.templates(conn)
+        style = org.name_style(conn)
+        if args.save_preset:
+            org.save_preset(conn, args.save_preset, folder, name, style)
+            print(f"Saved preset {args.save_preset!r}.")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"Folder template: {folder or '(library root)'}")
     print(f"Name template:   {name}   (the extension is added)")
+    print(f"Style:           {style.describe()}")
     print("Examples:")
-    for r in org.preview_names(conn, folder, name, limit=args.sample):
+    for r in org.preview_names(conn, folder, name, limit=args.sample, style=style):
         print(f"  {r['current']}\n    -> {r['new']}")
     if args.fields:
         print("Fields (text in [...] is left out when a field in it is empty):")
@@ -528,6 +557,8 @@ def _print_plan(plan, limit: int) -> None:
     s = plan.summary()
     print(f"Library: {s['dest']}" + ("" if s["library"] else " (new)"))
     print(f"Templates: folder {s['folder_template'] or '(root)'!r}, name {s['name_template']!r}")
+    if s["style"] != "as written":
+        print(f"Style: {s['style']}")
     print(
         f"{s['books']} books: copy {s['copy']}, already there {s['present']}, "
         f"rename in the library {s['rename']}, same-size file to check {s['adopt']}, "
@@ -785,7 +816,21 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("template", help="show or set the folder and file name templates used to consolidate")
     s.add_argument("--folder", help='folder template, e.g. "{category}/{author_sort}" ("" = library root)')
     s.add_argument("--name", help='file name template, e.g. "{author} - {title}[ ({year})]"')
-    s.add_argument("--reset", action="store_true", help="back to the default templates")
+    s.add_argument("--reset", action="store_true", help="back to the default templates and style")
+    g = s.add_argument_group("style", 'reshape the names, e.g. "Rui Sousa - O Livro" -> "rui-sousa_o-livro" '
+                             'with --case lower --spaces - --separator _ --no-accents')
+    g.add_argument("--case", choices=org.CASES, help="letter case of names")
+    g.add_argument("--spaces", metavar="CHAR", help='what replaces spaces inside a field, e.g. "-" ("" removes them, " " keeps them)')
+    g.add_argument("--separator", metavar="CHAR", help='replaces the text between fields such as " - ", e.g. "_" ("keep" = as written)')
+    g.add_argument("--no-accents", dest="strip_accents", action="store_const", const=True, help="remove accents (ç -> c, é -> e)")
+    g.add_argument("--accents", dest="strip_accents", action="store_const", const=False, help="keep accents")
+    g.add_argument("--style-folders", dest="style_folders", action="store_const", const=True, help="apply the style to folder names too")
+    g.add_argument("--plain-folders", dest="style_folders", action="store_const", const=False, help="folder names as written")
+    pg = s.add_argument_group("presets", "named templates + style")
+    pg.add_argument("--presets", dest="list_presets", action="store_true", help="list built-in and saved presets")
+    pg.add_argument("--preset", metavar="NAME", help="use a preset")
+    pg.add_argument("--save-preset", metavar="NAME", help="save the current templates and style as a preset")
+    pg.add_argument("--delete-preset", metavar="NAME", help="delete one of your presets")
     s.add_argument("--fields", action="store_true", help="list the fields you can use")
     s.add_argument("--sample", type=int, default=8, help="how many examples to show")
     s.set_defaults(func=cmd_template)
