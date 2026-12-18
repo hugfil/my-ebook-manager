@@ -282,3 +282,21 @@ def test_presets_save_apply_delete(conn):
 def test_empty_folder_template_means_library_root(conn):
     save_templates(conn, "", "{title}")
     assert org.templates(conn) == ("", "{title}")
+
+
+def test_consolidate_a_part_at_a_time(conn, tmp_path):
+    for i, (t, a) in enumerate([("Dune", "Frank Herbert"), ("Neuromancer", "William Gibson"), ("Os Maias", "Eça de Queirós")]):
+        make_epub(tmp_path / "src" / f"b{i}.epub", title=t, authors=[a], body=str(i))
+    scan(conn, tmp_path / "src", name="Disk")
+    shas = {r["title"]: r["sha256"] for r in conn.execute("SELECT title, sha256 FROM files")}
+    lib = tmp_path / "lib"
+    plan = build_plan(conn, lib, only={shas["Dune"]}, scope="list 'x'")
+    assert [i.title for i in plan.items] == ["Dune"] and plan.summary()["scope"] == "list 'x'"
+    run_plan(conn, plan)
+    assert len(list(lib.rglob("*.epub"))) == 1
+    # another part: the first one is not touched and not reported as unwanted
+    plan = build_plan(conn, lib, only={shas["Neuromancer"]})
+    assert [i.title for i in plan.items] == ["Neuromancer"] and plan.extras == []
+    run_plan(conn, plan)
+    full = build_plan(conn, lib)
+    assert {i.title: i.action for i in full.items} == {"Dune": "present", "Neuromancer": "present", "Os Maias": "copy"}

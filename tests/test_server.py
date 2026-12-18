@@ -378,3 +378,16 @@ def test_stopped_scan_keeps_what_was_saved(tmp_path):
     conn = db.connect(dbp)
     scan(conn, tmp_path / "books", name="Disk")  # scanning again finishes the work
     assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 30
+
+
+def test_consolidate_only_a_drive_or_selection(server, tmp_path):
+    base, app, _ = server
+    dest = str(tmp_path / "lib")
+    _, p = call(base, "/api/organize/plan", {"dest": dest, "scope": {"kind": "drive", "value": "B"}}, token=app.token)
+    assert p["summary"]["books"] == 1 and p["summary"]["scope"] == "drive “B”"
+    _, p = call(base, "/api/organize/plan", {"dest": dest}, token=app.token)
+    assert p["summary"]["books"] == 2 and p["summary"]["scope"] is None
+    _, files = call(base, "/api/files?volume=A")
+    _, p = call(base, "/api/organize/plan", {"dest": dest, "scope": {"kind": "selection", "file_ids": [files["items"][0]["id"]]}}, token=app.token)
+    assert p["summary"]["books"] == 1
+    assert call(base, "/api/organize/plan", {"dest": dest, "scope": {"kind": "list", "value": "nope"}}, token=app.token)[0] == 400

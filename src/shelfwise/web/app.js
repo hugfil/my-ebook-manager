@@ -766,7 +766,41 @@ async function removeDrive(v) {
 const ACTION_LABEL = { copy: "Copy", rename: "Rename", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
 const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null };
 
+async function fillScope() {
+  const sel = $("#plan-scope");
+  const cur = con.scopeWanted || sel.value;
+  con.scopeWanted = null;
+  const [ls, cs] = await Promise.all([api("/api/lists"), loadCategoryList()]);
+  const group = (label, opts) => opts.length ? h("optgroup", { label }, ...opts) : null;
+  put(sel,
+    h("option", { value: "all" }, "All books"),
+    con.selection && con.selection.length ? h("option", { value: "selection" }, `Selected in the Library (${plural(con.selection.length, "file")})`) : null,
+    group("Lists", ls.lists.map(l => h("option", { value: "list:" + l.id }, `${l.name} (${plural(l.books, "book")})`))),
+    group("Categories", [h("option", { value: "category:__none__" }, `Uncategorized (${cs.uncategorized})`),
+      ...CATS.filter(c => c.books).map(c => h("option", { value: "category:" + c.path }, `${c.path} (${c.books})`))]),
+    group("Drives", (SUMMARY ? SUMMARY.volumes : []).map(v => h("option", { value: "drive:" + v.name }, v.name))));
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : "all";
+}
+
+function planScope() {
+  const v = $("#plan-scope").value;
+  if (v === "all") return { kind: "all" };
+  if (v === "selection") return { kind: "selection", file_ids: con.selection || [] };
+  const i = v.indexOf(":");
+  return { kind: v.slice(0, i), value: v.slice(i + 1) };
+}
+
+$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
+
+$("#bulk-consolidate").addEventListener("click", () => {
+  con.selection = [...lib.selected.keys()];
+  con.scopeWanted = "selection";
+  $("#plan-out").hidden = true;
+  show("consolidate");
+});
+
 async function loadConsolidate() {
+  fillScope();
   if (!con.loaded) {
     const d = await api("/api/organize");
     $("#tpl-folder").value = d.folder_template;
@@ -930,7 +964,8 @@ async function makePlan() {
   btn.textContent = "Preparing…";
   try {
     await saveTemplates(true);
-    con.plan = await api("/api/organize/plan", { dest: $("#plan-dest").value.trim(), skip_undecided: $("#plan-skip").checked });
+    con.planScope = planScope();
+    con.plan = await api("/api/organize/plan", { dest: $("#plan-dest").value.trim(), skip_undecided: $("#plan-skip").checked, scope: con.planScope });
     $("#plan-dest").value = con.plan.summary.dest;
     renderPlan();
     loadReport();
@@ -944,7 +979,7 @@ function renderPlan() {
   const todo = s.copy + s.rename + s.adopt;
   const kpi = (n, label, cls) => h("div", { class: "kpi" + (cls ? " " + cls : "") }, h("b", {}, n), h("span", {}, label));
   put($("#plan-kpis"),
-    kpi(s.books, "books in the library"),
+    kpi(s.books, s.scope ? `books in ${s.scope}` : "books in the library"),
     kpi(s.copy + s.adopt, "to copy"),
     kpi(s.rename, "to rename in the library"),
     kpi(s.present, "already there"),
@@ -989,9 +1024,9 @@ function renderPlan() {
 
 $("#plan-run").addEventListener("click", () => {
   const s = con.plan.summary;
-  const msg = `Copy ${plural(s.copy + s.adopt, "book")} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") +
+  const msg = `Copy ${plural(s.copy + s.adopt, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") +
     ` into ${s.dest}?\n\nYour original files are not touched. You can stop the app at any time and run again to resume.`;
-  if (confirm(msg)) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked });
+  if (confirm(msg)) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope });
 });
 
 async function loadReport() {
