@@ -46,7 +46,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $v = python -c "import ebook_manager; print(ebook_manager.__version__)"
+          $v = python -c "import shelfwise; print(shelfwise.__version__)"
           if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} but the code says $v" }
       - run: python packaging/windows/build.py
       - name: Smoke test (silent install, run, uninstall)
@@ -55,14 +55,14 @@ jobs:
           $setup = Get-ChildItem dist\Shelfwise-Setup-*.exe | Select-Object -First 1
           $dir = "$env:RUNNER_TEMP\Shelfwise"
           Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=`"$dir`"" -Wait
-          $env:EBOOKMGR_DB = "$env:RUNNER_TEMP\data\catalog.sqlite"
-          & "$dir\ebookmgr.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe failed" }
-          & "$dir\ebookmgr.exe" stats
-          if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe stats failed" }
-          if (-not (Test-Path "$dir\Shelfwise.exe")) { throw "Shelfwise.exe missing" }
+          $env:SHELFWISE_DB = "$env:RUNNER_TEMP\data\catalog.sqlite"
+          & "$dir\shelfwise.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "shelfwise.exe failed" }
+          & "$dir\shelfwise.exe" stats
+          if ($LASTEXITCODE -ne 0) { throw "shelfwise.exe stats failed" }
+          if (-not (Test-Path "$dir\ShelfwiseApp.exe")) { throw "ShelfwiseApp.exe missing" }
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
-          if (-not (Test-Path $env:EBOOKMGR_DB)) { throw "uninstalling removed the catalog" }
+          if (-not (Test-Path $env:SHELFWISE_DB)) { throw "uninstalling removed the catalog" }
       - uses: actions/upload-artifact@v4
         with:
           name: Shelfwise-Setup

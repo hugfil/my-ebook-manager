@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from ebook_manager import __version__, db, launcher, server
+from shelfwise import __version__, db, launcher, server
 
 
 def free_port() -> int:
@@ -67,7 +67,7 @@ def test_stop_running_without_state_file_does_nothing(tmp_path):
 
 def test_launcher_opens_the_browser_on_a_running_ui_of_this_version(tmp_path, monkeypatch):
     dbp = str(tmp_path / "c.sqlite")
-    monkeypatch.setenv("EBOOKMGR_DB", dbp)
+    monkeypatch.setenv("SHELFWISE_DB", dbp)
     port = free_port()
     monkeypatch.setattr(launcher, "PORT", port)
     t = start_serve(dbp, port)
@@ -82,7 +82,7 @@ def test_launcher_opens_the_browser_on_a_running_ui_of_this_version(tmp_path, mo
 
 def test_launcher_replaces_an_older_running_ui(tmp_path, monkeypatch):
     dbp = str(tmp_path / "c.sqlite")
-    monkeypatch.setenv("EBOOKMGR_DB", dbp)
+    monkeypatch.setenv("SHELFWISE_DB", dbp)
     port = free_port()
     monkeypatch.setattr(launcher, "PORT", port)
     old = start_serve(dbp, port)

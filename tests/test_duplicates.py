@@ -1,8 +1,8 @@
 from builders import make_epub, make_mobi, make_pdf
 
-from ebook_manager import db
-from ebook_manager.duplicates import find_duplicates
-from ebook_manager.scanner import scan
+from shelfwise import db
+from shelfwise.duplicates import find_duplicates
+from shelfwise.scanner import scan
 
 
 def _scan_all(conn, tmp_path):

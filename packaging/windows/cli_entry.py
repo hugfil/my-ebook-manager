@@ -1,4 +1,4 @@
-"""Entry point of ebookmgr.exe (the command line)."""
-from ebook_manager.cli import main
+"""Entry point of shelfwise.exe (the command line)."""
+from shelfwise.cli import main
 
 raise SystemExit(main())

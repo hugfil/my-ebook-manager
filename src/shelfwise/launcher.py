@@ -1,14 +1,14 @@
 """Start the graphical interface from a shortcut (no terminal window).
 
 Used by the Windows installer's "Shelfwise" shortcut and by the
-``ebookmgr-app`` command. It:
+``shelfwise-app`` command. It:
 
 * opens the browser on the UI that is already running, when it is this version;
 * asks an older running version (e.g. after an update) to stop, then starts;
 * otherwise starts the UI and opens the browser.
 
 The program files and your data are kept apart: the catalog lives in
-``~/.ebook-manager`` (or ``EBOOKMGR_DB``), never next to the program, so
+``~/.shelfwise`` (or ``SHELFWISE_DB``), never next to the program, so
 installing a new version or uninstalling does not touch it.
 """
 

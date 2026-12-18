@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 from builders import make_epub
 
-from ebook_manager import categories as cats
-from ebook_manager import db
-from ebook_manager.duplicates import keep_versions
-from ebook_manager.organize import (
+from shelfwise import categories as cats
+from shelfwise import db
+from shelfwise.duplicates import keep_versions
+from shelfwise.organize import (
     OrganizeError,
     book_fields,
     build_plan,
@@ -23,7 +23,7 @@ from ebook_manager.organize import (
     undo_run,
     validate_template,
 )
-from ebook_manager.scanner import scan
+from shelfwise.scanner import scan
 
 
 def _row(**kw):
@@ -199,7 +199,7 @@ def test_preview_names(conn, lib):
 
 # ------------------------------------------------------------------ naming style and presets
 
-from ebook_manager import organize as org  # noqa: E402
+from shelfwise import organize as org  # noqa: E402
 
 LOWER = org.NameStyle(case="lower", spaces="-", separator="_", strip_accents=True)
 

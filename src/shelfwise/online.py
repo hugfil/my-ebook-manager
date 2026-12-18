@@ -31,7 +31,7 @@ from .db import now_iso
 from .metadata import parse_year
 from .normalize import author_surname, normalize_author, normalize_title, split_authors
 
-USER_AGENT = f"ebook-manager/{__version__} (personal ebook catalog)"
+USER_AGENT = f"shelfwise/{__version__} (personal ebook catalog)"
 TIMEOUT = 15
 
 Fetch = Callable[[str], dict]
@@ -57,7 +57,7 @@ GOOGLE_KEY_SETTING = "google_api_key"
 
 def google_api_key(conn: sqlite3.Connection | None = None) -> str | None:
     """The user's Google API key: environment variable first, then the catalog setting."""
-    key = os.environ.get("EBOOKMGR_GOOGLE_API_KEY", "").strip()
+    key = os.environ.get("SHELFWISE_GOOGLE_API_KEY", "").strip()
     if not key and conn is not None:
         from .db import get_setting
 
@@ -69,7 +69,7 @@ def google_key_source(conn: sqlite3.Connection) -> str | None:
     """'env', 'settings' or None: where the Google key comes from (the key itself is never shown)."""
     from .db import get_setting
 
-    if os.environ.get("EBOOKMGR_GOOGLE_API_KEY", "").strip():
+    if os.environ.get("SHELFWISE_GOOGLE_API_KEY", "").strip():
         return "env"
     return "settings" if (get_setting(conn, GOOGLE_KEY_SETTING) or "").strip() else None
 

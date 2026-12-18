@@ -399,7 +399,7 @@ async function loadCategories() {
     ? "Already looked up: " + Object.entries(lk.done).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ")
     : "";
   $("#google-key-state").textContent = {
-    env: "Google Books: on (key from EBOOKMGR_GOOGLE_API_KEY)",
+    env: "Google Books: on (key from SHELFWISE_GOOGLE_API_KEY)",
     settings: "Google Books: on (key saved)",
   }[lk.google_key] || "Google Books: off (optional API key)";
   $("#google-key-clear").hidden = lk.google_key !== "settings";
@@ -1012,7 +1012,7 @@ loadSummary().then(() => {
 // ------------------------------------------------------------------ quit
 
 $("#quit").addEventListener("click", async () => {
-  if (!confirm("Stop Shelfwise? Open it again from its shortcut (or `ebookmgr ui`) when you need it.")) return;
+  if (!confirm("Stop Shelfwise? Open it again from its shortcut (or `shelfwise ui`) when you need it.")) return;
   try {
     await api("/api/quit", {});
   } catch (err) { toast(err.message, true); return; }

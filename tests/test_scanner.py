@@ -3,7 +3,7 @@ import os
 import pytest
 from builders import make_epub, make_pdf
 
-from ebook_manager.scanner import ScanError, scan
+from shelfwise.scanner import ScanError, scan
 
 
 def rows(conn):
@@ -98,14 +98,14 @@ def test_two_volumes_accumulate(conn, tmp_path):
 
 
 def test_name_required_for_unknown_disk(conn, tmp_path, monkeypatch):
-    monkeypatch.setattr("ebook_manager.scanner.volume_id", lambda m: None)
+    monkeypatch.setattr("shelfwise.scanner.volume_id", lambda m: None)
     (tmp_path / "lib").mkdir()
     with pytest.raises(ScanError):
         scan(conn, tmp_path / "lib")
 
 
 def test_disk_recognised_by_id_without_name(conn, tmp_path, monkeypatch):
-    monkeypatch.setattr("ebook_manager.scanner.volume_id", lambda m: "UUID-1")
+    monkeypatch.setattr("shelfwise.scanner.volume_id", lambda m: "UUID-1")
     make_epub(tmp_path / "lib" / "a.epub")
     scan(conn, tmp_path / "lib", name="Disk A")
     res = scan(conn, tmp_path / "lib")
@@ -114,8 +114,8 @@ def test_disk_recognised_by_id_without_name(conn, tmp_path, monkeypatch):
 
 def test_name_reused_for_other_disk_is_refused(conn, tmp_path, monkeypatch):
     (tmp_path / "lib").mkdir()
-    monkeypatch.setattr("ebook_manager.scanner.volume_id", lambda m: "UUID-1")
+    monkeypatch.setattr("shelfwise.scanner.volume_id", lambda m: "UUID-1")
     scan(conn, tmp_path / "lib", name="Disk A")
-    monkeypatch.setattr("ebook_manager.scanner.volume_id", lambda m: "UUID-2")
+    monkeypatch.setattr("shelfwise.scanner.volume_id", lambda m: "UUID-2")
     with pytest.raises(ScanError):
         scan(conn, tmp_path / "lib", name="Disk A")

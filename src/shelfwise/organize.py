@@ -20,7 +20,7 @@ folder (e.g. on an external disk), named and organized by templates.
   the library holds a verified copy (or the version you kept). Nothing outside
   the library is ever moved, renamed or deleted.
 
-The library folder gets a small ``.ebookmgr/library.json`` marker with an id, so
+The library folder gets a small ``.shelfwise/library.json`` marker with an id, so
 it is recognised even when the disk comes back under another drive letter.
 """
 
@@ -66,7 +66,7 @@ FIELDS = {
 }
 UNKNOWN_AUTHOR = "Unknown Author"
 UNCATEGORIZED = "Uncategorized"
-META_DIR = ".ebookmgr"
+META_DIR = ".shelfwise"
 MAX_FOLDER = 80    # characters per folder name
 MAX_STEM = 120     # characters of a file name, without the extension
 MAX_REL = 200      # whole path inside the library (Windows paths stop at 260)
@@ -518,7 +518,7 @@ def _create_library(dest: Path) -> str:
     lid = uuid.uuid4().hex
     (dest / META_DIR).mkdir(parents=True, exist_ok=True)
     (dest / META_DIR / "library.json").write_text(
-        json.dumps({"id": lid, "created_at": db.now_iso(), "tool": "ebook-manager"}, indent=2),
+        json.dumps({"id": lid, "created_at": db.now_iso(), "tool": "shelfwise"}, indent=2),
         encoding="utf-8",
     )
     return lid

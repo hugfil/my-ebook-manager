@@ -7,9 +7,9 @@ import urllib.request
 import pytest
 from builders import make_epub
 
-from ebook_manager import db
-from ebook_manager.scanner import scan
-from ebook_manager.server import make_server
+from shelfwise import db
+from shelfwise.scanner import scan
+from shelfwise.server import make_server
 
 
 @pytest.fixture
@@ -125,14 +125,14 @@ def test_api_level_matches_page():
     import re
     from pathlib import Path
 
-    from ebook_manager import server
+    from shelfwise import server
 
     js = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     assert int(re.search(r"const API_LEVEL = (\d+);", js).group(1)) == server.API_LEVEL
 
 
 def test_second_server_on_same_port_is_refused(server, tmp_path, capsys):
-    from ebook_manager import server as srv
+    from shelfwise import server as srv
 
     base, _, dbp = server
     port = int(base.rsplit(":", 1)[1])
@@ -147,7 +147,7 @@ def test_second_server_on_same_port_is_refused(server, tmp_path, capsys):
 def test_port_used_by_another_program_moves_to_next(tmp_path):
     import socket
 
-    from ebook_manager import server as srv
+    from shelfwise import server as srv
 
     other = socket.socket()
     other.bind(("127.0.0.1", 0))
@@ -168,7 +168,7 @@ def test_server_does_not_share_its_port(tmp_path):
     """A second bind to a port in use must fail (Windows SO_REUSEADDR pitfall)."""
     import socket
 
-    from ebook_manager import server as srv
+    from shelfwise import server as srv
 
     first, _ = srv.make_server(str(tmp_path / "c.sqlite"), port=0)
     try:
@@ -204,7 +204,7 @@ def test_category_endpoints(server):
 
 
 def test_google_key_setting_is_saved_but_never_returned(server, monkeypatch):
-    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("SHELFWISE_GOOGLE_API_KEY", raising=False)
     base, app, _ = server
     assert call(base, "/api/categories")[1]["lookup"]["google_key"] is None
     status, res = call(base, "/api/settings/google-key", {"key": "AIza-secret"}, token=app.token)

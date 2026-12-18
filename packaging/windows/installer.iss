@@ -3,7 +3,7 @@
 ; * Installs for the current user only (no administrator rights) in
 ;   %LOCALAPPDATA%\Programs\Shelfwise.
 ; * Installing a newer version over an older one replaces only the program
-;   files. Your catalog and settings live in %USERPROFILE%\.ebook-manager and
+;   files. Your catalog and settings live in %USERPROFILE%\.shelfwise and
 ;   are never touched by installing, updating or uninstalling.
 ; * A running Shelfwise is closed before the files are replaced.
 
@@ -15,7 +15,7 @@
 #endif
 
 #define AppName "Shelfwise"
-#define AppExe "Shelfwise.exe"
+#define AppExe "ShelfwiseApp.exe"
 
 [Setup]
 ; Never change AppId: it is how a new version finds the one to update.
@@ -52,7 +52,7 @@ Name: "pt"; MessagesFile: "compiler:Languages\Portuguese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "addtopath"; Description: "Add the ebookmgr command to PATH (for the terminal)"; GroupDescription: "Command line:"; Flags: unchecked
+Name: "addtopath"; Description: "Add the shelfwise command to PATH (for the terminal)"; GroupDescription: "Command line:"; Flags: unchecked
 
 [InstallDelete]
 ; old program files only (never the catalog, which is not in {app})
@@ -73,7 +73,7 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM ""{#AppExe}"" /F"; Flags: runhidden; RunOnceId: "StopApp"
 
 [Messages]
-FinishedLabel=Setup has finished installing [name] on your computer. Your catalog and settings are kept in %USERPROFILE%\.ebook-manager, separate from the program, so updates and uninstalling never touch them.
+FinishedLabel=Setup has finished installing [name] on your computer. Your catalog and settings are kept in %USERPROFILE%\.shelfwise, separate from the program, so updates and uninstalling never touch them.
 
 [Code]
 const

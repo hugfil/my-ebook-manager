@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ebook-manager"
+name = "shelfwise"
 version = "0.6.0"
 description = "Local-only catalog of ebooks spread across disks and devices, with duplicate detection."
 readme = "README.md"
@@ -17,11 +17,10 @@ dependencies = [
 dev = ["pytest>=7"]
 
 [project.scripts]
-ebookmgr = "ebook_manager.cli:main"
+shelfwise = "shelfwise.cli:main"
 
 [project.gui-scripts]
-ebookmgr-app = "ebook_manager.launcher:main"
-shelfwise = "ebook_manager.launcher:main"
+shelfwise-app = "shelfwise.launcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -30,4 +29,4 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-ebook_manager = ["web/*"]
+shelfwise = ["web/*"]

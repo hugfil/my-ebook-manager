@@ -1,6 +1,6 @@
 from builders import make_epub, make_fb2, make_mobi, make_pdf
 
-from ebook_manager.metadata import extract
+from shelfwise.metadata import extract
 
 
 def test_epub(tmp_path):

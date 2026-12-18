@@ -21,7 +21,7 @@ ROOT = HERE.parent.parent
 
 
 def version() -> str:
-    text = (ROOT / "src" / "ebook_manager" / "__init__.py").read_text(encoding="utf-8")
+    text = (ROOT / "src" / "shelfwise" / "__init__.py").read_text(encoding="utf-8")
     return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 
@@ -58,7 +58,7 @@ def main() -> int:
     write_version_info(v)
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "--distpath", str(ROOT / "build" / "pyinstaller"), "--workpath", str(ROOT / "build" / "work"),
-                    str(HERE / "ebook_manager.spec")], check=True, cwd=ROOT)
+                    str(HERE / "shelfwise.spec")], check=True, cwd=ROOT)
     subprocess.run([iscc(), f"/DAppVersion={v}", f"/DSourceDir={ROOT / 'build' / 'pyinstaller' / 'Shelfwise'}",
                     f"/O{ROOT / 'dist'}", str(HERE / "installer.iss")], check=True, cwd=ROOT)
     print(f"Built dist/Shelfwise-Setup-{v}.exe")

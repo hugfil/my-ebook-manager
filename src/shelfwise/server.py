@@ -605,7 +605,7 @@ def _int(value) -> int:
 
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"ebookmgr/{__version__}"
+        server_version = f"shelfwise/{__version__}"
 
         def log_message(self, fmt, *args):  # keep the terminal quiet
             pass
@@ -706,7 +706,7 @@ def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
         server = exc.headers.get("Server", "") if exc.headers else ""
     except (OSError, ValueError):
         return None
-    if server.startswith("ebookmgr/"):
+    if server.startswith("shelfwise/"):
         return server.split("/", 1)[1].split()[0]
     return None
 
@@ -789,8 +789,8 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
             print("Open that address in your browser, or stop the other server (Ctrl+C in its window) first.", file=sys.stderr)
         else:
             print(f"That server is an older version (this one is {__version__}). Stop it (Ctrl+C in its window) "
-                  "and run `ebookmgr ui` again.", file=sys.stderr)
-        print("To run a second one anyway, pick another port: ebookmgr ui --port 8800", file=sys.stderr)
+                  "and run `shelfwise ui` again.", file=sys.stderr)
+        print("To run a second one anyway, pick another port: shelfwise ui --port 8800", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{httpd.server_address[1]}/" if host in ("127.0.0.1", "0.0.0.0", "localhost") else f"http://{host}:{httpd.server_address[1]}/"
     print(f"Shelfwise UI running at {url}")

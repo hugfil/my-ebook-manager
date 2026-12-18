@@ -1,7 +1,7 @@
 # Shelfwise
 
-*(formerly "Ebook Manager". The command is still `ebookmgr` and the catalog
-stays in `~/.ebook-manager`, so nothing changes for existing data.)*
+*(formerly "Ebook Manager": the command was `ebookmgr` and the catalog lived in
+`~/.ebook-manager`.)*
 
 A **local-only** tool to catalog ebooks (PDF, EPUB, MOBI, AZW3, FB2, DJVU, ...)
 spread across many disks and devices, find duplicates, and keep a single
@@ -40,15 +40,15 @@ interface in your browser; opening it again while it runs just brings the page
 back. Stop it with **Quit** at the top right of the page.
 
 **Your data is safe across versions.** The catalog and settings live in
-`%USERPROFILE%\.ebook-manager\catalog.sqlite`, apart from the program
+`%USERPROFILE%\.shelfwise\catalog.sqlite`, apart from the program
 (`%LOCALAPPDATA%\Programs\Shelfwise`). To update, run the newer installer
 over the old one: it replaces only the program and closes a running copy first.
 Uninstalling also leaves the catalog where it is. When a new version changes
 the catalog's format, a copy of the old one is kept next to it first
 (`catalog.backup-schema5.sqlite`...). The installer can also add the
-`ebookmgr` command to `PATH` for the terminal.
+`shelfwise` command to `PATH` for the terminal.
 
-To publish a new installer: bump `__version__` in `src/ebook_manager/__init__.py`
+To publish a new installer: bump `__version__` in `src/shelfwise/__init__.py`
 and the version in `pyproject.toml`, merge, then create a release with the tag
 `v<version>` (e.g. `v0.6.0`). GitHub Actions builds the installer and attaches
 it to that release (`.github/workflows/release.yml`, `packaging/windows/`).
@@ -68,13 +68,13 @@ pip install -e .
 ## Graphical interface
 
 ```bash
-ebookmgr ui
+shelfwise ui
 ```
 
 This starts a small server **on this computer only** (`127.0.0.1`) and opens
 the interface in your browser. Nothing is reachable from the network and no
 internet connection is needed. Stop it with `Ctrl+C` or the **Quit** button in
-the page. `ebookmgr-app` does the same without a terminal window (it is what
+the page. `shelfwise-app` does the same without a terminal window (it is what
 the installer's shortcut runs).
 
 - **Library**: search by title, author, file name, publisher or ISBN; filter by
@@ -109,32 +109,32 @@ Options: `--port 8765` (default; the next free port is used if busy) and
 
 ```bash
 # First scan of each disk needs a name
-ebookmgr scan "D:\Books" --name "WD Passport 2TB"
-ebookmgr scan ~/Documents/ebooks --name "MacBook"
-ebookmgr scan /Volumes/KINDLE --name "Kindle"
+shelfwise scan "D:\Books" --name "WD Passport 2TB"
+shelfwise scan ~/Documents/ebooks --name "MacBook"
+shelfwise scan /Volumes/KINDLE --name "Kindle"
 
 # Rescan later (the name can be omitted when the disk can be identified)
-ebookmgr scan "E:\Books"
+shelfwise scan "E:\Books"
 
-ebookmgr volumes                 # scanned disks, file counts, last scan
-ebookmgr stats                   # totals per format, metadata coverage, duplicates
-ebookmgr list saramago           # search title / author / filename / ISBN
-ebookmgr list --volume "Kindle" --format pdf
-ebookmgr list --missing          # files that were not found on the last scan
-ebookmgr show 42                 # every detail of file #42 and its identical copies
+shelfwise volumes                 # scanned disks, file counts, last scan
+shelfwise stats                   # totals per format, metadata coverage, duplicates
+shelfwise list saramago           # search title / author / filename / ISBN
+shelfwise list --volume "Kindle" --format pdf
+shelfwise list --missing          # files that were not found on the last scan
+shelfwise show 42                 # every detail of file #42 and its identical copies
 
-ebookmgr dupes                   # all possible duplicate groups
-ebookmgr dupes --kind exact      # only byte-identical copies
-ebookmgr dupes --kind isbn --kind title
-ebookmgr dupes --threshold 92    # stricter fuzzy title matching
-ebookmgr dupes --json > dupes.json
+shelfwise dupes                   # all possible duplicate groups
+shelfwise dupes --kind exact      # only byte-identical copies
+shelfwise dupes --kind isbn --kind title
+shelfwise dupes --threshold 92    # stricter fuzzy title matching
+shelfwise dupes --json > dupes.json
 
-ebookmgr not-dupes 12 57         # files 12 and 57 are different books: never group them
-ebookmgr keep 12                 # keep file 12's version; other versions in its group -> discard
-ebookmgr dupes --pending         # groups still to decide (or --decided)
-ebookmgr undecide 12             # clear the decision for file 12's group
+shelfwise not-dupes 12 57         # files 12 and 57 are different books: never group them
+shelfwise keep 12                 # keep file 12's version; other versions in its group -> discard
+shelfwise dupes --pending         # groups still to decide (or --decided)
+shelfwise undecide 12             # clear the decision for file 12's group
 
-ebookmgr export catalog.csv      # or catalog.json (CSV opens in Excel)
+shelfwise export catalog.csv      # or catalog.json (CSV opens in Excel)
 ```
 
 ### Categories
@@ -172,23 +172,23 @@ many books at once. A category you set or accept is **never** changed
 automatically.
 
 ```bash
-ebookmgr categorize                    # suggest categories (also runs after every scan)
-ebookmgr categorize --recompute        # recalculate automatic ones after changing rules
-ebookmgr category list                 # tree with book counts
-ebookmgr category set "Development/Java" 12 57   # by file id; stays as you set it
-ebookmgr category clear 12             # back to the automatic suggestion
-ebookmgr category add "Development/Rust"
-ebookmgr category rename "Development" "Programming"
-ebookmgr category remove "Comics & Graphic Novels"
-ebookmgr rules list --category Development/Java
-ebookmgr rules add "spring boot" "Development/Java"
-ebookmgr rules add claude "Development/Data Science & AI" --weight specific --unless "monet, debussy"
-ebookmgr review list                   # guesses waiting for confirmation
-ebookmgr review accept 12 57           # by file id (--all for every one)
-ebookmgr review reject 31
-ebookmgr rules remove 42
-ebookmgr list --category Literature    # includes sub-categories
-ebookmgr list --uncategorized
+shelfwise categorize                    # suggest categories (also runs after every scan)
+shelfwise categorize --recompute        # recalculate automatic ones after changing rules
+shelfwise category list                 # tree with book counts
+shelfwise category set "Development/Java" 12 57   # by file id; stays as you set it
+shelfwise category clear 12             # back to the automatic suggestion
+shelfwise category add "Development/Rust"
+shelfwise category rename "Development" "Programming"
+shelfwise category remove "Comics & Graphic Novels"
+shelfwise rules list --category Development/Java
+shelfwise rules add "spring boot" "Development/Java"
+shelfwise rules add claude "Development/Data Science & AI" --weight specific --unless "monet, debussy"
+shelfwise review list                   # guesses waiting for confirmation
+shelfwise review accept 12 57           # by file id (--all for every one)
+shelfwise review reject 31
+shelfwise rules remove 42
+shelfwise list --category Literature    # includes sub-categories
+shelfwise list --uncategorized
 ```
 
 ![Review queue](docs/screenshots/review.png)
@@ -196,12 +196,12 @@ ebookmgr list --uncategorized
 #### Online lookup (optional)
 
 ```bash
-ebookmgr lookup                 # uncategorized or weakly categorized books
-ebookmgr lookup --all           # every book not looked up yet
-ebookmgr lookup --limit 50
-ebookmgr lookup --all --retry-not-found   # also ask again for books not found last time
-ebookmgr lookup --all --refresh           # ask again for every book
-ebookmgr lookup --ids 12 57               # only these files (always asked again)
+shelfwise lookup                 # uncategorized or weakly categorized books
+shelfwise lookup --all           # every book not looked up yet
+shelfwise lookup --limit 50
+shelfwise lookup --all --retry-not-found   # also ask again for books not found last time
+shelfwise lookup --all --refresh           # ask again for every book
+shelfwise lookup --ids 12 57               # only these files (always asked again)
 ```
 
 Only the **ISBN**, or the **title and first author** when there is no ISBN,
@@ -227,8 +227,8 @@ it is only asked when you provide your own free API key: in the
 [Google Cloud console](https://console.cloud.google.com/) create a project,
 enable the *Books API* and create an API key under *Credentials*. Then either
 paste it in the UI (Categories → Look up online → Google Books), run
-`ebookmgr google-key YOUR_KEY` (saved in the catalog file; `--clear` removes
-it), or set the `EBOOKMGR_GOOGLE_API_KEY` environment variable.
+`shelfwise google-key YOUR_KEY` (saved in the catalog file; `--clear` removes
+it), or set the `SHELFWISE_GOOGLE_API_KEY` environment variable.
 
 ### Rename and consolidate
 
@@ -260,7 +260,7 @@ deleted**.
 
    **Presets** keep templates and style together under a name. A few are
    built in (including *Lowercase: author-name_book-title*); save your own from
-   the UI (*Save as preset…*) or with `ebookmgr template --save-preset NAME`.
+   the UI (*Save as preset…*) or with `shelfwise template --save-preset NAME`.
 2. **Preview.** Shows, for every book, which copy will be read and where it
    goes. Versions you marked to *discard* are left out; every version of a
    duplicate group you have not decided is copied unless you choose to leave
@@ -277,33 +277,33 @@ deleted**.
 4. **Report.** Files on your other drives that now have a verified identical
    copy in the library, or whose kept version is there, are listed as files you
    *could* delete. The list is shown in the UI, saved as a CSV in the library's
-   `.ebookmgr` folder after each run, and can be downloaded. Shelfwise does
+   `.shelfwise` folder after each run, and can be downloaded. Shelfwise does
    not delete them.
 5. **Undo.** Every copy and rename is logged. Undoing a run (newest first)
    removes the copies it made, only if they are unchanged, and gives renamed
    books their previous names. Only files inside the library are touched.
 
 ```bash
-ebookmgr template                                   # current templates with examples
-ebookmgr template --fields                          # list the fields
-ebookmgr template --folder "{category}/{author_sort}" --name "{title}[ ({year})]"
-ebookmgr template --case lower --spaces - --separator _ --no-accents   # rui-sousa_o-livro
-ebookmgr template --separator keep --case as-is --spaces " " --accents   # style back to as written
-ebookmgr template --save-preset "My style"           # templates + style under a name
-ebookmgr template --presets                          # built-in and saved presets
-ebookmgr template --preset "Lowercase: author-name_book-title"
-ebookmgr template --delete-preset "My style"
-ebookmgr template --reset                            # default templates, no style
+shelfwise template                                   # current templates with examples
+shelfwise template --fields                          # list the fields
+shelfwise template --folder "{category}/{author_sort}" --name "{title}[ ({year})]"
+shelfwise template --case lower --spaces - --separator _ --no-accents   # rui-sousa_o-livro
+shelfwise template --separator keep --case as-is --spaces " " --accents   # style back to as written
+shelfwise template --save-preset "My style"           # templates + style under a name
+shelfwise template --presets                          # built-in and saved presets
+shelfwise template --preset "Lowercase: author-name_book-title"
+shelfwise template --delete-preset "My style"
+shelfwise template --reset                            # default templates, no style
 
-ebookmgr consolidate preview "F:\Ebooks"            # nothing is written
-ebookmgr consolidate preview "F:\Ebooks" --skip-undecided --csv plan.csv
-ebookmgr consolidate run "F:\Ebooks"                # asks before starting (--yes to skip)
-ebookmgr consolidate report "F:\Ebooks" --csv deletable.csv
-ebookmgr consolidate history "F:\Ebooks"
-ebookmgr consolidate undo "F:\Ebooks"               # latest run (--run N for a given one)
+shelfwise consolidate preview "F:\Ebooks"            # nothing is written
+shelfwise consolidate preview "F:\Ebooks" --skip-undecided --csv plan.csv
+shelfwise consolidate run "F:\Ebooks"                # asks before starting (--yes to skip)
+shelfwise consolidate report "F:\Ebooks" --csv deletable.csv
+shelfwise consolidate history "F:\Ebooks"
+shelfwise consolidate undo "F:\Ebooks"               # latest run (--run N for a given one)
 ```
 
-The library folder gets a small `.ebookmgr/library.json` marker, so it is
+The library folder gets a small `.shelfwise/library.json` marker, so it is
 recognised after a drive letter change. If you later scan the library folder
 itself, its files show up as identical copies of the originals, which is
 expected.
@@ -312,12 +312,12 @@ expected.
 
 ### Where the catalog lives
 
-By default `~/.ebook-manager/catalog.sqlite`. Use `--db PATH` or the
-`EBOOKMGR_DB` environment variable to keep it elsewhere, for example on the
+By default `~/.shelfwise/catalog.sqlite`. Use `--db PATH` or the
+`SHELFWISE_DB` environment variable to keep it elsewhere, for example on the
 external disk that will hold the final collection:
 
 ```bash
-ebookmgr --db "F:\catalog.sqlite" scan "C:\Users\me\Downloads" --name "Laptop"
+shelfwise --db "F:\catalog.sqlite" scan "C:\Users\me\Downloads" --name "Laptop"
 ```
 
 The catalog contains your file names and paths, so it is ignored by git.
@@ -362,7 +362,7 @@ When a file has no embedded title/author, the filename is parsed
   copying, resume, and report what could be deleted elsewhere. Originals are
   never deleted automatically.
 - [x] **Local UI.** Library, duplicates and scanning in the browser
-  (`ebookmgr ui`), running only on this computer.
+  (`shelfwise ui`), running only on this computer.
 - [x] Rename and consolidation previews in the UI.
 - [x] **Categories** from file subjects, folders, keywords and optional online
   lookup, with manual and bulk editing.

@@ -1,4 +1,4 @@
-"""Command line interface: ``ebookmgr <command>``."""
+"""Command line interface: ``shelfwise <command>``."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def cmd_volumes(args, conn) -> int:
         "GROUP BY v.id ORDER BY v.name"
     ).fetchall()
     if not rows:
-        print("No volumes yet. Start with: ebookmgr scan <folder> --name \"<disk name>\"")
+        print("No volumes yet. Start with: shelfwise scan <folder> --name \"<disk name>\"")
     for r in rows:
         print(
             f"{r['name']}: {r['n']} files ({human_size(r['bytes'])}), {r['gone'] or 0} missing; "
@@ -243,8 +243,8 @@ def cmd_dupes(args, conn) -> int:
         print()
     extra = sum(len(g.files) - 1 for g in groups)
     print(f"{len(groups)} group(s), {extra} extra file(s).")
-    print("Choose what to keep:          ebookmgr keep <id> [<id> ...]")
-    print("Different books, not copies:  ebookmgr not-dupes <id> <id> ...")
+    print("Choose what to keep:          shelfwise keep <id> [<id> ...]")
+    print("Different books, not copies:  shelfwise not-dupes <id> <id> ...")
     return 0
 
 
@@ -318,7 +318,7 @@ def cmd_categorize(args, conn) -> int:
         f"still uncategorized {c['uncategorized']}."
     )
     if c["review"]:
-        print(f"{c['review']} of them are guesses to confirm: `ebookmgr review list`.")
+        print(f"{c['review']} of them are guesses to confirm: `shelfwise review list`.")
     if c["kept"]:
         print("Use --recompute to recalculate automatic categories that already exist.")
     return 0
@@ -335,7 +335,7 @@ def cmd_review(args, conn) -> int:
             who = ", ".join(online["authors"][:2]) if online else ""
             seen = f"  [online: {online['title'] or '?'}{' by ' + who if who else ''}]" if online else ""
             print(f"[{i['id']}] {i['title'] or i['filename']}  ->  {i['category']}  ({i['detail']}){seen}")
-        print(f"{queue['total']} book(s) to review. `ebookmgr review accept ID...`, `review reject ID...` "
+        print(f"{queue['total']} book(s) to review. `shelfwise review accept ID...`, `review reject ID...` "
               "or `category set CATEGORY ID...`.")
         return 0
     if args.all:
@@ -367,7 +367,7 @@ def cmd_google_key(args, conn) -> int:
             return 2
         print("Google API key saved in the catalog; online lookup also asks Google Books.")
     src = google_key_source(conn)
-    print({"env": "Google Books: on (key from EBOOKMGR_GOOGLE_API_KEY)",
+    print({"env": "Google Books: on (key from SHELFWISE_GOOGLE_API_KEY)",
            "settings": "Google Books: on (key saved in the catalog)",
            None: "Google Books: off (no API key)"}[src])
     return 0
@@ -459,7 +459,7 @@ def cmd_rules(args, conn) -> int:
                 print(f"[{r['id']}] {r['keyword']!r} -> {r['category']}  [{weight}]{unless}")
         elif args.action == "add":
             cats.add_rule(conn, args.keyword, args.category, WEIGHTS[args.weight], args.unless)
-            print("Rule added. Run `ebookmgr categorize --recompute` to apply it to existing books.")
+            print("Rule added. Run `shelfwise categorize --recompute` to apply it to existing books.")
         elif args.action == "remove":
             print(f"Removed {cats.remove_rule(conn, args.rule_id)} rule(s).")
         elif args.action == "reset":
@@ -642,7 +642,7 @@ def cmd_consolidate(args, conn) -> int:
         if args.action == "report":
             rep = org.deletable(conn, args.dest)
             if not rep["library"]:
-                print(f"{args.dest} is not a library yet: run `ebookmgr consolidate run` first.")
+                print(f"{args.dest} is not a library yet: run `shelfwise consolidate run` first.")
                 return 1
             for f in rep["files"][: args.limit] if args.limit else rep["files"]:
                 print(f"  {f['volume']}:/{f['rel_path']}  ({human_size(f['size'])})\n      {f['reason']}: {f['library_file']}")
@@ -684,13 +684,13 @@ def cmd_consolidate(args, conn) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="ebookmgr",
+        prog="shelfwise",
         description="Local-only catalog of ebooks spread across disks, with duplicate detection.",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "--db",
-        help=f"catalog file (default: $EBOOKMGR_DB or {db.default_db_path()})",
+        help=f"catalog file (default: $SHELFWISE_DB or {db.default_db_path()})",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -802,7 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
     rsub = s.add_subparsers(dest="action", required=True)
     r = rsub.add_parser("list")
     r.add_argument("--category")
-    r = rsub.add_parser("add", help='e.g. ebookmgr rules add "spring boot" Development/Java')
+    r = rsub.add_parser("add", help='e.g. shelfwise rules add "spring boot" Development/Java')
     r.add_argument("keyword")
     r.add_argument("category")
     r.add_argument("--weight", choices=list(WEIGHTS), default="normal",

@@ -1,4 +1,4 @@
-"""Make packaging/windows/icon.ico from the app icon src/ebook_manager/web/icon.svg.
+"""Make packaging/windows/icon.ico from the app icon src/shelfwise/web/icon.svg.
 
 Only needed after changing the icon; icon.ico is committed. Each size is drawn
 from the SVG (sharper than shrinking one big picture). Needs Playwright with
@@ -17,7 +17,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
-SVG = HERE.parent.parent / "src" / "ebook_manager" / "web" / "icon.svg"
+SVG = HERE.parent.parent / "src" / "shelfwise" / "web" / "icon.svg"
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 

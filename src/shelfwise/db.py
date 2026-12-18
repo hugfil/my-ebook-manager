@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     decided_at    TEXT NOT NULL
 );
 
--- Consolidated library folders (identified by the id in their .ebookmgr/library.json):
+-- Consolidated library folders (identified by the id in their .shelfwise/library.json):
 -- which content was copied where, and a log of every run so it can be undone.
 CREATE TABLE IF NOT EXISTS library_copies (
     library       TEXT NOT NULL,             -- id from the library's marker file
@@ -167,10 +167,10 @@ CREATE TABLE IF NOT EXISTS organize_log (
 
 
 def default_db_path() -> Path:
-    env = os.environ.get("EBOOKMGR_DB")
+    env = os.environ.get("SHELFWISE_DB")
     if env:
         return Path(env).expanduser()
-    return Path.home() / ".ebook-manager" / "catalog.sqlite"
+    return Path.home() / ".shelfwise" / "catalog.sqlite"
 
 
 def now_iso() -> str:
