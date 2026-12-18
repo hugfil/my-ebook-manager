@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from ebook_manager import db  # noqa: E402
+from shelfwise import db  # noqa: E402
 
 
 @pytest.fixture

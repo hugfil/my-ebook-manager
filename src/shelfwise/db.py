@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     decided_at    TEXT NOT NULL
 );
 
--- Consolidated library folders (identified by the id in their .ebookmgr/library.json):
+-- Consolidated library folders (identified by the id in their .shelfwise/library.json):
 -- which content was copied where, and a log of every run so it can be undone.
 CREATE TABLE IF NOT EXISTS library_copies (
     library       TEXT NOT NULL,             -- id from the library's marker file
@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS organize_runs (
     dest          TEXT NOT NULL,
     folder_template TEXT NOT NULL,
     name_template TEXT NOT NULL,
+    name_style    TEXT,                      -- JSON of the naming style; NULL = as written
     started_at    TEXT NOT NULL,
     finished_at   TEXT,
     copied        INTEGER DEFAULT 0,
@@ -166,10 +167,10 @@ CREATE TABLE IF NOT EXISTS organize_log (
 
 
 def default_db_path() -> Path:
-    env = os.environ.get("EBOOKMGR_DB")
+    env = os.environ.get("SHELFWISE_DB")
     if env:
         return Path(env).expanduser()
-    return Path.home() / ".ebook-manager" / "catalog.sqlite"
+    return Path.home() / ".shelfwise" / "catalog.sqlite"
 
 
 def now_iso() -> str:
@@ -183,6 +184,7 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    _backup_before_upgrade(conn, db_path)
     _add_missing_columns(conn)
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -204,6 +206,28 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _backup_before_upgrade(conn: sqlite3.Connection, db_path: Path) -> Path | None:
+    """Copy the catalog aside before a newer version changes its format.
+
+    The copy (``catalog.backup-schema5.sqlite``...) is made once per old
+    format, so going back to an older version of the app is always possible.
+    """
+    if str(db_path) == ":memory:":
+        return None
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if not 0 < version < SCHEMA_VERSION:
+        return None
+    backup = db_path.with_name(f"{db_path.stem}.backup-schema{version}{db_path.suffix}")
+    if backup.exists():
+        return None
+    dest = sqlite3.connect(str(backup))
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+    return backup
+
+
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
     """Columns added after schema v1 (CREATE TABLE IF NOT EXISTS does not add them)."""
     exists = conn.execute(
@@ -219,6 +243,7 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
     for table, col, decl in (
         ("book_categories", "review", "INTEGER NOT NULL DEFAULT 0"),
         ("category_rules", "unless", "TEXT"),
+        ("organize_runs", "name_style", "TEXT"),
     ):
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and col not in cols:

@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 from builders import make_epub
 
-from ebook_manager import categories as cats
-from ebook_manager import db
-from ebook_manager.duplicates import keep_versions
-from ebook_manager.organize import (
+from shelfwise import categories as cats
+from shelfwise import db
+from shelfwise.duplicates import keep_versions
+from shelfwise.organize import (
     OrganizeError,
     book_fields,
     build_plan,
@@ -23,7 +23,7 @@ from ebook_manager.organize import (
     undo_run,
     validate_template,
 )
-from ebook_manager.scanner import scan
+from shelfwise.scanner import scan
 
 
 def _row(**kw):
@@ -195,3 +195,90 @@ def test_changed_source_is_not_copied(conn, lib):
 def test_preview_names(conn, lib):
     rows = preview_names(conn, "{category}", "{author_sort} - {title}", limit=2)
     assert len(rows) == 2 and rows[0]["new"].startswith("Uncategorized/")
+
+
+# ------------------------------------------------------------------ naming style and presets
+
+from shelfwise import organize as org  # noqa: E402
+
+LOWER = org.NameStyle(case="lower", spaces="-", separator="_", strip_accents=True)
+
+
+def _values(**kw):
+    return book_fields(_row(**kw), None)
+
+
+def test_style_example_from_hugo():
+    v = _values(title="O Livro", authors="Rui Sousa", year=None)
+    assert target_path("", "{author} - {title}", v, LOWER) == "rui-sousa_o-livro.epub"
+
+
+def test_style_accents_punctuation_and_empty_fields():
+    v = _values(title="Os Maias: Episódios da Vida Romântica", authors="Eça de Queirós", year=1888)
+    assert target_path("", "{author} - {title}[ - {year}]", v, LOWER) == \
+        "eca-de-queiros_os-maias-episodios-da-vida-romantica_1888.epub"
+    # an empty field outside [...] leaves no dangling separator
+    assert target_path("", "{author} - {publisher}", _values(publisher=None), LOWER) == "frank-herbert.epub"
+    assert target_path("", "{author}, {title}", _values(), org.NameStyle(separator=" - ")) == "Frank Herbert - Dune.epub"
+    assert target_path("", "{title}", _values(), org.NameStyle(case="upper")) == "DUNE.epub"  # extension kept
+    assert target_path("", "{author} - {title}", _values(), org.NameStyle(spaces="")) == "FrankHerbert-Dune.epub"
+    assert org.strip_accents("Ærø Łódź ßç") == "AEro Lodz ssc"
+
+
+def test_style_applies_to_folders_only_when_asked():
+    v = book_fields(_row(), "Literature/Science Fiction")
+    assert target_path("{category}", "{title}", v, LOWER) == "Literature/Science Fiction/dune.epub"
+    both = org.NameStyle(case="lower", spaces="-", folders=True)
+    assert target_path("{category}/{author_sort}", "{title}", v, both) == "literature/science-fiction/herbert-frank/dune.epub"
+
+
+def test_style_validation():
+    with pytest.raises(ValueError, match="not valid in file names"):
+        org.NameStyle.from_dict({"spaces": "/"})
+    with pytest.raises(ValueError, match="at most 3"):
+        org.NameStyle.from_dict({"separator": "____"})
+    with pytest.raises(ValueError, match="case"):
+        org.NameStyle.from_dict({"case": "title"})
+    assert org.NameStyle.from_dict(None) == org.PLAIN and org.PLAIN.describe() == "as written"
+
+
+def test_saved_style_drives_plan_and_renames_library(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    dest = lib / "library"
+    run_plan(conn, build_plan(conn, dest))
+    org.save_name_style(conn, LOWER)
+    assert org.name_style(conn) == LOWER
+    plan = build_plan(conn, dest)
+    assert plan.summary()["rename"] == 2 and "lowercase" in plan.summary()["style"]
+    run_plan(conn, plan)
+    assert (dest / "Uncategorized/frank-herbert_dune-(1965).epub").exists()
+    assert history(conn, dest)[0]["style"].startswith("lowercase")
+    assert undo_run(conn, dest)["restored"] == 2
+    assert (dest / "Uncategorized/Frank Herbert - Dune (1965).epub").exists()
+    ex = preview_names(conn, "", "{title}", style=org.PLAIN)
+    assert all(not e["new"].islower() for e in ex)
+
+
+def test_presets_save_apply_delete(conn):
+    names = [p["name"] for p in org.presets(conn)]
+    assert "Lowercase: author-name_book-title" in names
+    org.save_preset(conn, "  My   style ", "{author_sort}", "{title}", LOWER)
+    mine = [p for p in org.presets(conn) if not p["builtin"]]
+    assert mine == [{"name": "My style", "folder": "{author_sort}", "name_template": "{title}",
+                     "style": LOWER.as_dict(), "builtin": False}]
+    org.save_preset(conn, "my STYLE", "", "{author} - {title}")  # same name: replaced
+    assert [p["name_template"] for p in org.presets(conn) if not p["builtin"]] == ["{author} - {title}"]
+    with pytest.raises(ValueError, match="built-in"):
+        org.save_preset(conn, "lowercase: author-name_book-title", "", "{title}")
+    with pytest.raises(ValueError, match="unknown field"):
+        org.save_preset(conn, "Bad", "", "{autor}")
+    org.apply_preset(conn, "Lowercase: author-name_book-title")
+    assert org.templates(conn) == ("{category}", "{author} - {title}") and org.name_style(conn) == LOWER
+    assert org.delete_preset(conn, "My style") and not org.delete_preset(conn, "My style")
+    with pytest.raises(ValueError):
+        org.delete_preset(conn, "Lowercase: author-name_book-title")
+
+
+def test_empty_folder_template_means_library_root(conn):
+    save_templates(conn, "", "{title}")
+    assert org.templates(conn) == ("", "{title}")

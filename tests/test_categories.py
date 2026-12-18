@@ -2,11 +2,11 @@ import json
 
 from builders import make_epub, make_mobi, make_pdf
 
-from ebook_manager import categories as cats
-from ebook_manager import db
-from ebook_manager.metadata import extract
-from ebook_manager.online import Sources, SourceUnavailable, google_api_key, look_up, run_lookup
-from ebook_manager.scanner import scan
+from shelfwise import categories as cats
+from shelfwise import db
+from shelfwise.metadata import extract
+from shelfwise.online import Sources, SourceUnavailable, google_api_key, look_up, run_lookup
+from shelfwise.scanner import scan
 
 
 def category_of(conn, filename):
@@ -179,7 +179,7 @@ def test_lookup_falls_back_to_google_books(tmp_path):
 
 
 def test_google_books_is_not_asked_without_a_key(monkeypatch):
-    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("SHELFWISE_GOOGLE_API_KEY", raising=False)
     calls = []
     q, provider, data = look_up(None, "Dune", "Frank Herbert", fake_fetch({}, calls))
     assert data is None and calls and all("googleapis" not in u for u in calls)
@@ -220,16 +220,16 @@ def test_lookup_stops_when_every_source_refuses(conn, tmp_path):
 
 
 def test_google_key_from_settings(conn, monkeypatch):
-    monkeypatch.delenv("EBOOKMGR_GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("SHELFWISE_GOOGLE_API_KEY", raising=False)
     assert google_api_key(conn) is None
     db.set_setting(conn, "google_api_key", " abc ")
     assert google_api_key(conn) == "abc"
-    monkeypatch.setenv("EBOOKMGR_GOOGLE_API_KEY", "env")
+    monkeypatch.setenv("SHELFWISE_GOOGLE_API_KEY", "env")
     assert google_api_key(conn) == "env"
 
 
 def test_lookup_network_errors_are_not_cached(conn, tmp_path):
-    from ebook_manager.online import LookupError_
+    from shelfwise.online import LookupError_
 
     make_epub(tmp_path / "lib" / "x.epub", title="Dune", authors=["Frank Herbert"])
     scan(conn, tmp_path / "lib", name="Disk")
@@ -248,7 +248,7 @@ def test_http_refusals_mark_the_source_unavailable(monkeypatch):
 
     import pytest
 
-    from ebook_manager import online
+    from shelfwise import online
 
     def raiser(code):
         def urlopen(req, timeout=None):
@@ -379,7 +379,7 @@ def test_old_catalog_gets_weights_and_is_recategorized(tmp_path):
 
 
 def test_lookup_again_choices(conn, tmp_path):
-    from ebook_manager.online import candidates, pending_counts
+    from shelfwise.online import candidates, pending_counts
 
     for name in ("Dune", "Emma", "Ulysses"):
         make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])

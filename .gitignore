@@ -13,3 +13,4 @@ dist/
 *.db-journal
 *.db-wal
 *.db-shm
+packaging/windows/version_info.txt

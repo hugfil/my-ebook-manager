@@ -5,6 +5,10 @@ folder (e.g. on an external disk), named and organized by templates.
   (``{author} - {title}[ ({year})]``). Text in ``[...]`` is dropped when a field
   inside it is empty. Names are cleaned so they are valid on Windows, macOS and
   Linux, and two books that would get the same name get `` (2)``, `` (3)``...
+* **A naming style** reshapes the result: lower/upper case, a character in
+  place of spaces, one separator between the parts and no accents, e.g.
+  ``Rui Sousa - O Livro`` -> ``rui-sousa_o-livro``. Templates plus a style
+  can be saved as named **presets**.
 * **The plan** is a preview of what a run would do: which copy is used for each
   book, where it goes and why some books are skipped. Nothing is written.
 * **A run** copies each book (one copy per content; versions marked *discard*
@@ -16,7 +20,7 @@ folder (e.g. on an external disk), named and organized by templates.
   the library holds a verified copy (or the version you kept). Nothing outside
   the library is ever moved, renamed or deleted.
 
-The library folder gets a small ``.ebookmgr/library.json`` marker with an id, so
+The library folder gets a small ``.shelfwise/library.json`` marker with an id, so
 it is recognised even when the disk comes back under another drive letter.
 """
 
@@ -62,7 +66,7 @@ FIELDS = {
 }
 UNKNOWN_AUTHOR = "Unknown Author"
 UNCATEGORIZED = "Uncategorized"
-META_DIR = ".ebookmgr"
+META_DIR = ".shelfwise"
 MAX_FOLDER = 80    # characters per folder name
 MAX_STEM = 120     # characters of a file name, without the extension
 MAX_REL = 200      # whole path inside the library (Windows paths stop at 260)
@@ -76,12 +80,235 @@ class OrganizeError(Exception):
     pass
 
 
+# ------------------------------------------------------------------ naming style
+
+CASES = ("as-is", "lower", "upper")
+_BAD_CHARS = set('<>:"/\\|?*')
+_SEPARATOR_LITERAL = re.compile(r"[\s\-\u2013\u2014_.,;:|~+]+")  # " - ", "_", ", "...
+_FOLD = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+                       "ß": "ss", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th"})
+
+
+def strip_accents(s: str) -> str:
+    """'Eça de Queirós' -> 'Eca de Queiros'."""
+    s = unicodedata.normalize("NFKD", s.translate(_FOLD))
+    return unicodedata.normalize("NFC", "".join(c for c in s if not unicodedata.combining(c)))
+
+
+@dataclass(frozen=True)
+class NameStyle:
+    """How the text a template produces is reshaped.
+
+    ``spaces`` replaces the spaces inside each field (" " keeps them, "" removes
+    them). ``separator`` replaces the text written between fields in the
+    template when it is only punctuation and spaces (" - ", ", ", "_"); None
+    keeps it as written. ``folders`` applies the style to folder names too.
+    """
+
+    case: str = "as-is"
+    spaces: str = " "
+    separator: str | None = None
+    strip_accents: bool = False
+    folders: bool = False
+
+    @property
+    def plain(self) -> bool:
+        return self == NameStyle()
+
+    def as_dict(self) -> dict:
+        return {"case": self.case, "spaces": self.spaces, "separator": self.separator,
+                "strip_accents": self.strip_accents, "folders": self.folders}
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "NameStyle":
+        d = d or {}
+        sep = d.get("separator")
+        style = cls(
+            case=str(d.get("case") or "as-is"),
+            spaces=" " if d.get("spaces") is None else str(d["spaces"]),
+            separator=None if sep is None else str(sep),
+            strip_accents=bool(d.get("strip_accents")),
+            folders=bool(d.get("folders")),
+        )
+        style.validate()
+        return style
+
+    def validate(self) -> None:
+        if self.case not in CASES:
+            raise ValueError(f"case must be one of: {', '.join(CASES)}")
+        for label, value in (("the character for spaces", self.spaces), ("the separator", self.separator)):
+            if value is None or value == " ":
+                continue
+            if len(value) > 3:
+                raise ValueError(f"{label} can have at most 3 characters")
+            bad = sorted({c for c in value if c in _BAD_CHARS or ord(c) < 32 or c == "\x7f"})
+            if bad:
+                raise ValueError(f"{label} cannot contain {' '.join(bad)} (not valid in file names)")
+
+    def describe(self) -> str:
+        if self.plain:
+            return "as written"
+        parts = []
+        if self.case != "as-is":
+            parts.append("lowercase" if self.case == "lower" else "UPPERCASE")
+        if self.spaces != " ":
+            parts.append(f"spaces as '{self.spaces}'" if self.spaces else "no spaces")
+        if self.separator is not None:
+            parts.append(f"separator '{self.separator}'")
+        if self.strip_accents:
+            parts.append("no accents")
+        if self.folders:
+            parts.append("folders too")
+        return ", ".join(parts)
+
+    # -- applying it
+
+    def field(self, s: str) -> str:
+        """A field's value: 'Dune: Messiah' -> 'dune-messiah' (lower, spaces '-')."""
+        if self.spaces != " ":
+            # punctuation that only reads well with spaces around it
+            s = re.sub(r"\s*:\s*|\s+[-\u2013\u2014]+\s+|\s*[,;]\s+", " ", s)
+            s = re.sub(r"\s+", self.spaces, s.strip())
+        return self._letters(s)
+
+    def literal(self, s: str) -> str:
+        """Text written in the template between fields."""
+        if not s:
+            return s
+        if self.separator is not None and _SEPARATOR_LITERAL.fullmatch(s):
+            return self.separator
+        if self.spaces != " ":
+            s = re.sub(r"\s+", self.spaces, s)
+        return self._letters(s)
+
+    def _letters(self, s: str) -> str:
+        if self.strip_accents:
+            s = strip_accents(s)
+        if self.case == "lower":
+            s = s.lower()
+        elif self.case == "upper":
+            s = s.upper()
+        return s
+
+    def tidy(self, s: str) -> str:
+        """Collapse doubled separators and trim them at the ends (from empty fields)."""
+        for token in {self.separator, self.spaces} - {None, "", " "}:
+            s = re.sub(f"(?:{re.escape(token)}){{2,}}", token, s)
+        ends = "".join({c for c in (self.separator or "") + self.spaces if c != " "})
+        return s.strip(ends + " ") if ends else s
+
+
+PLAIN = NameStyle()
+
+
+def name_style(conn: sqlite3.Connection) -> NameStyle:
+    raw = db.get_setting(conn, "name_style")
+    if not raw:
+        return PLAIN
+    try:
+        return NameStyle.from_dict(json.loads(raw))
+    except (ValueError, TypeError):
+        return PLAIN
+
+
+def save_name_style(conn: sqlite3.Connection, style: NameStyle | dict) -> NameStyle:
+    if isinstance(style, dict):
+        style = NameStyle.from_dict(style)
+    style.validate()
+    db.set_setting(conn, "name_style", json.dumps(style.as_dict()))
+    return style
+
+
+# ------------------------------------------------------------------ presets
+
+_LOWER_DASHES = NameStyle(case="lower", spaces="-", separator="_", strip_accents=True)
+BUILTIN_PRESETS = [
+    {"name": "Category / Author - Title (Year)", "folder": "{category}", "name_template": "{author} - {title}[ ({year})]"},
+    {"name": "Category / Surname, First / Title (Year)", "folder": "{category}/{author_sort}", "name_template": "{title}[ ({year})]"},
+    {"name": "Category / Surname, First - Title", "folder": "{category}", "name_template": "{author_sort} - {title}"},
+    {"name": "Surname, First / Title (Year)", "folder": "{author_sort}", "name_template": "{title}[ ({year})]"},
+    {"name": "Top category / Title - Author", "folder": "{category_top}", "name_template": "{title} - {author}"},
+    {"name": "Lowercase: author-name_book-title", "folder": "{category}", "name_template": "{author} - {title}",
+     "style": _LOWER_DASHES.as_dict()},
+]
+MAX_PRESET_NAME = 60
+
+
+def presets(conn: sqlite3.Connection) -> list[dict]:
+    """Built-in presets first, then the ones you saved (by name)."""
+    out = [{**p, "style": NameStyle.from_dict(p.get("style")).as_dict(), "builtin": True} for p in BUILTIN_PRESETS]
+    return out + [{**p, "builtin": False} for p in _user_presets(conn)]
+
+
+def _user_presets(conn: sqlite3.Connection) -> list[dict]:
+    try:
+        items = json.loads(db.get_setting(conn, "naming_presets") or "[]")
+    except ValueError:
+        return []
+    out = []
+    for p in items if isinstance(items, list) else []:
+        try:
+            out.append({"name": str(p["name"]), "folder": str(p.get("folder") or ""),
+                        "name_template": str(p["name_template"]),
+                        "style": NameStyle.from_dict(p.get("style")).as_dict()})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out, key=lambda p: p["name"].casefold())
+
+
+def find_preset(conn: sqlite3.Connection, name: str) -> dict | None:
+    key = name.strip().casefold()
+    return next((p for p in presets(conn) if p["name"].casefold() == key), None)
+
+
+def save_preset(conn: sqlite3.Connection, name: str, folder: str, name_template: str,
+                style: NameStyle | dict | None = None) -> dict:
+    """Save (or replace) a preset of yours. Built-in presets cannot be replaced."""
+    name = " ".join((name or "").split())
+    if not name:
+        raise ValueError("give the preset a name")
+    if len(name) > MAX_PRESET_NAME:
+        raise ValueError(f"the preset name can have at most {MAX_PRESET_NAME} characters")
+    if any(p["name"].casefold() == name.casefold() for p in BUILTIN_PRESETS):
+        raise ValueError(f"'{name}' is a built-in preset; choose another name")
+    folder, name_template = (folder or "").strip(), (name_template or "").strip()
+    validate_template(folder, folder=True)
+    validate_template(name_template, folder=False)
+    if not isinstance(style, NameStyle):
+        style = NameStyle.from_dict(style)
+    preset = {"name": name, "folder": folder, "name_template": name_template, "style": style.as_dict()}
+    items = [p for p in _user_presets(conn) if p["name"].casefold() != name.casefold()] + [preset]
+    db.set_setting(conn, "naming_presets", json.dumps(items, ensure_ascii=False))
+    return {**preset, "builtin": False}
+
+
+def delete_preset(conn: sqlite3.Connection, name: str) -> bool:
+    key = (name or "").strip().casefold()
+    if any(p["name"].casefold() == key for p in BUILTIN_PRESETS):
+        raise ValueError("built-in presets cannot be deleted")
+    items = _user_presets(conn)
+    kept = [p for p in items if p["name"].casefold() != key]
+    db.set_setting(conn, "naming_presets", json.dumps(kept, ensure_ascii=False))
+    return len(kept) != len(items)
+
+
+def apply_preset(conn: sqlite3.Connection, name: str) -> dict:
+    """Make a preset's templates and style the ones in use."""
+    p = find_preset(conn, name)
+    if not p:
+        raise ValueError(f"no preset named '{name}'")
+    save_templates(conn, p["folder"], p["name_template"])
+    save_name_style(conn, p["style"])
+    return p
+
+
 # ------------------------------------------------------------------ templates
 
 
 def templates(conn: sqlite3.Connection) -> tuple[str, str]:
+    folder = db.get_setting(conn, "folder_template")
     return (
-        db.get_setting(conn, "folder_template") or DEFAULT_FOLDER_TEMPLATE,
+        DEFAULT_FOLDER_TEMPLATE if folder is None else folder,  # "" = the library folder itself
         db.get_setting(conn, "name_template") or DEFAULT_NAME_TEMPLATE,
     )
 
@@ -161,17 +388,24 @@ def book_fields(row, category: str | None) -> dict[str, str]:
     }
 
 
-def render(tpl: str, values: dict[str, str], folder: bool) -> str:
+def render(tpl: str, values: dict[str, str], folder: bool, style: NameStyle | None = None) -> str:
     """Fill a template. In a folder template, '/' (and a category's levels) make folders."""
+    style = style or PLAIN
 
     def value(name: str) -> str:
         v = values.get(name, "")
         if folder and name == "category":
-            return _SEP.join(p.replace("\\", "-") for p in v.split("/"))
-        return v.replace("/", "-").replace("\\", "-")
+            return _SEP.join(style.field(p.replace("\\", "-")) for p in v.split("/"))
+        return style.field(v.replace("/", "-").replace("\\", "-"))
+
+    def literal(text: str) -> str:
+        if folder:  # keep '/' (a new folder) as it is
+            return "/".join(style.literal(t) for t in re.split(r"[/\\]", text))
+        return style.literal(text)
 
     def fill(part: str) -> str:
-        return _TOKEN_RE.sub(lambda m: value(m.group(1)), part)
+        pieces = re.split(r"(\{[a-z_]+\})", part)
+        return "".join(value(p[1:-1]) if i % 2 else literal(p) for i, p in enumerate(pieces))
 
     out = []
     for i, part in enumerate(re.split(r"\[([^\]]*)\]", tpl)):
@@ -180,7 +414,12 @@ def render(tpl: str, values: dict[str, str], folder: bool) -> str:
                 out.append(fill(part))
         else:
             out.append(fill(part))
-    return "".join(out)
+    text = "".join(out)
+    if style.plain:
+        return text
+    if folder:
+        return "/".join(_SEP.join(style.tidy(x) for x in p.split(_SEP)) for p in text.split("/"))
+    return style.tidy(text)
 
 
 def clean_component(s: str, max_len: int) -> str:
@@ -205,13 +444,16 @@ def clean_component(s: str, max_len: int) -> str:
     return s
 
 
-def target_path(folder_tpl: str, name_tpl: str, values: dict[str, str]) -> str:
+def target_path(folder_tpl: str, name_tpl: str, values: dict[str, str],
+                style: NameStyle | None = None) -> str:
     """Relative library path ('/' separated) for one book, before conflicts."""
-    folder = render(folder_tpl, values, folder=True).replace("\\", "/").replace(_SEP, "/")
+    style = style or PLAIN
+    folder_style = style if style.folders else PLAIN
+    folder = render(folder_tpl, values, folder=True, style=folder_style).replace("\\", "/").replace(_SEP, "/")
     parts = [clean_component(p, MAX_FOLDER) for p in folder.split("/") if p.strip(" .")]
     ext = "." + values["format"] if values["format"] else ""
     room = MAX_REL - sum(len(p) + 1 for p in parts) - len(ext) - 4  # 4: room for " (9)"
-    stem = clean_component(render(name_tpl, values, folder=False), max(20, min(MAX_STEM, room)))
+    stem = clean_component(render(name_tpl, values, folder=False, style=style), max(20, min(MAX_STEM, room)))
     return "/".join(parts + [stem + ext])
 
 
@@ -276,7 +518,7 @@ def _create_library(dest: Path) -> str:
     lid = uuid.uuid4().hex
     (dest / META_DIR).mkdir(parents=True, exist_ok=True)
     (dest / META_DIR / "library.json").write_text(
-        json.dumps({"id": lid, "created_at": db.now_iso(), "tool": "ebook-manager"}, indent=2),
+        json.dumps({"id": lid, "created_at": db.now_iso(), "tool": "shelfwise"}, indent=2),
         encoding="utf-8",
     )
     return lid
@@ -323,6 +565,7 @@ class Plan:
     folder_template: str
     name_template: str
     items: list[PlanItem]
+    style: NameStyle = PLAIN
     skipped_discarded: int = 0
     skipped_undecided: int = 0
     free_bytes: int | None = None
@@ -341,6 +584,8 @@ class Plan:
             "library": self.library,
             "folder_template": self.folder_template,
             "name_template": self.name_template,
+            "name_style": self.style.as_dict(),
+            "style": self.style.describe(),
             "books": len(self.items),
             "copy": self.count("copy"),
             "adopt": self.count("adopt"),
@@ -375,6 +620,7 @@ def build_plan(
     folder_template: str | None = None,
     name_template: str | None = None,
     skip_undecided: bool = False,
+    style: NameStyle | None = None,
 ) -> Plan:
     """What a run would do. Reads the catalog and looks at the disks; writes nothing."""
     from .duplicates import find_duplicates
@@ -387,6 +633,8 @@ def build_plan(
     name_tpl = saved_name if name_template is None else name_template
     validate_template(folder_tpl, folder=True)
     validate_template(name_tpl, folder=False)
+    style = name_style(conn) if style is None else style
+    style.validate()
     dest_abs = dest.resolve() if dest.exists() else dest.absolute()
 
     mounts = volume_mounts(conn)
@@ -407,7 +655,7 @@ def build_plan(
         recorded = {r["sha256"]: r for r in conn.execute(
             "SELECT * FROM library_copies WHERE library = ?", (lib,))}
 
-    plan = Plan(str(dest_abs), lib, folder_tpl, name_tpl, [], free_bytes=_free_space(dest_abs))
+    plan = Plan(str(dest_abs), lib, folder_tpl, name_tpl, [], style=style, free_bytes=_free_space(dest_abs))
     wanted: list[tuple[PlanItem, str]] = []  # item, base target
     for sha, copies in rows.items():
         if decisions.get(sha) == "discard":
@@ -419,7 +667,7 @@ def build_plan(
         meta = sorted(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"]))[0]
         category, review = cats.get(sha, (None, 0))
         values = book_fields(meta, category)
-        base = target_path(folder_tpl, name_tpl, values)
+        base = target_path(folder_tpl, name_tpl, values, style)
         # read from a connected copy outside the library, with the expected size
         source = None
         for r in sorted(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"])):
@@ -580,9 +828,10 @@ def run_plan(
     if plan.library and plan.library != lib:
         raise OrganizeError("the library folder changed since the preview; preview again")
     cur = conn.execute(
-        "INSERT INTO organize_runs (library, dest, folder_template, name_template, started_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (lib, str(dest), plan.folder_template, plan.name_template, db.now_iso()),
+        "INSERT INTO organize_runs (library, dest, folder_template, name_template, name_style, started_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (lib, str(dest), plan.folder_template, plan.name_template,
+         None if plan.style.plain else json.dumps(plan.style.as_dict()), db.now_iso()),
     )
     run_id = cur.lastrowid
     conn.commit()
@@ -689,8 +938,15 @@ def history(conn: sqlite3.Connection, dest: str | os.PathLike) -> list[dict]:
     lib = library_id(Path(dest).expanduser())
     if not lib:
         return []
-    return [dict(r) for r in conn.execute(
-        "SELECT * FROM organize_runs WHERE library = ? ORDER BY id DESC", (lib,))]
+    out = []
+    for r in conn.execute("SELECT * FROM organize_runs WHERE library = ? ORDER BY id DESC", (lib,)):
+        d = dict(r)
+        try:
+            d["style"] = NameStyle.from_dict(json.loads(d["name_style"])).describe() if d.get("name_style") else "as written"
+        except (ValueError, TypeError):
+            d["style"] = "?"
+        out.append(d)
+    return out
 
 
 def undo_run(
@@ -707,7 +963,7 @@ def undo_run(
     dest = Path(dest).expanduser()
     lib = library_id(dest)
     if not lib:
-        raise OrganizeError(f"{dest} is not a library made by Ebook Manager")
+        raise OrganizeError(f"{dest} is not a library made by Shelfwise")
     if run_id is None:
         row = conn.execute(
             "SELECT id FROM organize_runs WHERE library = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1",
@@ -847,10 +1103,12 @@ def write_report(report: dict, dest: Path, path: Path | None = None) -> Path:
     return path
 
 
-def preview_names(conn: sqlite3.Connection, folder_tpl: str, name_tpl: str, limit: int = 8) -> list[dict]:
-    """A few books with their current name and the one the templates give them."""
+def preview_names(conn: sqlite3.Connection, folder_tpl: str, name_tpl: str, limit: int = 8,
+                  style: NameStyle | None = None) -> list[dict]:
+    """A few books with their current name and the one the templates (and style) give them."""
     validate_template(folder_tpl, folder=True)
     validate_template(name_tpl, folder=False)
+    style = name_style(conn) if style is None else style
     rows = conn.execute(
         "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
         "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.missing = 0 "
@@ -859,5 +1117,5 @@ def preview_names(conn: sqlite3.Connection, folder_tpl: str, name_tpl: str, limi
     ).fetchall()
     return [{
         "current": f"{r['volume']}:/{r['rel_path']}",
-        "new": target_path(folder_tpl, name_tpl, book_fields(r, r["category"])),
+        "new": target_path(folder_tpl, name_tpl, book_fields(r, r["category"]), style),
     } for r in rows]

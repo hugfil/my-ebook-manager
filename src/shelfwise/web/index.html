@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="api-token" content="{{TOKEN}}">
-  <title>Ebook Manager</title>
+  <title>Shelfwise</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5a2.5 2.5 0 0 0 0 5H20v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-      <span>Ebook Manager</span>
+      <img src="/icon.svg" alt="" width="22" height="22">
+      <span>Shelfwise</span>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab" data-view="library" role="tab">Library</button>
@@ -21,11 +22,12 @@
       <button class="tab" data-view="drives" role="tab">Drives &amp; scan</button>
     </nav>
     <div class="stats" id="stats"></div>
+    <button class="link quit" id="quit" title="Stop Shelfwise on this computer (open it again from its shortcut)">Quit</button>
   </header>
 
   <div id="stale" class="stale" hidden>
-    Ebook Manager was updated while this server was running. Stop it (Ctrl+C) and run
-    <code>ebookmgr ui</code> again to use the new version.
+    Shelfwise was updated while this server was running. Click <b>Quit</b> (top right) and open
+    Shelfwise again (or run <code>shelfwise ui</code>) to use the new version.
   </div>
   <main>
     <!-- Library -->
@@ -51,14 +53,14 @@
         <table class="grid" id="lib-table">
           <thead><tr>
             <th class="pick"><input type="checkbox" id="lib-all" aria-label="Select all on this page"></th>
-            <th data-sort="title">Title</th>
-            <th data-sort="authors">Authors</th>
-            <th data-sort="category">Category</th>
-            <th data-sort="year" class="num">Year</th>
-            <th data-sort="format">Format</th>
-            <th data-sort="size" class="num">Size</th>
-            <th data-sort="volume">Drive</th>
-            <th class="num" title="Identical copies in the catalog">Copies</th>
+            <th data-sort="title" class="c-title">Title</th>
+            <th data-sort="authors" class="c-authors">Authors</th>
+            <th data-sort="category" class="c-category">Category</th>
+            <th data-sort="year" class="num c-year">Year</th>
+            <th data-sort="format" class="c-format">Format</th>
+            <th data-sort="size" class="num c-size">Size</th>
+            <th data-sort="volume" class="c-drive">Drive</th>
+            <th class="num c-copies" title="Identical copies in the catalog">Copies</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -175,23 +177,57 @@
           <label title="The extension (.epub, .pdf…) is added">File name
             <input id="tpl-name" autocomplete="off" spellcheck="false" required>
           </label>
-          <label>Presets
-            <select id="tpl-preset">
-              <option value="">Choose…</option>
-              <option value="{category}|{author} - {title}[ ({year})]">Category / Author - Title (Year)</option>
-              <option value="{category}/{author_sort}|{title}[ ({year})]">Category / Surname, First / Title (Year)</option>
-              <option value="{category}|{author_sort} - {title}">Category / Surname, First - Title</option>
-              <option value="{author_sort}|{title}[ ({year})]">Surname, First / Title (Year)</option>
-              <option value="{category_top}|{title} - {author}">Top category / Title - Author</option>
-            </select>
-          </label>
           <div class="tpl-actions">
             <button type="submit" class="secondary">Save</button>
             <button type="button" class="link" id="tpl-reset">Defaults</button>
           </div>
         </form>
         <div class="chips field-chips" id="tpl-fields"></div>
-        <p class="hint">Click a field to insert it. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. In folders, each level of the category becomes a folder (<code>Literature/Science Fiction</code>). Characters Windows does not accept are removed, a colon becomes “ - ”, and books that would get the same name are numbered “(2)”.</p>
+        <div class="style-row" id="tpl-style">
+          <label>Letters
+            <select id="st-case">
+              <option value="as-is">As written</option>
+              <option value="lower">lowercase</option>
+              <option value="upper">UPPERCASE</option>
+            </select>
+          </label>
+          <label title="What replaces spaces, e.g. Rui Sousa -> Rui-Sousa">Spaces
+            <span class="row">
+              <select id="st-spaces">
+                <option value=" ">Keep spaces</option>
+                <option value="-">- (dash)</option>
+                <option value="_">_ (underscore)</option>
+                <option value=".">. (dot)</option>
+                <option value="">Remove</option>
+                <option value="other">Other…</option>
+              </select>
+              <input id="st-spaces-other" class="char" maxlength="3" hidden aria-label="Character for spaces">
+            </span>
+          </label>
+          <label title="Replaces the text between fields when it is only spaces and punctuation, such as ' - ' or ', '">Between parts
+            <span class="row">
+              <select id="st-sep">
+                <option value="keep">As in the template</option>
+                <option value="_">_ (underscore)</option>
+                <option value="-">- (dash)</option>
+                <option value=".">. (dot)</option>
+                <option value=" - ">" - "</option>
+                <option value="other">Other…</option>
+              </select>
+              <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
+            </span>
+          </label>
+          <label class="check"><input type="checkbox" id="st-accents"> Remove accents (ç → c)</label>
+          <label class="check"><input type="checkbox" id="st-folders"> Folders too</label>
+        </div>
+        <div class="preset-row">
+          <label>Preset
+            <select id="tpl-preset"></select>
+          </label>
+          <button type="button" class="secondary" id="preset-save">Save as preset…</button>
+          <button type="button" class="link danger-link" id="preset-delete" hidden>Delete preset</button>
+        </div>
+        <p class="hint">Click a field to insert it. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. In folders, each level of the category becomes a folder (<code>Literature/Science Fiction</code>). Characters Windows does not accept are removed, a colon becomes “ - ”, and books that would get the same name are numbered “(2)”. The style options reshape the result, e.g. “Rui Sousa - O Livro” becomes “rui-sousa_o-livro” with lowercase, spaces as “-”, “_” between parts and no accents. Save the templates and style together as a preset to reuse them.</p>
         <div id="tpl-error" class="tpl-error" hidden></div>
         <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
       </div>
@@ -223,7 +259,7 @@
 
       <div class="panel" id="report-panel" hidden>
         <h2>Could be deleted elsewhere · <span class="sub" id="report-count"></span></h2>
-        <p class="hint">These files are on your other drives and the library already holds a <b>verified identical copy</b> (or the version you chose to keep). Nothing is deleted by Ebook Manager; use the list to clean up yourself. A copy of the list is saved in the library's <code>.ebookmgr</code> folder after every run.</p>
+        <p class="hint">These files are on your other drives and the library already holds a <b>verified identical copy</b> (or the version you chose to keep). Nothing is deleted by Shelfwise; use the list to clean up yourself. A copy of the list is saved in the library's <code>.shelfwise</code> folder after every run.</p>
         <div class="row"><button class="secondary" id="report-csv">Download list (.csv)</button> <span class="sub" id="report-rest"></span></div>
         <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Drive</th><th>Path</th><th class="num">Size</th><th>Why</th><th>Copy in the library</th></tr></thead><tbody id="report-list"></tbody></table></div>
         <h2>Runs</h2>
@@ -277,7 +313,7 @@
 
   <datalist id="category-names"></datalist>
   <div id="toast" class="toast" hidden></div>
-  <footer class="foot">Ebook Manager v{{VERSION}} · runs only on this computer</footer>
+  <footer class="foot">Shelfwise v{{VERSION}} · runs only on this computer</footer>
   <script src="/app.js"></script>
 </body>
 </html>

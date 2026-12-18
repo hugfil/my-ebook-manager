@@ -2,7 +2,7 @@ import json
 
 from builders import make_epub
 
-from ebook_manager.cli import main
+from shelfwise.cli import main
 
 
 def test_cli_end_to_end(tmp_path, capsys):

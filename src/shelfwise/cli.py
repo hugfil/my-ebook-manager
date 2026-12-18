@@ -1,4 +1,4 @@
-"""Command line interface: ``ebookmgr <command>``."""
+"""Command line interface: ``shelfwise <command>``."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def cmd_volumes(args, conn) -> int:
         "GROUP BY v.id ORDER BY v.name"
     ).fetchall()
     if not rows:
-        print("No volumes yet. Start with: ebookmgr scan <folder> --name \"<disk name>\"")
+        print("No volumes yet. Start with: shelfwise scan <folder> --name \"<disk name>\"")
     for r in rows:
         print(
             f"{r['name']}: {r['n']} files ({human_size(r['bytes'])}), {r['gone'] or 0} missing; "
@@ -243,8 +243,8 @@ def cmd_dupes(args, conn) -> int:
         print()
     extra = sum(len(g.files) - 1 for g in groups)
     print(f"{len(groups)} group(s), {extra} extra file(s).")
-    print("Choose what to keep:          ebookmgr keep <id> [<id> ...]")
-    print("Different books, not copies:  ebookmgr not-dupes <id> <id> ...")
+    print("Choose what to keep:          shelfwise keep <id> [<id> ...]")
+    print("Different books, not copies:  shelfwise not-dupes <id> <id> ...")
     return 0
 
 
@@ -318,7 +318,7 @@ def cmd_categorize(args, conn) -> int:
         f"still uncategorized {c['uncategorized']}."
     )
     if c["review"]:
-        print(f"{c['review']} of them are guesses to confirm: `ebookmgr review list`.")
+        print(f"{c['review']} of them are guesses to confirm: `shelfwise review list`.")
     if c["kept"]:
         print("Use --recompute to recalculate automatic categories that already exist.")
     return 0
@@ -335,7 +335,7 @@ def cmd_review(args, conn) -> int:
             who = ", ".join(online["authors"][:2]) if online else ""
             seen = f"  [online: {online['title'] or '?'}{' by ' + who if who else ''}]" if online else ""
             print(f"[{i['id']}] {i['title'] or i['filename']}  ->  {i['category']}  ({i['detail']}){seen}")
-        print(f"{queue['total']} book(s) to review. `ebookmgr review accept ID...`, `review reject ID...` "
+        print(f"{queue['total']} book(s) to review. `shelfwise review accept ID...`, `review reject ID...` "
               "or `category set CATEGORY ID...`.")
         return 0
     if args.all:
@@ -367,7 +367,7 @@ def cmd_google_key(args, conn) -> int:
             return 2
         print("Google API key saved in the catalog; online lookup also asks Google Books.")
     src = google_key_source(conn)
-    print({"env": "Google Books: on (key from EBOOKMGR_GOOGLE_API_KEY)",
+    print({"env": "Google Books: on (key from SHELFWISE_GOOGLE_API_KEY)",
            "settings": "Google Books: on (key saved in the catalog)",
            None: "Google Books: off (no API key)"}[src])
     return 0
@@ -459,7 +459,7 @@ def cmd_rules(args, conn) -> int:
                 print(f"[{r['id']}] {r['keyword']!r} -> {r['category']}  [{weight}]{unless}")
         elif args.action == "add":
             cats.add_rule(conn, args.keyword, args.category, WEIGHTS[args.weight], args.unless)
-            print("Rule added. Run `ebookmgr categorize --recompute` to apply it to existing books.")
+            print("Rule added. Run `shelfwise categorize --recompute` to apply it to existing books.")
         elif args.action == "remove":
             print(f"Removed {cats.remove_rule(conn, args.rule_id)} rule(s).")
         elif args.action == "reset":
@@ -503,19 +503,48 @@ def cmd_export(args, conn) -> int:
 
 
 def cmd_template(args, conn) -> int:
-    if args.reset:
-        org.save_templates(conn, org.DEFAULT_FOLDER_TEMPLATE, org.DEFAULT_NAME_TEMPLATE)
-    elif args.folder is not None or args.name is not None:
-        try:
+    try:
+        if args.list_presets:
+            for p in org.presets(conn):
+                style = org.NameStyle.from_dict(p["style"]).describe()
+                kind = "built-in" if p["builtin"] else "yours"
+                print(f"{p['name']}  ({kind})\n    folder {p['folder'] or '(root)'!r}  name {p['name_template']!r}  style: {style}")
+            return 0
+        if args.delete_preset:
+            if not org.delete_preset(conn, args.delete_preset):
+                print(f"error: no preset of yours named {args.delete_preset!r}", file=sys.stderr)
+                return 2
+            print(f"Deleted preset {args.delete_preset!r}.")
+            return 0
+        if args.reset:
+            org.save_templates(conn, org.DEFAULT_FOLDER_TEMPLATE, org.DEFAULT_NAME_TEMPLATE)
+            org.save_name_style(conn, org.PLAIN)
+        if args.preset:
+            org.apply_preset(conn, args.preset)
+        if args.folder is not None or args.name is not None:
             org.save_templates(conn, args.folder, args.name)
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-    folder, name = org.templates(conn)
+        changes = {k: v for k, v in (
+            ("case", args.case), ("spaces", args.spaces), ("separator", args.separator),
+            ("strip_accents", args.strip_accents), ("folders", args.style_folders)) if v is not None}
+        if changes:
+            style = org.name_style(conn).as_dict()
+            style.update(changes)
+            if style.get("separator") == "keep":
+                style["separator"] = None
+            org.save_name_style(conn, style)
+        folder, name = org.templates(conn)
+        style = org.name_style(conn)
+        if args.save_preset:
+            org.save_preset(conn, args.save_preset, folder, name, style)
+            print(f"Saved preset {args.save_preset!r}.")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"Folder template: {folder or '(library root)'}")
     print(f"Name template:   {name}   (the extension is added)")
+    print(f"Style:           {style.describe()}")
     print("Examples:")
-    for r in org.preview_names(conn, folder, name, limit=args.sample):
+    for r in org.preview_names(conn, folder, name, limit=args.sample, style=style):
         print(f"  {r['current']}\n    -> {r['new']}")
     if args.fields:
         print("Fields (text in [...] is left out when a field in it is empty):")
@@ -528,6 +557,8 @@ def _print_plan(plan, limit: int) -> None:
     s = plan.summary()
     print(f"Library: {s['dest']}" + ("" if s["library"] else " (new)"))
     print(f"Templates: folder {s['folder_template'] or '(root)'!r}, name {s['name_template']!r}")
+    if s["style"] != "as written":
+        print(f"Style: {s['style']}")
     print(
         f"{s['books']} books: copy {s['copy']}, already there {s['present']}, "
         f"rename in the library {s['rename']}, same-size file to check {s['adopt']}, "
@@ -611,7 +642,7 @@ def cmd_consolidate(args, conn) -> int:
         if args.action == "report":
             rep = org.deletable(conn, args.dest)
             if not rep["library"]:
-                print(f"{args.dest} is not a library yet: run `ebookmgr consolidate run` first.")
+                print(f"{args.dest} is not a library yet: run `shelfwise consolidate run` first.")
                 return 1
             for f in rep["files"][: args.limit] if args.limit else rep["files"]:
                 print(f"  {f['volume']}:/{f['rel_path']}  ({human_size(f['size'])})\n      {f['reason']}: {f['library_file']}")
@@ -653,13 +684,13 @@ def cmd_consolidate(args, conn) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="ebookmgr",
+        prog="shelfwise",
         description="Local-only catalog of ebooks spread across disks, with duplicate detection.",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "--db",
-        help=f"catalog file (default: $EBOOKMGR_DB or {db.default_db_path()})",
+        help=f"catalog file (default: $SHELFWISE_DB or {db.default_db_path()})",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -771,7 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
     rsub = s.add_subparsers(dest="action", required=True)
     r = rsub.add_parser("list")
     r.add_argument("--category")
-    r = rsub.add_parser("add", help='e.g. ebookmgr rules add "spring boot" Development/Java')
+    r = rsub.add_parser("add", help='e.g. shelfwise rules add "spring boot" Development/Java')
     r.add_argument("keyword")
     r.add_argument("category")
     r.add_argument("--weight", choices=list(WEIGHTS), default="normal",
@@ -785,7 +816,21 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("template", help="show or set the folder and file name templates used to consolidate")
     s.add_argument("--folder", help='folder template, e.g. "{category}/{author_sort}" ("" = library root)')
     s.add_argument("--name", help='file name template, e.g. "{author} - {title}[ ({year})]"')
-    s.add_argument("--reset", action="store_true", help="back to the default templates")
+    s.add_argument("--reset", action="store_true", help="back to the default templates and style")
+    g = s.add_argument_group("style", 'reshape the names, e.g. "Rui Sousa - O Livro" -> "rui-sousa_o-livro" '
+                             'with --case lower --spaces - --separator _ --no-accents')
+    g.add_argument("--case", choices=org.CASES, help="letter case of names")
+    g.add_argument("--spaces", metavar="CHAR", help='what replaces spaces inside a field, e.g. "-" ("" removes them, " " keeps them)')
+    g.add_argument("--separator", metavar="CHAR", help='replaces the text between fields such as " - ", e.g. "_" ("keep" = as written)')
+    g.add_argument("--no-accents", dest="strip_accents", action="store_const", const=True, help="remove accents (ç -> c, é -> e)")
+    g.add_argument("--accents", dest="strip_accents", action="store_const", const=False, help="keep accents")
+    g.add_argument("--style-folders", dest="style_folders", action="store_const", const=True, help="apply the style to folder names too")
+    g.add_argument("--plain-folders", dest="style_folders", action="store_const", const=False, help="folder names as written")
+    pg = s.add_argument_group("presets", "named templates + style")
+    pg.add_argument("--presets", dest="list_presets", action="store_true", help="list built-in and saved presets")
+    pg.add_argument("--preset", metavar="NAME", help="use a preset")
+    pg.add_argument("--save-preset", metavar="NAME", help="save the current templates and style as a preset")
+    pg.add_argument("--delete-preset", metavar="NAME", help="delete one of your presets")
     s.add_argument("--fields", action="store_true", help="list the fields you can use")
     s.add_argument("--sample", type=int, default=8, help="how many examples to show")
     s.set_defaults(func=cmd_template)

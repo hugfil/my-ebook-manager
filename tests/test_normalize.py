@@ -1,4 +1,4 @@
-from ebook_manager.normalize import (
+from shelfwise.normalize import (
     book_key, find_isbns, normalize_author, normalize_isbn, normalize_title, parse_filename,
 )
 

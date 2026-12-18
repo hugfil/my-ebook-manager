@@ -39,6 +39,7 @@ API_LEVEL = 7
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 SORTS = {
     "title": "COALESCE(f.title, f.filename) COLLATE NOCASE",
@@ -371,6 +372,7 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts
         self.job = Jobs(db_path)
+        self.on_quit = None  # set by serve(): stops the server
 
     @contextmanager
     def connect(self):
@@ -424,12 +426,15 @@ class App:
                 "folder_template": folder, "name_template": name,
                 "defaults": {"folder_template": org.DEFAULT_FOLDER_TEMPLATE, "name_template": org.DEFAULT_NAME_TEMPLATE},
                 "fields": org.FIELDS, "dest": db.get_setting(conn, "library_dest") or "",
+                "style": org.name_style(conn).as_dict(), "plain_style": org.PLAIN.as_dict(),
+                "presets": org.presets(conn),
             }
         if path == "/api/organize/preview":
             try:
+                style = org.NameStyle.from_dict(json.loads(q["style"])) if q.get("style") else None
                 return {"examples": org.preview_names(conn, q.get("folder", ""), q.get("name", ""),
-                                                      limit=min(_int(q.get("limit", 8)), 50))}
-            except ValueError as exc:
+                                                      limit=min(_int(q.get("limit", 8)), 50), style=style)}
+            except (ValueError, TypeError, AttributeError) as exc:
                 raise ApiError(400, str(exc))
         dest = (q.get("dest") or "").strip()
         if not dest:
@@ -444,10 +449,24 @@ class App:
         if path == "/api/organize/templates":
             with self.connect() as conn:
                 try:
+                    style = org.NameStyle.from_dict(body["style"]) if body.get("style") is not None else None
                     folder, name = org.save_templates(conn, body.get("folder"), body.get("name"))
-                except ValueError as exc:
+                    style = org.save_name_style(conn, style) if style else org.name_style(conn)
+                except (ValueError, TypeError, AttributeError) as exc:
                     raise ApiError(400, str(exc))
-            return {"folder_template": folder, "name_template": name}
+            return {"folder_template": folder, "name_template": name, "style": style.as_dict()}
+        if path in ("/api/organize/presets", "/api/organize/presets/delete"):
+            with self.connect() as conn:
+                try:
+                    if path.endswith("/delete"):
+                        if not org.delete_preset(conn, body.get("name") or ""):
+                            raise ApiError(404, "no preset of yours with that name")
+                    else:
+                        org.save_preset(conn, body.get("name") or "", body.get("folder") or "",
+                                        body.get("name_template") or "", body.get("style"))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise ApiError(400, str(exc))
+                return {"presets": org.presets(conn)}
         dest = (body.get("dest") or "").strip()
         if not dest:
             raise ApiError(400, "choose the library folder (e.g. a folder on the external disk)")
@@ -500,6 +519,13 @@ class App:
 
     # POST routes
     def post(self, path: str, body: dict):
+        if path == "/api/quit":
+            if self.on_quit is None:
+                raise ApiError(400, "this server cannot be stopped from the page")
+            if self.job.status().get("running") and not body.get("force"):
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            threading.Timer(0.3, self.on_quit).start()  # answer first, then stop
+            return {"stopping": True}
         if path == "/api/scan":
             folder = (body.get("folder") or "").strip()
             if not folder:
@@ -579,7 +605,7 @@ def _int(value) -> int:
 
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"ebookmgr/{__version__}"
+        server_version = f"shelfwise/{__version__}"
 
         def log_message(self, fmt, *args):  # keep the terminal quiet
             pass
@@ -669,7 +695,7 @@ class AlreadyRunning(Exception):
 
 
 def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
-    """Return the version of an Ebook Manager UI already answering on this port."""
+    """Return the version of an Shelfwise UI already answering on this port."""
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "localhost") else host
     url = f"http://{probe_host}:{port}/api/summary"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
@@ -680,7 +706,7 @@ def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
         server = exc.headers.get("Server", "") if exc.headers else ""
     except (OSError, ValueError):
         return None
-    if server.startswith("ebookmgr/"):
+    if server.startswith("shelfwise/"):
         return server.split("/", 1)[1].split()[0]
     return None
 
@@ -706,29 +732,85 @@ def make_server(db_path: str | None, host: str = "127.0.0.1", port: int = 8765) 
     return httpd, app
 
 
+def state_file(db_path: str | None) -> Path:
+    """Where a running UI writes its port and token, so a new launch can stop it."""
+    return Path(db_path or db.default_db_path()).expanduser().parent / "ui-server.json"
+
+
+def stop_running(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, wait: float = 10.0) -> bool:
+    """Ask the UI that is running on this port to stop (e.g. an older version after an update).
+
+    Returns True once the port no longer answers. Servers from before this
+    feature cannot be asked and keep running (False).
+    """
+    import time
+
+    try:
+        info = json.loads(state_file(db_path).read_text(encoding="utf-8"))
+        if int(info["port"]) != port:
+            return False
+        token = str(info["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/quit", data=b'{"force": false}', method="POST",
+        headers={"Content-Type": "application/json", "X-Token": token, "Host": f"127.0.0.1:{port}"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        opener.open(req, timeout=3).close()
+    except (OSError, ValueError):
+        return False
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if running_instance(host, port, timeout=0.5) is None:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _write_state(db_path: str | None, port: int, token: str) -> Path | None:
+    path = state_file(db_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"port": port, "token": token, "pid": os.getpid(), "version": __version__}),
+                        encoding="utf-8")
+        return path
+    except OSError:
+        return None
+
+
 def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> int:
     try:
-        httpd, _app = make_server(db_path, host, port)
+        httpd, app = make_server(db_path, host, port)
     except AlreadyRunning as exc:
         current = exc.version == __version__
-        print(f"Ebook Manager is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
+        print(f"Shelfwise is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
         if current:
             print("Open that address in your browser, or stop the other server (Ctrl+C in its window) first.", file=sys.stderr)
         else:
             print(f"That server is an older version (this one is {__version__}). Stop it (Ctrl+C in its window) "
-                  "and run `ebookmgr ui` again.", file=sys.stderr)
-        print("To run a second one anyway, pick another port: ebookmgr ui --port 8800", file=sys.stderr)
+                  "and run `shelfwise ui` again.", file=sys.stderr)
+        print("To run a second one anyway, pick another port: shelfwise ui --port 8800", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{httpd.server_address[1]}/" if host in ("127.0.0.1", "0.0.0.0", "localhost") else f"http://{host}:{httpd.server_address[1]}/"
-    print(f"Ebook Manager UI running at {url}")
+    print(f"Shelfwise UI running at {url}")
     print(f"Catalog: {db_path or db.default_db_path()}")
     print("Press Ctrl+C to stop.")
+    app.on_quit = httpd.shutdown
+    state = _write_state(db_path, httpd.server_address[1], app.token)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
         httpd.serve_forever()
+        print("Stopped from the page.")
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
         httpd.server_close()
+        if state is not None:
+            try:
+                if json.loads(state.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                    state.unlink()
+            except (OSError, ValueError):
+                pass
     return 0
