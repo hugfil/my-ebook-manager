@@ -453,8 +453,45 @@ def target_path(folder_tpl: str, name_tpl: str, values: dict[str, str],
     parts = [clean_component(p, MAX_FOLDER) for p in folder.split("/") if p.strip(" .")]
     ext = "." + values["format"] if values["format"] else ""
     room = MAX_REL - sum(len(p) + 1 for p in parts) - len(ext) - 4  # 4: room for " (9)"
-    stem = clean_component(render(name_tpl, values, folder=False, style=style), max(20, min(MAX_STEM, room)))
-    return "/".join(parts + [stem + ext])
+    limit = max(20, min(MAX_STEM, room))
+    stem = clean_component(render(name_tpl, values, folder=False, style=style), 10**6)
+    if len(stem) > limit:
+        stem = _fit_by_shortening_title(name_tpl, values, style, limit, stem)
+    return "/".join(parts + [clean_component(stem, limit) + ext])
+
+
+TITLE_FIELDS = ("title", "short_title")
+MIN_TITLE = 15  # a shortened title keeps at least this many characters
+
+
+def _cut_words(text: str, n: int) -> str:
+    """At most n characters, ending on a whole word where possible."""
+    if len(text) <= n:
+        return text
+    cut = text[:n]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > n * 0.5 else cut).rstrip(" .-,;:")
+
+
+def _fit_by_shortening_title(name_tpl: str, values: dict[str, str], style: NameStyle,
+                             limit: int, stem: str) -> str:
+    """A name that is too long loses words from the END OF THE TITLE, so the
+    author, year and other parts of the template are always kept."""
+    used = [f for f in TITLE_FIELDS if "{" + f + "}" in name_tpl and values.get(f)]
+    if not used:
+        return stem
+    for _ in range(6):  # the style can change lengths a little: a few passes
+        excess = len(stem) - limit
+        if excess <= 0:
+            break
+        shorter = dict(values)
+        for f in used:
+            shorter[f] = _cut_words(values[f], max(MIN_TITLE, len(values[f]) - excess))
+        if shorter == values:
+            break  # the titles cannot get any shorter: the end of the name is cut instead
+        values = shorter
+        stem = clean_component(render(name_tpl, values, folder=False, style=style), 10**6)
+    return stem
 
 
 def with_suffix_number(rel: str, n: int) -> str:
