@@ -281,7 +281,8 @@ deleted**.
    `{category_last}`. Text in `[ ]` is left out when a field inside it is
    empty. Names are made valid on Windows, macOS and Linux (`?*<>|"` removed, a
    colon becomes ` - `, no trailing dots, reserved names such as `CON`
-   avoided, long names shortened) and books that would get the same name are
+   avoided; a file name longer than 120 characters loses words from the end of
+   the title, so the author and the other parts are kept) and books that would get the same name are
    numbered `(2)`, `(3)`. A missing author becomes *Unknown Author*, a missing
    title the file name, a missing category *Uncategorized*.
 

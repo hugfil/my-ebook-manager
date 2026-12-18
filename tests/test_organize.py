@@ -300,3 +300,18 @@ def test_consolidate_a_part_at_a_time(conn, tmp_path):
     run_plan(conn, plan)
     full = build_plan(conn, lib)
     assert {i.title: i.action for i in full.items} == {"Dune": "present", "Neuromancer": "present", "Os Maias": "copy"}
+
+
+def test_long_title_is_shortened_but_author_kept():
+    from shelfwise.organize import MAX_STEM, NameStyle
+
+    long = ("The Extraordinarily Long and Detailed History of Everything That Ever Happened in the Kingdom "
+            "of Portugal and Its Many Overseas Territories: Volume One, The Beginnings")
+    v = book_fields(_row(title=long, authors="José Saramago", year=2001), None)
+    for tpl, end in (("{title} - {author}", " - José Saramago"), ("{short_title} - {author}[ ({year})]", " - José Saramago (2001)")):
+        stem = target_path("", tpl, v).rsplit(".", 1)[0]
+        assert stem.endswith(end) and len(stem) <= MAX_STEM and stem.startswith("The Extraordinarily Long")
+    style = NameStyle.from_dict({"case": "lower", "spaces": "-", "separator": "_", "strip_accents": True})
+    stem = target_path("", "{title} - {author}", v, style).rsplit(".", 1)[0]
+    assert stem.endswith("_jose-saramago") and len(stem) <= MAX_STEM
+    assert target_path("", "{title} - {author}", book_fields(_row(), None)) == "Dune - Frank Herbert.epub"
