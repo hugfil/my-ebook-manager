@@ -21,6 +21,7 @@ ebookmgr = "ebook_manager.cli:main"
 
 [project.gui-scripts]
 ebookmgr-app = "ebook_manager.launcher:main"
+shelfwise = "ebook_manager.launcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

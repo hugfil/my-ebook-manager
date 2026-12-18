@@ -695,7 +695,7 @@ class AlreadyRunning(Exception):
 
 
 def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
-    """Return the version of an Ebook Manager UI already answering on this port."""
+    """Return the version of an Shelfwise UI already answering on this port."""
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "localhost") else host
     url = f"http://{probe_host}:{port}/api/summary"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
@@ -784,7 +784,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
         httpd, app = make_server(db_path, host, port)
     except AlreadyRunning as exc:
         current = exc.version == __version__
-        print(f"Ebook Manager is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
+        print(f"Shelfwise is already running at {exc.url} (version {exc.version}).", file=sys.stderr)
         if current:
             print("Open that address in your browser, or stop the other server (Ctrl+C in its window) first.", file=sys.stderr)
         else:
@@ -793,7 +793,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
         print("To run a second one anyway, pick another port: ebookmgr ui --port 8800", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{httpd.server_address[1]}/" if host in ("127.0.0.1", "0.0.0.0", "localhost") else f"http://{host}:{httpd.server_address[1]}/"
-    print(f"Ebook Manager UI running at {url}")
+    print(f"Shelfwise UI running at {url}")
     print(f"Catalog: {db_path or db.default_db_path()}")
     print("Press Ctrl+C to stop.")
     app.on_quit = httpd.shutdown

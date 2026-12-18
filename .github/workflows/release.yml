@@ -1,6 +1,6 @@
 name: windows installer
 
-# Builds dist/EbookManager-Setup-<version>.exe.
+# Builds dist/Shelfwise-Setup-<version>.exe.
 # - Push a tag like v0.6.0 (or publish a release with that tag) and the
 #   installer is attached to the GitHub Release of that tag.
 # - "Run workflow" (manual) builds it and keeps it as a downloadable artifact.
@@ -52,21 +52,21 @@ jobs:
       - name: Smoke test (silent install, run, uninstall)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\EbookManager-Setup-*.exe | Select-Object -First 1
-          $dir = "$env:RUNNER_TEMP\EbookManager"
+          $setup = Get-ChildItem dist\Shelfwise-Setup-*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\Shelfwise"
           Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=`"$dir`"" -Wait
           $env:EBOOKMGR_DB = "$env:RUNNER_TEMP\data\catalog.sqlite"
           & "$dir\ebookmgr.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe failed" }
           & "$dir\ebookmgr.exe" stats
           if ($LASTEXITCODE -ne 0) { throw "ebookmgr.exe stats failed" }
-          if (-not (Test-Path "$dir\Ebook Manager.exe")) { throw "Ebook Manager.exe missing" }
+          if (-not (Test-Path "$dir\Shelfwise.exe")) { throw "Shelfwise.exe missing" }
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
           if (-not (Test-Path $env:EBOOKMGR_DB)) { throw "uninstalling removed the catalog" }
       - uses: actions/upload-artifact@v4
         with:
-          name: EbookManager-Setup
-          path: dist/EbookManager-Setup-*.exe
+          name: Shelfwise-Setup
+          path: dist/Shelfwise-Setup-*.exe
           retention-days: 14
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -74,10 +74,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $setup = (Get-ChildItem dist\EbookManager-Setup-*.exe | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem dist\Shelfwise-Setup-*.exe | Select-Object -First 1).FullName
           gh release view "${{ github.ref_name }}" *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create "${{ github.ref_name }}" "$setup" --title "Ebook Manager ${{ github.ref_name }}" --generate-notes
+            gh release create "${{ github.ref_name }}" "$setup" --title "Shelfwise ${{ github.ref_name }}" --generate-notes
           } else {
             gh release upload "${{ github.ref_name }}" "$setup" --clobber
           }

@@ -1,6 +1,6 @@
 """Start the graphical interface from a shortcut (no terminal window).
 
-Used by the Windows installer's "Ebook Manager" shortcut and by the
+Used by the Windows installer's "Shelfwise" shortcut and by the
 ``ebookmgr-app`` command. It:
 
 * opens the browser on the UI that is already running, when it is this version;
@@ -46,7 +46,7 @@ def _message(text: str) -> None:
         try:
             import ctypes
 
-            ctypes.windll.user32.MessageBoxW(None, text, "Ebook Manager", 0x40)  # MB_ICONINFORMATION
+            ctypes.windll.user32.MessageBoxW(None, text, "Shelfwise", 0x40)  # MB_ICONINFORMATION
         except Exception:
             pass
 
@@ -62,8 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if version is not None and not stop_running(None, port=PORT):
         _message(
-            f"An older Ebook Manager (version {version}) is still running.\n\n"
-            "Close its window (or press Ctrl+C in it) and open Ebook Manager again."
+            f"An older Shelfwise (version {version}) is still running.\n\n"
+            "Close its window (or press Ctrl+C in it) and open Shelfwise again."
         )
         webbrowser.open(url)
         return 1

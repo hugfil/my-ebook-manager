@@ -1,21 +1,21 @@
 ; Inno Setup script for the Windows installer (built by packaging/windows/build.py).
 ;
 ; * Installs for the current user only (no administrator rights) in
-;   %LOCALAPPDATA%\Programs\Ebook Manager.
+;   %LOCALAPPDATA%\Programs\Shelfwise.
 ; * Installing a newer version over an older one replaces only the program
 ;   files. Your catalog and settings live in %USERPROFILE%\.ebook-manager and
 ;   are never touched by installing, updating or uninstalling.
-; * A running Ebook Manager is closed before the files are replaced.
+; * A running Shelfwise is closed before the files are replaced.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\..\build\pyinstaller\EbookManager"
+  #define SourceDir "..\..\build\pyinstaller\Shelfwise"
 #endif
 
-#define AppName "Ebook Manager"
-#define AppExe "Ebook Manager.exe"
+#define AppName "Shelfwise"
+#define AppExe "Shelfwise.exe"
 
 [Setup]
 ; Never change AppId: it is how a new version finds the one to update.
@@ -32,7 +32,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
-OutputBaseFilename=EbookManager-Setup-{#AppVersion}
+OutputBaseFilename=Shelfwise-Setup-{#AppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -69,7 +69,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; stop a running Ebook Manager before its files are removed
+; stop a running Shelfwise before its files are removed
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM ""{#AppExe}"" /F"; Flags: runhidden; RunOnceId: "StopApp"
 
 [Messages]

@@ -1,5 +1,5 @@
 # PyInstaller spec: one folder with two programs that share the same files.
-#   "Ebook Manager.exe"  no console; starts the UI and opens the browser
+#   "Shelfwise.exe"  no console; starts the UI and opens the browser
 #   ebookmgr.exe         the command line
 # Build:  pyinstaller --noconfirm packaging/windows/ebook_manager.spec
 from pathlib import Path
@@ -20,9 +20,9 @@ def analysis(script):
 app = analysis("app_entry.py")
 cli = analysis("cli_entry.py")
 
-app_exe = EXE(PYZ(app.pure), app.scripts, [], exclude_binaries=True, name="Ebook Manager",
+app_exe = EXE(PYZ(app.pure), app.scripts, [], exclude_binaries=True, name="Shelfwise",
               console=False, icon=ICON, version=str(HERE / "version_info.txt"))
 cli_exe = EXE(PYZ(cli.pure), cli.scripts, [], exclude_binaries=True, name="ebookmgr",
               console=True, icon=ICON, version=str(HERE / "version_info.txt"))
 
-COLLECT(app_exe, app.binaries, app.datas, cli_exe, cli.binaries, cli.datas, name="EbookManager")
+COLLECT(app_exe, app.binaries, app.datas, cli_exe, cli.binaries, cli.datas, name="Shelfwise")

@@ -963,7 +963,7 @@ def undo_run(
     dest = Path(dest).expanduser()
     lib = library_id(dest)
     if not lib:
-        raise OrganizeError(f"{dest} is not a library made by Ebook Manager")
+        raise OrganizeError(f"{dest} is not a library made by Shelfwise")
     if run_id is None:
         row = conn.execute(
             "SELECT id FROM organize_runs WHERE library = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1",

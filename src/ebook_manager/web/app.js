@@ -1,5 +1,5 @@
 "use strict";
-// Ebook Manager UI. Plain JavaScript, no build step. All text from the catalog is
+// Shelfwise UI. Plain JavaScript, no build step. All text from the catalog is
 // inserted with textContent (never innerHTML) because it comes from files on disk.
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
@@ -1012,11 +1012,11 @@ loadSummary().then(() => {
 // ------------------------------------------------------------------ quit
 
 $("#quit").addEventListener("click", async () => {
-  if (!confirm("Stop Ebook Manager? Open it again from its shortcut (or `ebookmgr ui`) when you need it.")) return;
+  if (!confirm("Stop Shelfwise? Open it again from its shortcut (or `ebookmgr ui`) when you need it.")) return;
   try {
     await api("/api/quit", {});
   } catch (err) { toast(err.message, true); return; }
   document.body.replaceChildren(h("div", { class: "stopped" },
-    h("h1", {}, "Ebook Manager stopped"),
+    h("h1", {}, "Shelfwise stopped"),
     h("p", {}, "You can close this tab. Your catalog is saved.")));
 });

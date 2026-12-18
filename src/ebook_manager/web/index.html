@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="api-token" content="{{TOKEN}}">
-  <title>Ebook Manager</title>
+  <title>Shelfwise</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="/icon.svg" alt="" width="22" height="22">
-      <span>Ebook Manager</span>
+      <span>Shelfwise</span>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab" data-view="library" role="tab">Library</button>
@@ -22,12 +22,12 @@
       <button class="tab" data-view="drives" role="tab">Drives &amp; scan</button>
     </nav>
     <div class="stats" id="stats"></div>
-    <button class="link quit" id="quit" title="Stop Ebook Manager on this computer (open it again from its shortcut)">Quit</button>
+    <button class="link quit" id="quit" title="Stop Shelfwise on this computer (open it again from its shortcut)">Quit</button>
   </header>
 
   <div id="stale" class="stale" hidden>
-    Ebook Manager was updated while this server was running. Click <b>Quit</b> (top right) and open
-    Ebook Manager again (or run <code>ebookmgr ui</code>) to use the new version.
+    Shelfwise was updated while this server was running. Click <b>Quit</b> (top right) and open
+    Shelfwise again (or run <code>ebookmgr ui</code>) to use the new version.
   </div>
   <main>
     <!-- Library -->
@@ -259,7 +259,7 @@
 
       <div class="panel" id="report-panel" hidden>
         <h2>Could be deleted elsewhere · <span class="sub" id="report-count"></span></h2>
-        <p class="hint">These files are on your other drives and the library already holds a <b>verified identical copy</b> (or the version you chose to keep). Nothing is deleted by Ebook Manager; use the list to clean up yourself. A copy of the list is saved in the library's <code>.ebookmgr</code> folder after every run.</p>
+        <p class="hint">These files are on your other drives and the library already holds a <b>verified identical copy</b> (or the version you chose to keep). Nothing is deleted by Shelfwise; use the list to clean up yourself. A copy of the list is saved in the library's <code>.ebookmgr</code> folder after every run.</p>
         <div class="row"><button class="secondary" id="report-csv">Download list (.csv)</button> <span class="sub" id="report-rest"></span></div>
         <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Drive</th><th>Path</th><th class="num">Size</th><th>Why</th><th>Copy in the library</th></tr></thead><tbody id="report-list"></tbody></table></div>
         <h2>Runs</h2>
@@ -313,7 +313,7 @@
 
   <datalist id="category-names"></datalist>
   <div id="toast" class="toast" hidden></div>
-  <footer class="foot">Ebook Manager v{{VERSION}} · runs only on this computer</footer>
+  <footer class="foot">Shelfwise v{{VERSION}} · runs only on this computer</footer>
   <script src="/app.js"></script>
 </body>
 </html>

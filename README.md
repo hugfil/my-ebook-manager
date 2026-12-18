@@ -1,4 +1,7 @@
-# Ebook Manager
+# Shelfwise
+
+*(formerly "Ebook Manager". The command is still `ebookmgr` and the catalog
+stays in `~/.ebook-manager`, so nothing changes for existing data.)*
 
 A **local-only** tool to catalog ebooks (PDF, EPUB, MOBI, AZW3, FB2, DJVU, ...)
 spread across many disks and devices, find duplicates, and keep a single
@@ -29,16 +32,16 @@ Scanning a sub-folder only reconciles that sub-folder.
 
 ### Windows: installer (recommended)
 
-Download `EbookManager-Setup-<version>.exe` from the
+Download `Shelfwise-Setup-<version>.exe` from the
 [Releases](https://github.com/hugfil/my-ebook-manager/releases) page and run
-it. It needs no Python and no administrator rights, and adds **Ebook Manager**
+it. It needs no Python and no administrator rights, and adds **Shelfwise**
 to the Start menu (and, if you tick it, the desktop). Opening it starts the
 interface in your browser; opening it again while it runs just brings the page
 back. Stop it with **Quit** at the top right of the page.
 
 **Your data is safe across versions.** The catalog and settings live in
 `%USERPROFILE%\.ebook-manager\catalog.sqlite`, apart from the program
-(`%LOCALAPPDATA%\Programs\Ebook Manager`). To update, run the newer installer
+(`%LOCALAPPDATA%\Programs\Shelfwise`). To update, run the newer installer
 over the old one: it replaces only the program and closes a running copy first.
 Uninstalling also leaves the catalog where it is. When a new version changes
 the catalog's format, a copy of the old one is kept next to it first
@@ -274,7 +277,7 @@ deleted**.
 4. **Report.** Files on your other drives that now have a verified identical
    copy in the library, or whose kept version is there, are listed as files you
    *could* delete. The list is shown in the UI, saved as a CSV in the library's
-   `.ebookmgr` folder after each run, and can be downloaded. Ebook Manager does
+   `.ebookmgr` folder after each run, and can be downloaded. Shelfwise does
    not delete them.
 5. **Undo.** Every copy and rename is logged. Undoing a run (newest first)
    removes the copies it made, only if they are unchanged, and gives renamed

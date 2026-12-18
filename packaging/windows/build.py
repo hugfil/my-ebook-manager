@@ -1,4 +1,4 @@
-"""Build the Windows installer: dist/EbookManager-Setup-<version>.exe
+"""Build the Windows installer: dist/Shelfwise-Setup-<version>.exe
 
 Needs Windows, Python with `pip install . pyinstaller`, and Inno Setup 6
 (`iscc` on PATH, or in its default folder). GitHub Actions runs this for every
@@ -31,10 +31,10 @@ def write_version_info(v: str) -> None:
     (HERE / "version_info.txt").write_text(f"""VSVersionInfo(
   ffi=FixedFileInfo(filevers={t}, prodvers={t}),
   kids=[StringFileInfo([StringTable('040904B0', [
-    StringStruct('CompanyName', 'Ebook Manager'),
-    StringStruct('FileDescription', 'Ebook Manager'),
+    StringStruct('CompanyName', 'Shelfwise'),
+    StringStruct('FileDescription', 'Shelfwise'),
     StringStruct('FileVersion', '{v}'),
-    StringStruct('ProductName', 'Ebook Manager'),
+    StringStruct('ProductName', 'Shelfwise'),
     StringStruct('ProductVersion', '{v}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])]
 )
@@ -59,9 +59,9 @@ def main() -> int:
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "--distpath", str(ROOT / "build" / "pyinstaller"), "--workpath", str(ROOT / "build" / "work"),
                     str(HERE / "ebook_manager.spec")], check=True, cwd=ROOT)
-    subprocess.run([iscc(), f"/DAppVersion={v}", f"/DSourceDir={ROOT / 'build' / 'pyinstaller' / 'EbookManager'}",
+    subprocess.run([iscc(), f"/DAppVersion={v}", f"/DSourceDir={ROOT / 'build' / 'pyinstaller' / 'Shelfwise'}",
                     f"/O{ROOT / 'dist'}", str(HERE / "installer.iss")], check=True, cwd=ROOT)
-    print(f"Built dist/EbookManager-Setup-{v}.exe")
+    print(f"Built dist/Shelfwise-Setup-{v}.exe")
     return 0
 
 
