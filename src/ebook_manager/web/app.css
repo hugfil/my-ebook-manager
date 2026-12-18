@@ -63,6 +63,19 @@ table.grid { width: 100%; border-collapse: collapse; }
 .grid tbody tr:hover { background: var(--accent-soft); }
 .grid .num { text-align: right; }
 .grid .sub { color: var(--muted); }
+/* Library: fixed column widths so every column fits; long text is cut with "…"
+   (the full text is in the tooltip) instead of pushing Copies off the right edge. */
+#lib-table { table-layout: fixed; min-width: 860px; }
+#lib-table td { max-width: none; }
+#lib-table .c-title { width: 32%; }
+#lib-table .c-authors { width: 20%; }
+#lib-table .c-category { width: 18%; }
+#lib-table .c-year { width: 64px; }
+#lib-table .c-format { width: 84px; }
+#lib-table .c-size { width: 84px; }
+#lib-table .c-drive { width: 14%; }
+#lib-table .c-copies { width: 76px; }
+#lib-table td .cat { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 12px 0; color: var(--muted); }
 

@@ -156,12 +156,12 @@ async function loadLibrary() {
       return h("tr", { onclick: () => openDrawer(f.id), class: lib.selected.has(f.id) ? "selected" : null },
         h("td", { class: "pick" }, box),
         h("td", { title: f.filename }, f.title || f.filename),
-        h("td", {}, f.authors || h("span", { class: "sub" }, "—")),
+        h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
         h("td", {}, h("span", { class: "badge" }, f.format)),
         h("td", { class: "num" }, size(f.size)),
-        h("td", {}, f.volume),
+        h("td", { title: f.volume }, f.volume),
         h("td", { class: "num" }, f.copies > 1 ? h("span", { class: "badge warn" }, "×" + f.copies) : ""));
     }));
   }
