@@ -74,7 +74,7 @@ shelfwise ui
 This starts a small server **on this computer only** (`127.0.0.1`) and opens
 the interface in your browser. Nothing is reachable from the network and no
 internet connection is needed. Stop it with `Ctrl+C` or the **Quit** button in
-the page. `shelfwise-app` does the same without a terminal window (it is what
+the page (it first stops a running scan, after asking). `shelfwise-app` does the same without a terminal window (it is what
 the installer's shortcut runs).
 
 - **Library**: search by title, author, file name, publisher or ISBN; filter by
@@ -94,8 +94,9 @@ the installer's shortcut runs).
   start copying, and see which files elsewhere could now be deleted. Runs can
   be undone.
 - **Lists**: reading lists to look at on your phone, also offline. See below.
-- **Drives & scan**: scan a folder (with a folder picker), watch progress, and
-  rescan folders of drives that are connected.
+- **Drives & scan**: scan a folder (with a folder picker), watch progress,
+  **stop** a scan (what was read so far is kept; scanning again finishes it), rescan folders of drives that are connected, and **rename** a drive or
+  **remove** it from the catalog (see below).
 
 ![Library](docs/screenshots/library.png)
 ![Duplicates](docs/screenshots/dupes.png)
@@ -148,6 +149,8 @@ shelfwise scan /Volumes/KINDLE --name "Kindle"
 shelfwise scan "E:\Books"
 
 shelfwise volumes                 # scanned disks, file counts, last scan
+shelfwise volume rename "Kindel" "Kindle"   # fix a drive's name, no rescan needed
+shelfwise volume remove "Old disk"          # forget a drive (files untouched, catalog backed up)
 shelfwise stats                   # totals per format, metadata coverage, duplicates
 shelfwise list saramago           # search title / author / filename / ISBN
 shelfwise list --volume "Kindle" --format pdf
@@ -340,6 +343,17 @@ itself, its files show up as identical copies of the originals, which is
 expected.
 
 ![Could be deleted elsewhere](docs/screenshots/deletable.png)
+
+### Renaming or removing a drive
+
+A drive's name can be changed at any time (Drives & scan → **Rename**, or
+`shelfwise volume rename`); nothing needs to be scanned again.
+
+**Remove from catalog** (or `shelfwise volume remove`) forgets a drive and the
+records of its files. The files themselves are never touched, and a copy of the
+catalog is saved first as `catalog.before-remove-<date>.sqlite`. Categories,
+duplicate choices and lists are kept, because they belong to a book's content,
+not to a drive: they come back if the same books are scanned again.
 
 ### Where the catalog lives
 

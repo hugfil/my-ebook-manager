@@ -36,7 +36,7 @@ from .scanner import ScanError, scan
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 8
+API_LEVEL = 9
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -312,14 +312,22 @@ def open_path(path: str, reveal: bool) -> None:
 # ------------------------------------------------------------------ scan jobs
 
 
+class JobStopped(Exception):
+    """Raised inside a job when the user asked it to stop."""
+
+
 class Jobs:
     """One background job at a time (scan, auto-categorize, online lookup) with
-    progress the page can poll."""
+    progress the page can poll. A job can be stopped between two files/books:
+    what was saved so far is kept, and running it again finishes the work."""
 
     def __init__(self, db_path: str | None):
         self.db_path = db_path
         self.lock = threading.Lock()
         self.state: dict = {"running": False}
+        self.stop_requested = threading.Event()
+        self.done = threading.Event()
+        self.done.set()
 
     def start(self, kind: str, label: str, fn) -> dict:
         with self.lock:
@@ -329,6 +337,8 @@ class Jobs:
                 "running": True, "kind": kind, "label": label, "processed": 0,
                 "counts": {}, "recent": [], "result": None, "error": None,
             }
+            self.stop_requested.clear()
+            self.done.clear()
         threading.Thread(target=self._run, args=(fn,), daemon=True).start()
         return self.status()
 
@@ -336,7 +346,19 @@ class Jobs:
         with self.lock:
             return json.loads(json.dumps(self.state))
 
+    def stop(self, wait: float = 15.0) -> bool:
+        """Ask the running job to stop and wait for it. True when nothing runs any more."""
+        if self.done.is_set():
+            return True
+        with self.lock:
+            if self.state.get("running"):
+                self.state["stopping"] = True
+        self.stop_requested.set()
+        return self.done.wait(wait)
+
     def _progress(self, event: str, item: str) -> None:
+        if self.stop_requested.is_set():
+            raise JobStopped()
         with self.lock:
             self.state["processed"] += 1
             self.state["counts"][event] = self.state["counts"].get(event, 0) + 1
@@ -349,6 +371,10 @@ class Jobs:
             result = fn(conn, self._progress)
             with self.lock:
                 self.state.update(running=False, result=result)
+        except JobStopped:
+            with self.lock:
+                self.state.update(running=False, stopped=True, error=(
+                    "stopped before the end. What was done so far is kept; run it again to finish."))
         except (ScanError, org.OrganizeError) as exc:
             with self.lock:
                 self.state.update(running=False, error=str(exc))
@@ -356,7 +382,8 @@ class Jobs:
             with self.lock:
                 self.state.update(running=False, error=f"{type(exc).__name__}: {exc}")
         finally:
-            conn.close()
+            conn.close()  # anything not yet saved is rolled back
+            self.done.set()
 
 
 def _scan_job(folder: str, name: str | None):
@@ -622,11 +649,16 @@ class App:
         if path == "/api/quit":
             if self.on_quit is None:
                 raise ApiError(400, "this server cannot be stopped from the page")
-            if self.job.status().get("running") and not body.get("force"):
-                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            if self.job.status().get("running"):
+                if not body.get("force"):
+                    raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+                self.job.stop()  # stop the scan (or other job) cleanly before quitting
             self.stop_share()
             threading.Timer(0.3, self.on_quit).start()  # answer first, then stop
             return {"stopping": True}
+        if path == "/api/job/stop":
+            stopped = self.job.stop(wait=float(body.get("wait", 15)))
+            return {**self.job.status(), "stopped_now": stopped}
         if path == "/api/scan":
             folder = (body.get("folder") or "").strip()
             if not folder:
@@ -658,6 +690,16 @@ class App:
                 conn, scope=scope, again=again, shas=shas, progress=progress))
         if path.startswith(("/api/organize/", "/api/consolidate")):
             return self._organize_post(path, body)
+        if path in ("/api/volumes/rename", "/api/volumes/remove"):
+            if self.job.status().get("running"):
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            with self.connect() as conn:
+                try:
+                    if path.endswith("rename"):
+                        return {"name": db.rename_volume(conn, body.get("name") or "", body.get("new_name") or "")}
+                    return db.remove_volume(conn, body.get("name") or "")
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
         if path.startswith("/api/lists/"):
             return self._lists_post(path, body)
         if path == "/api/share/start":

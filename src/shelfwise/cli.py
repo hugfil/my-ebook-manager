@@ -97,6 +97,32 @@ def cmd_volumes(args, conn) -> int:
     return 0
 
 
+def cmd_volume(args, conn) -> int:
+    try:
+        if args.action == "rename":
+            new = db.rename_volume(conn, args.name, args.new_name)
+            print(f'Drive "{args.name}" is now called "{new}".')
+            return 0
+        vol = db.get_volume(conn, args.name)
+        if vol is None:
+            raise ValueError(f"no drive called {args.name!r}")
+        n = conn.execute("SELECT COUNT(*) FROM files WHERE volume_id = ?", (vol["id"],)).fetchone()[0]
+        if not args.yes and input(
+            f'Remove drive "{args.name}" and its {n} file records from the catalog? '
+            "The files themselves are not touched. [y/N] "
+        ).strip().lower() not in ("y", "yes"):
+            print("Nothing changed.")
+            return 1
+        res = db.remove_volume(conn, args.name)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f'Removed drive "{res["name"]}" ({res["files"]} file records).')
+    if res["backup"]:
+        print(f"Copy of the catalog before the change: {res['backup']}")
+    return 0
+
+
 def cmd_stats(args, conn) -> int:
     total = conn.execute(
         "SELECT COUNT(*) n, COUNT(DISTINCT sha256) u, COALESCE(SUM(size),0) b FROM files WHERE missing = 0"
@@ -705,6 +731,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("volumes", help="list scanned disks/devices")
     s.set_defaults(func=cmd_volumes)
+
+    s = sub.add_parser("volume", help="rename a drive, or remove it from the catalog")
+    vsub = s.add_subparsers(dest="action", required=True)
+    v = vsub.add_parser("rename", help="give a drive another name (no rescan needed)")
+    v.add_argument("name")
+    v.add_argument("new_name")
+    v = vsub.add_parser("remove", help="forget a drive and its file records (files are not touched; a backup of the catalog is made)")
+    v.add_argument("name")
+    v.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    s.set_defaults(func=cmd_volume)
 
     s = sub.add_parser("stats", help="catalog summary")
     s.set_defaults(func=cmd_stats)

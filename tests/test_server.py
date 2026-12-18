@@ -300,3 +300,81 @@ def test_naming_style_and_presets_endpoints(server):
     _, r = call(base, "/api/organize/presets/delete", {"name": "Mine"}, token=app.token)
     assert not [p for p in r["presets"] if not p["builtin"]]
     assert call(base, "/api/organize/presets/delete", {"name": "Mine"}, token=app.token)[0] == 404
+
+
+def test_rename_and_remove_drive(server):
+    base, app, _ = server
+    assert call(base, "/api/volumes/rename", {"name": "A", "new_name": "Arquivo"})[0] == 403
+    status, r = call(base, "/api/volumes/rename", {"name": "A", "new_name": "Arquivo"}, token=app.token)
+    assert status == 200 and r["name"] == "Arquivo"
+    assert call(base, "/api/volumes/rename", {"name": "B", "new_name": "arquivo"}, token=app.token)[0] == 400
+    status, r = call(base, "/api/volumes/remove", {"name": "B"}, token=app.token)
+    assert status == 200 and r["files"] == 1 and r["backup"]
+    _, s = call(base, "/api/summary")
+    assert [v["name"] for v in s["volumes"]] == ["Arquivo"] and s["files"] == 1
+
+
+def _slow_job(conn, progress):
+    import time
+
+    for i in range(10_000):
+        progress("added", f"file{i}")
+        time.sleep(0.01)
+    return {"done": True}
+
+
+def test_stop_a_running_job(server):
+    base, app, _ = server
+    app.job.start("scan", "scan of X", _slow_job)
+    status, st = call(base, "/api/job/stop", {}, token=app.token)
+    assert status == 200 and st["stopped_now"] and not st["running"] and st["stopped"]
+    assert "kept" in st["error"]
+    assert app.job.start("scan", "again", lambda conn, progress: {"ok": 1})["running"]  # a new job can start
+
+
+def test_quit_stops_the_running_scan(server):
+    base, app, _ = server
+    quit_called = threading.Event()
+    app.on_quit = quit_called.set
+    app.job.start("scan", "scan of X", _slow_job)
+    assert call(base, "/api/quit", {}, token=app.token)[0] == 409  # asks first
+    status, r = call(base, "/api/quit", {"force": True}, token=app.token)
+    assert status == 200 and r["stopping"]
+    assert not app.job.status()["running"]
+    assert quit_called.wait(2)
+
+
+def test_stopped_scan_keeps_what_was_saved(tmp_path):
+    from shelfwise import scanner
+    from shelfwise.server import Jobs, _scan_job
+
+    for i in range(30):
+        make_epub(tmp_path / "books" / f"b{i}.epub", title=f"Book {i}", authors=["A"], body=str(i))
+    dbp = str(tmp_path / "c.sqlite")
+    db.connect(dbp).close()
+    jobs = Jobs(dbp)
+    orig = scanner.COMMIT_EVERY
+    scanner.COMMIT_EVERY = 5
+    try:
+        seen = []
+
+        def fn(conn, progress):
+            def p(event, item):
+                seen.append(item)
+                if len(seen) == 12:
+                    jobs.stop_requested.set()
+                progress(event, item)
+            return _scan_job(str(tmp_path / "books"), "Disk")(conn, p)
+
+        jobs.start("scan", "scan", fn)
+        assert jobs.done.wait(10)
+    finally:
+        scanner.COMMIT_EVERY = orig
+    assert jobs.status()["stopped"]
+    conn = db.connect(dbp)
+    n = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+    assert n == 10 and conn.execute("SELECT COUNT(*) FROM files WHERE missing = 1").fetchone()[0] == 0
+    conn.close()
+    conn = db.connect(dbp)
+    scan(conn, tmp_path / "books", name="Disk")  # scanning again finishes the work
+    assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 30

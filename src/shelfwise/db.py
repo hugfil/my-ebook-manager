@@ -285,6 +285,57 @@ def create_volume(
     return get_volume(conn, name)
 
 
+def rename_volume(conn: sqlite3.Connection, old: str, new: str) -> str:
+    """Give a drive another name. Its files, scans and decisions stay as they are."""
+    new = " ".join((new or "").split())
+    vol = get_volume(conn, old)
+    if vol is None:
+        raise ValueError(f"no drive called {old!r}")
+    if not new:
+        raise ValueError("give the drive a name")
+    other = conn.execute("SELECT name FROM volumes WHERE name = ? COLLATE NOCASE AND id != ?", (new, vol["id"])).fetchone()
+    if other:
+        raise ValueError(f"there is already a drive called {other[0]!r}")
+    conn.execute("UPDATE volumes SET name = ? WHERE id = ?", (new, vol["id"]))
+    conn.commit()
+    return new
+
+
+def catalog_path(conn: sqlite3.Connection) -> Path | None:
+    for row in conn.execute("PRAGMA database_list"):
+        if row[1] == "main" and row[2]:
+            return Path(row[2])
+    return None
+
+
+def remove_volume(conn: sqlite3.Connection, name: str) -> dict:
+    """Forget a drive and the records of its files (the files themselves are not touched).
+
+    A copy of the catalog is saved first (catalog.before-remove-<time>.sqlite).
+    Categories, duplicate decisions and lists are kept: they belong to the
+    content of a book, not to a drive, and come back if the book is scanned again.
+    """
+    vol = get_volume(conn, name)
+    if vol is None:
+        raise ValueError(f"no drive called {name!r}")
+    files = conn.execute("SELECT COUNT(*) FROM files WHERE volume_id = ?", (vol["id"],)).fetchone()[0]
+    backup = None
+    path = catalog_path(conn)
+    if path is not None:
+        backup = path.with_name(f"{path.stem}.before-remove-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+        dest = sqlite3.connect(str(backup))
+        try:
+            conn.backup(dest)
+        finally:
+            dest.close()
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("DELETE FROM files WHERE volume_id = ?", (vol["id"],))
+    conn.execute("DELETE FROM scans WHERE volume_id = ?", (vol["id"],))
+    conn.execute("DELETE FROM volumes WHERE id = ?", (vol["id"],))
+    conn.commit()
+    return {"name": vol["name"], "files": files, "backup": str(backup) if backup else None}
+
+
 def add_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
     """Record that every pair among these contents is distinct. Returns pairs added."""
     shas = sorted(set(shas))
