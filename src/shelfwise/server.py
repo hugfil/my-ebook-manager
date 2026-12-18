@@ -163,6 +163,9 @@ def file_filter(q: dict) -> tuple[str, list]:
     if q.get("format"):
         where.append("f.format = ?")
         params.append(q["format"])
+    if q.get("copied") in ("1", "0"):  # already copied to a library folder by Consolidate, or not
+        where.append(("" if q["copied"] == "1" else "NOT ") +
+                     "EXISTS (SELECT 1 FROM library_copies lc WHERE lc.sha256 = f.sha256)")
     if q.get("category") == "__none__":
         where.append("bc.category IS NULL")
     elif q.get("category") == "__review__":
@@ -192,7 +195,8 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     rows = conn.execute(
         f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
         f"bc.detail AS category_detail, bc.review AS category_review, "
-        f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies "
+        f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies, "
+        f"(SELECT MAX(lc.copied_at) FROM library_copies lc WHERE lc.sha256 = f.sha256) AS in_library "
         f"{base} ORDER BY {order} {direction}, f.id LIMIT ? OFFSET ?",
         params + [limit, offset],
     ).fetchall()
@@ -200,6 +204,7 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     for r in rows:
         d = file_dict(r)
         d["copies"] = r["copies"]
+        d["in_library"] = r["in_library"]
         items.append(d)
     return {"total": total, "offset": offset, "limit": limit, "items": items}
 
@@ -559,8 +564,10 @@ class App:
         if path == "/api/organize/preview":
             try:
                 style = org.NameStyle.from_dict(json.loads(q["style"])) if q.get("style") else None
+                only, scope = self._scope(json.loads(q["scope"])) if q.get("scope") else (None, None)
                 return {"examples": org.preview_names(conn, q.get("folder", ""), q.get("name", ""),
-                                                      limit=min(_int(q.get("limit", 8)), 50), style=style)}
+                                                      limit=min(_int(q.get("limit", 8)), 50), style=style, only=only),
+                        "scope": scope, "books": len(only) if only is not None else None}
             except (ValueError, TypeError, AttributeError) as exc:
                 raise ApiError(400, str(exc))
         dest = (q.get("dest") or "").strip()

@@ -78,7 +78,8 @@ the page (it first stops a running scan, after asking). `shelfwise-app` does the
 the installer's shortcut runs).
 
 - **Library**: search by title, author, file name, publisher or ISBN; filter by
-  drive and format; sort any column; click a book for every detail, its
+  drive, format and whether the book is already in the library folder (a green
+  ✓ marks books Consolidate has copied); sort any column; click a book for every detail, its
   identical copies, and buttons to open the file or show it in its folder.
 - **Duplicates**: each group shows its versions side by side, with the fields
   that differ highlighted. Tick the version(s) to keep and press
@@ -340,7 +341,8 @@ shelfwise consolidate undo "F:\Ebooks"               # latest run (--run N for a
 
 **A part at a time.** Under *Books to copy* choose all books, a list, a
 category (with its sub-categories), a drive, or the books ticked in the Library
-(**Copy to library…** in the selection bar). Only those books are previewed and
+(**Copy to library…** in the selection bar, which previews them straight away).
+The name examples then show those books, and only they are previewed and
 copied; books already in the library are left as they are, so the library can
 be filled step by step. Running it with *All books* later copies whatever is
 still missing.

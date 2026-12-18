@@ -276,3 +276,5 @@ a.button.secondary { background: var(--panel); color: var(--text); border: 1px s
 
 .drive-actions { display: flex; gap: 16px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .job-stop { margin-left: 12px; }
+.examples-head { margin: 4px 0 6px; font-weight: 500; }
+.in-lib { display: inline-block; margin-right: 6px; color: var(--keep); font-weight: 700; }

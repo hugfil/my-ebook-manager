@@ -1116,17 +1116,29 @@ def write_report(report: dict, dest: Path, path: Path | None = None) -> Path:
 
 
 def preview_names(conn: sqlite3.Connection, folder_tpl: str, name_tpl: str, limit: int = 8,
-                  style: NameStyle | None = None) -> list[dict]:
-    """A few books with their current name and the one the templates (and style) give them."""
+                  style: NameStyle | None = None, only: set[str] | None = None) -> list[dict]:
+    """A few books with their current name and the one the templates (and style) give them.
+
+    With ``only`` (the books chosen for a run), those books are shown instead of samples.
+    """
     validate_template(folder_tpl, folder=True)
     validate_template(name_tpl, folder=False)
     style = name_style(conn) if style is None else style
-    rows = conn.execute(
-        "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
-        "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.missing = 0 "
-        "GROUP BY f.sha256 ORDER BY (f.meta_source = 'embedded') DESC, (f.year IS NOT NULL) DESC, "
-        "(bc.category IS NOT NULL) DESC, f.id LIMIT ?", (limit,)
-    ).fetchall()
+    if only is not None:
+        shas = sorted(only)[:5000]
+        marks = ",".join("?" * len(shas)) or "NULL"
+        rows = conn.execute(
+            "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
+            f"LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.missing = 0 AND f.sha256 IN ({marks}) "
+            "GROUP BY f.sha256 ORDER BY COALESCE(f.title, f.filename) COLLATE NOCASE LIMIT ?", (*shas, limit)
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
+            "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.missing = 0 "
+            "GROUP BY f.sha256 ORDER BY (f.meta_source = 'embedded') DESC, (f.year IS NOT NULL) DESC, "
+            "(bc.category IS NOT NULL) DESC, f.id LIMIT ?", (limit,)
+        ).fetchall()
     return [{
         "current": f"{r['volume']}:/{r['rel_path']}",
         "new": target_path(folder_tpl, name_tpl, book_fields(r, r["category"]), style),

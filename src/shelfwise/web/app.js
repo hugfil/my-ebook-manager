@@ -138,7 +138,7 @@ async function loadLibrary() {
   const params = new URLSearchParams({
     q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
     category: $("#lib-category").value,
-    missing: $("#lib-missing").checked ? "1" : "0", sort: lib.sort, dir: lib.dir,
+    copied: $("#lib-copied").value, missing: $("#lib-missing").checked ? "1" : "0", sort: lib.sort, dir: lib.dir,
     offset: lib.offset, limit: lib.limit,
   });
   const data = await api("/api/files?" + params);
@@ -155,7 +155,9 @@ async function loadLibrary() {
       box.addEventListener("change", () => { box.checked ? lib.selected.set(f.id, f.sha256) : lib.selected.delete(f.id); renderBulk(); });
       return h("tr", { onclick: () => openDrawer(f.id), class: lib.selected.has(f.id) ? "selected" : null },
         h("td", { class: "pick" }, box),
-        h("td", { title: f.filename }, f.title || f.filename),
+        h("td", { title: f.filename },
+          f.in_library ? h("span", { class: "in-lib", title: "Already copied to the library folder (" + new Date(f.in_library).toLocaleString() + ")" }, "✓") : null,
+          f.title || f.filename),
         h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
@@ -211,7 +213,7 @@ $("#bulk-none").addEventListener("click", () => { lib.selected.clear(); loadLibr
 
 const reloadLibrary = () => { lib.offset = 0; loadLibrary(); };
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
-for (const id of ["#lib-volume", "#lib-format", "#lib-missing", "#lib-category"]) $(id).addEventListener("change", reloadLibrary);
+for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing", "#lib-category"]) $(id).addEventListener("change", reloadLibrary);
 for (const th of $$("#lib-table th[data-sort]")) {
   th.addEventListener("click", () => {
     if (lib.sort === th.dataset.sort) lib.dir = lib.dir === "asc" ? "desc" : "asc";
@@ -232,7 +234,7 @@ const lists = { all: [], current: null, shareTimer: null };
 
 function libraryFilter() {
   return { q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
-    category: $("#lib-category").value, missing: $("#lib-missing").checked ? "1" : "0" };
+    category: $("#lib-category").value, copied: $("#lib-copied").value, missing: $("#lib-missing").checked ? "1" : "0" };
 }
 
 async function fillListSelect() {
@@ -790,17 +792,18 @@ function planScope() {
   return { kind: v.slice(0, i), value: v.slice(i + 1) };
 }
 
-$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
+$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; previewTemplates(); });
 
 $("#bulk-consolidate").addEventListener("click", () => {
   con.selection = [...lib.selected.keys()];
   con.scopeWanted = "selection";
+  con.autoPlan = true;  // preview the selection straight away
   $("#plan-out").hidden = true;
   show("consolidate");
 });
 
 async function loadConsolidate() {
-  fillScope();
+  const scopeReady = fillScope().then(previewTemplates);
   if (!con.loaded) {
     const d = await api("/api/organize");
     $("#tpl-folder").value = d.folder_template;
@@ -816,6 +819,18 @@ async function loadConsolidate() {
   }
   previewTemplates();
   if ($("#plan-dest").value.trim()) loadReport();
+  if (con.autoPlan) {
+    con.autoPlan = false;
+    await scopeReady;
+    $("#plan-form").scrollIntoView({ behavior: "smooth", block: "start" });
+    if ($("#plan-dest").value.trim()) {
+      await makePlan();
+      $("#plan-out").scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      $("#plan-dest").focus();
+      toast("Choose the library folder, then press Preview to see the selected books.");
+    }
+  }
 }
 
 function insertField(name) {
@@ -919,10 +934,16 @@ $("#preset-delete").addEventListener("click", async () => {
 });
 
 async function previewTemplates() {
-  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value, limit: 8, style: JSON.stringify(getStyle()) });
+  const scope = planScope();
+  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value,
+    limit: scope.kind === "all" ? 8 : 50, style: JSON.stringify(getStyle()) });
+  if (scope.kind !== "all") params.set("scope", JSON.stringify(scope));
   try {
     const d = await api("/api/organize/preview?" + params);
     $("#tpl-error").hidden = true;
+    $("#tpl-examples-head").textContent = d.scope
+      ? `${d.scope[0].toUpperCase() + d.scope.slice(1)}: ${plural(d.books, "book")}` + (d.books > d.examples.length ? `, first ${d.examples.length} shown` : "")
+      : "Examples";
     put($("#tpl-examples"), ...d.examples.map(r => h("tr", {}, h("td", { class: "sub", title: r.current }, r.current), h("td", { title: r.new }, r.new))));
     if (!d.examples.length) put($("#tpl-examples"), h("tr", {}, h("td", { colspan: 2, class: "sub" }, "Scan some books first.")));
   } catch (e) {

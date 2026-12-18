@@ -38,6 +38,11 @@
         <select id="lib-volume"><option value="">All drives</option></select>
         <select id="lib-category"><option value="">All categories</option></select>
         <select id="lib-format"><option value="">All formats</option></select>
+        <select id="lib-copied" title="Books already copied to a library folder by Consolidate">
+          <option value="">In library or not</option>
+          <option value="1">Already in library</option>
+          <option value="0">Not in library yet</option>
+        </select>
         <label class="check"><input type="checkbox" id="lib-missing"> Missing only</label>
         <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters above into a list">Save as list…</button>
       </div>
@@ -280,6 +285,7 @@
         </div>
         <p class="hint">Click a field to insert it. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. In folders, each level of the category becomes a folder (<code>Literature/Science Fiction</code>). Characters Windows does not accept are removed, a colon becomes “ - ”, and books that would get the same name are numbered “(2)”. The style options reshape the result, e.g. “Rui Sousa - O Livro” becomes “rui-sousa_o-livro” with lowercase, spaces as “-”, “_” between parts and no accents. Save the templates and style together as a preset to reuse them.</p>
         <div id="tpl-error" class="tpl-error" hidden></div>
+        <p class="sub examples-head" id="tpl-examples-head">Examples</p>
         <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
       </div>
 
