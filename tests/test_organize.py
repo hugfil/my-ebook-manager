@@ -180,6 +180,21 @@ def test_unavailable_when_drive_disconnected(conn, lib):
     assert res["unavailable"] == 3 and res["copied"] == 0
 
 
+def test_unavailable_says_why(conn, lib):
+    (lib / "a" / "neuromancer.epub").rename(lib / "a" / "moved.epub")
+    with open(lib / "a" / "dune.epub", "ab") as f:
+        f.write(b"more")
+    plan = build_plan(conn, lib / "library")
+    neuro = next(i for i in plan.items if i.title == "Neuromancer")
+    assert neuro.action == "unavailable" and "was not found" in neuro.notes[-1]
+    conn.execute("UPDATE volumes SET last_mount = ?, volume_uuid = NULL WHERE name = 'B'", (str(lib / "gone"),))
+    plan = build_plan(conn, lib / "library")
+    dune = next(i for i in plan.items if i.sha256 == _sha(conn, "dune.epub"))
+    assert dune.action == "unavailable"
+    assert any("changed since the last scan" in n for n in dune.notes)
+    assert any("drive 'B' is not connected" in n for n in dune.notes)
+
+
 def test_changed_source_is_not_copied(conn, lib):
     keep_versions(conn, [_sha(conn, "dune.epub")])
     plan = build_plan(conn, lib / "library")
