@@ -29,17 +29,18 @@ from . import __version__, bookinfo, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
-from .duplicates import KINDS, find_duplicates, keep_versions
+from .duplicates import KINDS, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 10
+API_LEVEL = 11
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 SORTS = {
@@ -89,7 +90,10 @@ def full_path(r: sqlite3.Row) -> str | None:
 
 
 def group_dict(g) -> dict:
+    pick = suggest(g)
     return {
+        "suggested": pick[0] if pick else None,
+        "suggested_why": pick[1] if pick else [],
         "key": g.key,
         "title": g.title,
         "status": g.status,
@@ -142,6 +146,12 @@ def summary(conn: sqlite3.Connection) -> dict:
     ]
     groups = find_duplicates(conn)
     pending = sum(1 for g in groups if g.status == "pending")
+    # a "book" is a distinct content, except that the versions of one duplicate group count once
+    books = tot["u"] - sum(len(g.contents) - 1 for g in groups)
+    in_library = conn.execute(
+        "SELECT COUNT(DISTINCT lc.sha256) FROM library_copies lc "
+        "WHERE EXISTS (SELECT 1 FROM files f WHERE f.sha256 = lc.sha256 AND f.missing = 0)"
+    ).fetchone()[0]
     return {
         "version": __version__,
         "api_level": API_LEVEL,
@@ -152,6 +162,9 @@ def summary(conn: sqlite3.Connection) -> dict:
         "formats": formats,
         "dupe_groups": len(groups),
         "dupe_pending": pending,
+        "dupe_identical": sum(1 for g in groups if g.status == "identical"),
+        "books": books,
+        "in_library": in_library,
     }
 
 
@@ -445,7 +458,7 @@ class App:
                     kinds=kinds,
                     fuzzy_threshold=float(q.get("threshold", 88)),
                     volume=q.get("volume") or None,
-                    status=q.get("status") if q.get("status") in ("pending", "decided") else None,
+                    status=q.get("status") if q.get("status") in ("pending", "decided", "identical") else None,
                 )
                 return {"groups": [group_dict(g) for g in groups]}
         if path == "/api/categories":

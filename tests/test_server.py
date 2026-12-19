@@ -53,6 +53,7 @@ def test_page_and_assets_served_with_token(server):
     assert status == 200 and app.token.encode() in html
     assert call(base, "/app.js")[0] == 200
     assert call(base, "/app.css")[0] == 200
+    assert call(base, "/theme.js")[0] == 200
     assert call(base, "/icon.svg")[0] == 200
 
 
@@ -60,6 +61,7 @@ def test_summary_and_files(server):
     base, _, _ = server
     _, s = call(base, "/api/summary")
     assert s["files"] == 2 and s["dupe_pending"] == 1
+    assert s["books"] == 1 and s["dupe_identical"] == 0 and s["in_library"] == 0
     assert {v["name"] for v in s["volumes"]} == {"A", "B"}
     _, files = call(base, "/api/files?q=dune&sort=size&dir=desc")
     assert files["total"] == 2
@@ -71,6 +73,7 @@ def test_keep_and_undecide_flow(server):
     base, app, _ = server
     _, d = call(base, "/api/dupes?status=pending")
     [g] = d["groups"]
+    assert "suggested" in g and isinstance(g["suggested_why"], list)
     keep = g["versions"][0]["sha256"]
     status, _ = call(base, "/api/keep", {"shas": [keep]}, token=app.token)
     assert status == 200

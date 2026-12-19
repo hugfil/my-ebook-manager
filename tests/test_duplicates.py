@@ -1,7 +1,7 @@
 from builders import make_epub, make_mobi, make_pdf
 
 from shelfwise import db
-from shelfwise.duplicates import find_duplicates
+from shelfwise.duplicates import find_duplicates, keep_versions, suggest
 from shelfwise.scanner import scan
 
 
@@ -19,6 +19,10 @@ def test_exact_copies_across_volumes(conn, tmp_path):
     assert len(groups) == 1
     assert groups[0].reasons == {"exact"}
     assert len(groups[0].contents) == 1 and len(groups[0].files) == 2
+    # nothing to choose between identical copies: not listed for review
+    assert groups[0].status == "identical"
+    assert find_duplicates(conn, status="pending") == []
+    assert suggest(groups[0]) is None
 
 
 def test_same_isbn_different_formats(conn, tmp_path):
@@ -106,3 +110,26 @@ def test_formats_in_different_folders_are_not_flagged(conn, tmp_path):
     _scan_all(conn, tmp_path)
     [g] = find_duplicates(conn)
     assert g.same_folder_formats == []  # two EPUBs in one folder are not "several formats"
+
+
+def test_suggest_prefers_epub_with_isbn_and_explains(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "dune.epub", title="Dune", authors=["Frank Herbert"], isbn="9780306406157")
+    make_pdf(tmp_path / "usb" / "dune.pdf", title="Dune", author="Frank Herbert", page_text="Dune")
+    _scan_all(conn, tmp_path)
+    [g] = find_duplicates(conn)
+    sha, why = suggest(g)
+    assert next(c for c in g.contents if c.sha256 == sha).best["format"] == "epub"
+    assert "EPUB format" in why and "has an ISBN" in why
+    # only a proposal: nothing is decided until it is accepted
+    assert g.status == "pending"
+    keep_versions(conn, [sha])
+    [g] = find_duplicates(conn)
+    assert g.status == "decided"
+
+
+def test_suggest_tie_gives_none(conn, tmp_path):
+    make_epub(tmp_path / "laptop" / "a.epub", title="Dune", authors=["Frank Herbert"])
+    make_epub(tmp_path / "usb" / "b.epub", title="Dune", authors=["Frank Herbert"], body="other")
+    _scan_all(conn, tmp_path)
+    [g] = find_duplicates(conn)
+    assert suggest(g) is None

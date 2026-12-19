@@ -73,28 +73,40 @@ shelfwise ui
 
 This starts a small server **on this computer only** (`127.0.0.1`) and opens
 the interface in your browser. Nothing is reachable from the network and no
-internet connection is needed. Stop it with `Ctrl+C` or the **Quit** button in
-the page (it first stops a running scan, after asking). `shelfwise-app` does the same without a terminal window (it is what
+internet connection is needed. Stop it with `Ctrl+C` or the **Quit** button at
+the bottom of the sidebar (it first stops a running scan, after asking). `shelfwise-app` does the same without a terminal window (it is what
 the installer's shortcut runs).
 
-- **Library**: search by title, author, file name, publisher or ISBN; filter by
+The sidebar groups the pages by what you do with them, and its theme switch
+picks **Auto** (follows Windows), **Light** or **Dark**. A running scan, online
+lookup or copy shows its progress at the top of every page, with **Stop**.
+
+- **Home**: totals and the four steps to put the collection in order (scan,
+  choose between versions, check categories, copy to the library), each with
+  what is left to do and a button to do it.
+- **Library**: search (press `/` anywhere) by title, author, file name, publisher or ISBN; filter by
   drive, format and whether the book is already in the library folder (a green
-  ✓ marks books Consolidate has copied); sort any column; click a book for every detail, its
+  ✓ marks books already copied to the library); sort any column; click a book for every detail, its
   identical copies, and buttons to open the file or show it in its folder.
   **Edit title & author** fixes a wrong title or author by hand (or with
   **Use file name**); select several books for **Title from file name** or
   **Set author…** at once. What you set is kept after rescans and is used
   everywhere: duplicates, categories, online lookup and consolidation.
-- **Duplicates**: each group shows its versions side by side, with the fields
-  that differ highlighted. Tick the version(s) to keep and press
-  **Save choice**; the others are marked *discard*. **Not duplicates** separates
-  books that only look alike. Decisions are stored in the catalog and can be
-  reviewed or reset under *Decided*. Nothing is moved or deleted.
+- **Duplicates**: one book at a time, its versions side by side, with the
+  values that differ highlighted. **Keep this one** (or the keys `1`–`9`) keeps
+  a version and marks the others *discard*; **Keep all** keeps every version.
+  A **Suggested** version (EPUB before MOBI before PDF, then an ISBN, details
+  read from the file, more copies) comes with its reasons, and
+  **Accept all suggestions** decides every book that has one. **These are
+  different books** separates books that only look alike. Byte-identical copies
+  need no decision (one copy goes to the library) and are listed apart under
+  *Identical copies*. Decisions are stored in the catalog and can be changed
+  under *Decided*. Nothing is moved or deleted.
 - **Categories**: see how many books are categorized, suggest categories,
   look books up online (optional), and edit the category list and the keyword
   rules. In the Library, filter by category, tick books and set a category for
   all of them at once, or change one book's category in its details panel.
-- **Consolidate**: choose how files and folders are named (with examples
+- **Copy to library** (consolidate): choose how files and folders are named (with examples
   updated as you type), preview what will be copied to the library folder,
   start copying, and see which files elsewhere could now be deleted. Runs can
   be undone.
@@ -103,8 +115,9 @@ the installer's shortcut runs).
   **stop** a scan (what was read so far is kept; scanning again finishes it), rescan folders of drives that are connected, and **rename** a drive or
   **remove** it from the catalog (see below).
 
+![Home](docs/screenshots/home.png)
 ![Library](docs/screenshots/library.png)
-![Duplicates](docs/screenshots/dupes.png)
+![Duplicates (dark theme)](docs/screenshots/dupes.png)
 ![Drives & scan](docs/screenshots/drives.png)
 ![Consolidate: names and folders](docs/screenshots/templates.png)
 ![Consolidate: preview](docs/screenshots/consolidate.png)
