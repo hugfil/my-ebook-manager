@@ -222,6 +222,8 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
         raise ApiError(404, "file not found")
     d = {k: r[k] for k in r.keys() if k not in ("last_mount", "online_data", "online_query")}
     d["online_subjects"] = []
+    if r["online_status"] == "error":
+        d["online_error"] = json.loads(r["online_data"] or "{}").get("error")
     if r["online_status"] == "found":
         data = json.loads(r["online_data"] or "{}")
         d["online_subjects"] = data.get("subjects", [])
