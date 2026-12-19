@@ -10,7 +10,9 @@ when they look like the same book:
 
 Links are merged into groups. Nothing is decided automatically: different
 contents in a group may be different editions, formats or scans, and the user
-chooses. Pairs the user marked as "not duplicates" are never linked.
+chooses (``suggest`` only proposes one). A group of byte-identical copies only
+has nothing to choose: its status is "identical" and it needs no review.
+Pairs the user marked as "not duplicates" are never linked.
 """
 
 from __future__ import annotations
@@ -70,10 +72,13 @@ class DuplicateGroup:
 
     @property
     def status(self) -> str:
-        """'decided' when every version has a decision and at least one is kept."""
+        """'decided' when every version has a decision and at least one is kept;
+        'identical' when the group is byte-identical copies only (nothing to choose)."""
         ds = [c.decision for c in self.contents]
         if all(ds) and "keep" in ds:
             return "decided"
+        if len(self.contents) == 1 and not any(ds):
+            return "identical"
         return "pending"
 
     @property
@@ -203,6 +208,48 @@ def find_duplicates(
         groups = [g for g in groups if g.status == status]
     groups.sort(key=lambda g: g.title.lower())
     return groups
+
+
+# Formats that reflow and carry metadata best come first; unknown formats last.
+FORMAT_RANK = {"epub": 6, "azw3": 5, "kfx": 5, "mobi": 4, "azw": 4, "fb2": 3, "pdf": 2, "djvu": 1, "cbz": 1, "cbr": 1}
+_FACTS = (
+    ("format", lambda c: FORMAT_RANK.get((c.best["format"] or "").lower(), 0)),
+    ("isbn", lambda c: bool(c.best["isbn"])),
+    ("embedded", lambda c: c.best["meta_source"] == "embedded"),
+    ("details", lambda c: sum(1 for k in ("title", "authors", "year", "isbn", "publisher", "language") if c.best[k])),
+    ("copies", lambda c: len(c.files)),
+)
+
+
+def suggest(group: DuplicateGroup) -> tuple[str, list[str]] | None:
+    """The version that is probably best to keep, and why; None when it is a tie.
+
+    Only a proposal shown in the UI: nothing is decided until the user accepts it.
+    """
+    if len(group.contents) < 2:
+        return None
+
+    def facts(c: Content) -> tuple:
+        return tuple(get(c) for _, get in _FACTS)
+
+    ranked = sorted(group.contents, key=facts, reverse=True)
+    top, others = facts(ranked[0]), [facts(c) for c in ranked[1:]]
+    if top == others[0]:
+        return None
+    best = ranked[0]
+    labels = {
+        "format": f"{(best.best['format'] or '').upper()} format",
+        "isbn": "has an ISBN",
+        "embedded": "details read from inside the file",
+        "details": "more details filled in",
+        "copies": "more copies",
+    }
+    # facts where it beats every other version; else the first one that decided the tie
+    why = [labels[name] for i, (name, _) in enumerate(_FACTS) if all(top[i] > o[i] for o in others)]
+    if not why:
+        i = next(i for i in range(len(top)) if top[i] != others[0][i])
+        why = [labels[_FACTS[i][0]]]
+    return best.sha256, why
 
 
 def keep_versions(conn: sqlite3.Connection, keep: list[str]) -> list[DuplicateGroup]:

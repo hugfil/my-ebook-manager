@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 10;
+const API_LEVEL = 11;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -51,6 +51,35 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => (t.hidden = true), isError ? 6000 : 3000);
 }
 
+// In-page questions instead of the browser's confirm() and prompt(): same look as the
+// app, Enter / Esc work, and the text says what will happen.
+function ask({ title = "", text = "", input = false, value = "", placeholder = "", ok = "OK", danger = false } = {}) {
+  const dlg = $("#ask");
+  $("#ask-title").textContent = title;
+  $("#ask-title").hidden = !title;
+  put($("#ask-text"), ...String(text).split("\n\n").filter(Boolean).map(t => h("p", {}, t)));
+  const field = $("#ask-input");
+  field.hidden = !input;
+  field.value = value;
+  field.placeholder = placeholder;
+  $("#ask-ok").textContent = ok;
+  $("#ask-ok").className = danger ? "danger-ok" : "";
+  dlg.returnValue = "";
+  dlg.showModal();
+  if (input) { field.focus(); field.select(); } else $("#ask-ok").focus();
+  return new Promise(resolve => {
+    dlg.addEventListener("close", () => {
+      const yes = dlg.returnValue === "ok";
+      resolve(input ? (yes ? field.value : null) : yes);
+    }, { once: true });
+  });
+}
+$("#ask-input").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); $("#ask").close("ok"); }
+});
+const confirmBox = (text, opts = {}) => ask({ text, ...opts });
+const promptBox = (text, value = "", opts = {}) => ask({ text, input: true, value, ...opts });
+
 function size(n) {
   if (n == null) return "";
   const u = ["B", "KB", "MB", "GB", "TB"];
@@ -72,7 +101,7 @@ async function loadSummary() {
     $("#stale").hidden = false;
   }
   $("#stats").textContent =
-    `${plural(SUMMARY.files, "file")} · ${size(SUMMARY.bytes)} · ${plural(SUMMARY.volumes.length, "drive")}`;
+    `${plural(SUMMARY.books, "book")} · ${plural(SUMMARY.files, "file")} · ${size(SUMMARY.bytes)}`;
   $("#dupe-count").textContent = SUMMARY.dupe_pending || "";
   for (const sel of ["#lib-volume", "#dupe-volume"]) fillSelect($(sel), SUMMARY.volumes.map(v => v.name));
   fillSelect($("#lib-format"), SUMMARY.formats.map(f => f.format));
@@ -90,22 +119,65 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives };
+const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives };
+const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan" };
+let VIEW = null;
 function show(view) {
-  if (!VIEWS[view]) view = "library";
+  if (!VIEWS[view]) view = "home";
+  VIEW = view;
   for (const t of $$(".tab")) t.classList.toggle("on", t.dataset.view === view);
   for (const s of $$(".view")) s.hidden = s.id !== "view-" + view;
+  $("#page-title").textContent = TITLES[view];
+  $("#page-sub").textContent = "";
+  document.title = `${TITLES[view]} · Shelfwise`;
   if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   VIEWS[view]();
 }
 $$(".tab").forEach(t => t.addEventListener("click", () => show(t.dataset.view)));
+const typing = e => e.target.closest("input, select, textarea, [contenteditable]") || $("dialog[open]");
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && !typing(e) && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    if (VIEW !== "library") show("library");
+    $("#lib-q").focus();
+  }
+});
+// close an open "More" menu after a choice or a click elsewhere
+document.addEventListener("click", e => {
+  for (const d of $$("details.more[open]")) if (!d.contains(e.target) || e.target.closest(".menu button")) d.open = false;
+});
+
+// ------------------------------------------------------------------ theme (auto / light / dark)
+
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  for (const b of $$("#theme button")) {
+    b.classList.toggle("on", b.dataset.theme === t);
+    b.setAttribute("aria-checked", String(b.dataset.theme === t));
+  }
+}
+let THEME = "auto";
+try { THEME = localStorage.getItem("shelfwise-theme") || "auto"; } catch (e) { /* storage off */ }
+applyTheme(THEME);
+for (const b of $$("#theme button")) {
+  b.setAttribute("role", "radio");
+  b.addEventListener("click", () => {
+    THEME = b.dataset.theme;
+    try { localStorage.setItem("shelfwise-theme", THEME); } catch (e) { /* storage off */ }
+    applyTheme(THEME);
+  });
+}
 
 // ------------------------------------------------------------------ categories (shared)
 
 let CATS = [];  // [{path, books}]
+let CATINFO = null;  // last /api/categories answer (counts for Home and the sidebar)
 async function loadCategoryList() {
   const d = await api("/api/categories");
   CATS = d.categories;
+  CATINFO = d;
+  $("#review-count-nav").textContent = d.review || "";
   put($("#category-names"), ...CATS.map(c => h("option", { value: c.path })));
   const sel = $("#lib-category");
   const cur = sel.value;
@@ -142,6 +214,7 @@ async function loadLibrary() {
     offset: lib.offset, limit: lib.limit,
   });
   const data = await api("/api/files?" + params);
+  if (VIEW === "library") $("#page-sub").textContent = plural(data.total, "file");
   const tbody = $("#lib-table tbody");
   if (!data.items.length) {
     const msg = SUMMARY && SUMMARY.files === 0
@@ -212,15 +285,17 @@ $("#bulk-auto").addEventListener("click", () => bulk("/api/category/clear", {}, 
 $("#bulk-none").addEventListener("click", () => { lib.selected.clear(); loadLibrary(); });
 $("#bulk-filename").addEventListener("click", async () => {
   const n = lib.selected.size;
-  if (!confirm(`Use the file name as the title of ${plural(n, "book")}? (and as the author, when the name has one, e.g. “Title - Author”). You can undo it per book in its details.`)) return;
+  if (!await confirmBox(`Each book takes its title (and its author, when the name has one, e.g. “Title - Author”) from its own file name. You can undo it per book in its details.`,
+    { title: `Use the file name as the title of ${plural(n, "book")}?`, ok: "Use file names" })) return;
   try {
     const r = await api("/api/book/use-filename", { file_ids: [...lib.selected.keys()] });
     toast(`${plural(r.changed, "book")} now use their file name` + (r.skipped ? `; ${r.skipped} skipped (no usable name).` : "."));
     lib.selected.clear(); loadLibrary();
   } catch (e) { toast(e.message, true); }
 });
-$("#bulk-author").addEventListener("click", () => {
-  const a = prompt(`Author for ${plural(lib.selected.size, "book")} (several: separate with ;). Leave empty to forget authors you set before.`);
+$("#bulk-author").addEventListener("click", async () => {
+  const a = await promptBox("Several authors: separate them with ;. Leave empty to forget authors you set before.", "",
+    { title: `Author for ${plural(lib.selected.size, "book")}`, placeholder: "e.g. Isaac Asimov", ok: "Set author" });
   if (a === null) return;
   bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
 });
@@ -259,8 +334,8 @@ async function fillListSelect() {
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : sel.options[0].value;
 }
 
-function askListName(text, value = "") {
-  const name = prompt(text, value);
+async function askListName(title, value = "", text = "") {
+  const name = await promptBox(text, value, { title, placeholder: "e.g. To read this summer", ok: "Save" });
   return name === null ? null : name.trim();
 }
 
@@ -268,7 +343,7 @@ async function addToList(target, body, what) {
   try {
     let l;
     if (target === "__new__") {
-      const name = askListName("Name of the new list:");
+      const name = await askListName("Name of the new list");
       if (!name) return null;
       l = await api("/api/lists/create", { name, ...body });
     } else {
@@ -288,7 +363,7 @@ $("#bulk-list-add").addEventListener("click", async () => {
 $("#lib-to-list").addEventListener("click", async () => {
   const f = libraryFilter();
   const desc = [f.q && `“${f.q}”`, f.category && $("#lib-category").selectedOptions[0].textContent.trim(), f.volume, f.format].filter(Boolean).join(", ");
-  const name = askListName("Save every book that matches the search and filters as a new list. Name:", desc);
+  const name = await askListName("Save as a new list", desc, "Every book that matches the search and filters goes into the list.");
   if (!name) return;
   try {
     const l = await api("/api/lists/create", { name, filter: f });
@@ -349,12 +424,12 @@ $("#list-new").addEventListener("submit", async e => {
     loadLists();
   } catch (err) { toast(err.message, true); }
 });
-$("#list-rename").addEventListener("click", () => {
-  const name = askListName("New name:", $("#list-name").textContent);
+$("#list-rename").addEventListener("click", async () => {
+  const name = await askListName("Rename the list", $("#list-name").textContent);
   if (name) listAction("/api/lists/rename", { name }, "List renamed.");
 });
-$("#list-delete").addEventListener("click", () => {
-  if (confirm(`Delete the list “${$("#list-name").textContent}”? Only the list goes; the books stay in the catalog.`))
+$("#list-delete").addEventListener("click", async () => {
+  if (await confirmBox("Only the list goes; the books stay in the catalog.", { title: `Delete the list “${$("#list-name").textContent}”?`, ok: "Delete list", danger: true }))
     listAction("/api/lists/delete", {}, "List deleted.");
 });
 
@@ -476,103 +551,268 @@ $("#drawer-close").addEventListener("click", () => ($("#drawer").hidden = true))
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("#drawer").hidden = true; });
 
 // ------------------------------------------------------------------ duplicates
+// "To decide" shows one book at a time with its versions side by side; one click
+// keeps a version. "Decided" and "Identical copies" list the groups one below another.
 
-const dupes = { status: "pending" };
+const dupes = { status: "pending", groups: [], idx: 0, several: false };
 const REASON_LABEL = { exact: "identical files", isbn: "same ISBN", title: "same title & author", fuzzy: "similar title" };
 const FIELDS = [
-  ["Authors", v => v.best.authors], ["Year", v => v.best.year], ["Pages", v => v.best.pages],
-  ["Size", v => size(v.best.size)], ["ISBN", v => v.best.isbn], ["Language", v => v.best.language],
-  ["Publisher", v => v.best.publisher],
+  ["Title", v => v.best.title || v.best.filename], ["Authors", v => v.best.authors], ["Year", v => v.best.year],
+  ["Pages", v => v.best.pages], ["Size", v => size(v.best.size)], ["ISBN", v => v.best.isbn],
+  ["Language", v => v.best.language], ["Publisher", v => v.best.publisher],
   ["Metadata", v => META_SHORT[v.best.meta_source] || "none"],
 ];
 
 async function loadDupes() {
   const kinds = $$("#dupe-kinds input:checked").map(i => i.value);
-  const list = $("#dupe-list");
-  if (!kinds.length) { put(list, h("div", { class: "empty" }, "Select at least one kind of match.")); return; }
+  if (!kinds.length) { dupes.groups = []; put($("#dupe-list"), h("div", { class: "dupes-done" }, "Select at least one kind of match (Match kinds).")); return; }
   const params = new URLSearchParams({ status: dupes.status, kinds: kinds.join(","), volume: $("#dupe-volume").value });
   const data = await api("/api/dupes?" + params);
-  if (!data.groups.length) {
-    const msg = dupes.status === "pending" ? "Nothing left to review. 🎉" : "No groups here.";
-    put(list, h("div", { class: "empty" }, msg));
-    return;
-  }
-  put(list, h("p", { class: "hint" }, plural(data.groups.length, "group")), ...data.groups.map(renderGroup));
+  dupes.groups = data.groups;
+  dupes.idx = Math.min(dupes.idx, Math.max(0, data.groups.length - 1));
+  renderDupes();
 }
 
-function renderGroup(g) {
-  const single = g.versions.length === 1;
-  const differs = FIELDS.map(([, get]) => new Set(g.versions.map(v => String(get(v) ?? ""))).size > 1);
-  const sameFolder = g.same_folder_formats || [];
-  const card = h("article", { class: "group" + (sameFolder.length ? " same-folder" : "") });
-  const versions = g.versions.map((v, i) => {
-    const checked = v.decision === "keep" || (single && !v.decision);
-    const box = h("input", { type: "checkbox", checked, value: v.sha256 });
-    const el = h("div", { class: "version" + (checked ? " checked" : "") + (v.decision === "discard" ? " discard" : "") },
-      h("div", { class: "head" },
-        h("span", { class: "badge" }, v.best.format),
-        v.decision ? h("span", { class: "badge " + v.decision }, v.decision) : null,
-        h("label", {}, box, "Keep")),
-      h("div", { class: "title" }, v.best.title || v.best.filename),
-      h("dl", {}, FIELDS.flatMap(([k, get], fi) => {
-        const val = get(v);
-        return val ? [h("dt", {}, k), h("dd", { class: differs[fi] ? "diff" : null }, val)] : [];
-      })),
-      h("div", {}, h("b", {}, plural(v.files.length, "location")),
-        h("ul", { class: "locations" }, v.files.map(f => h("li", {},
-          h("span", { class: "loc-drive" }, f.volume),
-          h("span", { class: "path", title: f.rel_path }, f.rel_path),
-          h("button", { class: "link", onclick: () => openFile(f.id, false), title: "Open this file" }, "open"),
-          h("button", { class: "link", onclick: () => openFile(f.id, true), title: "Show in its folder" }, "show"))))),
-    );
-    box.addEventListener("change", () => el.classList.toggle("checked", box.checked));
-    return el;
-  });
+function setDupeStatus(status) {
+  dupes.status = status;
+  dupes.idx = 0;
+  dupes.several = false;
+  $$("#dupe-status button").forEach(x => x.classList.toggle("on", x.dataset.status === status));
+  loadDupes();
+}
 
-  async function act(path, shas, okMsg) {
+function moveDupe(step) {
+  const n = dupes.groups.length;
+  dupes.idx = Math.max(0, Math.min(n - 1, dupes.idx + step));
+  dupes.several = false;
+  renderDupes();
+}
+
+function renderDupes() {
+  if (VIEW !== "dupes") return;
+  const list = $("#dupe-list");
+  const gs = dupes.groups, n = gs.length;
+  const pendingView = dupes.status === "pending";
+  const suggested = pendingView ? gs.filter(g => g.suggested) : [];
+  $("#dupe-accept-all").hidden = !suggested.length;
+  $("#dupe-accept-all").textContent = `Accept all suggestions (${suggested.length})`;
+  const ident = SUMMARY ? SUMMARY.dupe_identical : 0;
+  $("#page-sub").textContent = !n ? "" : pendingView ? `${plural(n, "book")} to decide · choose which version goes to your library`
+    : dupes.status === "decided" ? `${plural(n, "book")} decided` : `${plural(n, "group")} of byte-identical copies · nothing to choose`;
+  const identNote = ident && dupes.status !== "identical" ? h("p", { class: "identical-note" },
+    `${plural(ident, "group")} of byte-identical copies ${ident === 1 ? "needs" : "need"} nothing from you: one copy goes to the library. `,
+    h("button", { class: "link", onclick: () => setDupeStatus("identical") }, "See them")) : null;
+  if (!n) {
+    put(list, h("div", { class: "dupes-done" },
+      h("b", {}, pendingView ? "Nothing left to decide." : "Nothing here."),
+      pendingView ? "Every book found in more than one version has a decision." : ""), identNote);
+    return;
+  }
+  if (pendingView) {
+    put(list,
+      h("div", { class: "dupe-progress" }, h("span", {}, `Book ${dupes.idx + 1} of ${n}`), meter((dupes.idx + 1) / n)),
+      renderCompare(gs[dupes.idx], true), identNote);
+  } else {
+    put(list, ...gs.map(g => renderCompare(g, false)));
+  }
+}
+
+function driveOnline(name) {
+  const v = SUMMARY && SUMMARY.volumes.find(x => x.name === name);
+  return !!(v && v.online);
+}
+
+function renderCompare(g, single) {
+  const vs = g.versions, one = vs.length === 1, pending = g.status === "pending";
+  const allShas = vs.map(v => v.sha256);
+  const ref = vs.find(v => v.sha256 === g.suggested) || vs[0];
+  const card = h("article", { class: "compare" + (single ? "" : " compact") });
+
+  async function act(path, shas, msg) {
     try {
       await api(path, { shas });
-      toast(okMsg);
+      toast(msg);
+      dupes.several = false;
       await loadSummary();
-      if (dupes.status === "pending" && path !== "/api/undecide") card.remove();
-      else loadDupes();
+      if (single) {
+        dupes.groups.splice(dupes.groups.indexOf(g), 1);
+        dupes.idx = Math.min(dupes.idx, Math.max(0, dupes.groups.length - 1));
+        renderDupes();
+      } else loadDupes();
     } catch (e) { toast(e.message, true); }
   }
-  const allShas = g.versions.map(v => v.sha256);
-  const save = () => {
-    const keep = $$(".version input:checked", card).map(i => i.value);
-    if (!keep.length) return toast("Tick at least one version to keep.", true);
-    act("/api/keep", keep, `Saved: keep ${keep.length}, discard ${allShas.length - keep.length}.`);
-  };
+  const keep = shas => act("/api/keep", shas, shas.length === allShas.length ? "Keeping every version."
+    : `Kept ${shas.length === 1 ? "one version" : plural(shas.length, "version")}; ${plural(allShas.length - shas.length, "other")} marked to discard.`);
+  g._keep = keep;  // used by the number keys
 
+  const grid = h("div", { class: "cmp" });
+  grid.style.gridTemplateColumns = `minmax(96px, 140px) repeat(${vs.length}, minmax(190px, 1fr))`;
+  const cls = v => (pending && v.sha256 === g.suggested ? "best " : "") + (v.decision === "discard" ? "gone " : "");
+  const boxes = [];
+  grid.append(h("div", { class: "vhead lab" }, one ? "" : "Versions"));
+  vs.forEach((v, i) => {
+    const box = h("input", { type: "checkbox", checked: v.decision === "keep", "aria-label": "Keep this version" });
+    boxes.push([box, v.sha256]);
+    grid.append(h("div", { class: "vhead " + cls(v) },
+      h("div", { class: "top" },
+        h("span", { class: "badge" }, v.best.format),
+        pending && v.sha256 === g.suggested ? h("span", { class: "pill keep" }, "Suggested") : null,
+        v.decision ? h("span", { class: "pill " + v.decision }, v.decision === "keep" ? "kept" : "discard") : null,
+        single && i < 9 ? h("kbd", { title: "Press to keep this version" }, String(i + 1)) : null),
+      one ? null : dupes.several ? h("label", { class: "check" }, box, "Keep")
+        : h("button", { class: pending && v.sha256 === g.suggested ? "" : "secondary", onclick: () => keep([v.sha256]) },
+          v.decision === "keep" && !pending ? "Keep only this one" : "Keep this one")));
+  });
+  FIELDS.forEach(([label, get]) => {
+    if (vs.every(v => !get(v))) return;
+    grid.append(h("div", { class: "lab" }, label));
+    const want = String(get(ref) ?? "");
+    for (const v of vs) {
+      const val = get(v);
+      const differs = !one && String(val ?? "") !== want;
+      grid.append(h("div", { class: cls(v) }, h("span", { class: differs ? "diff" : (val ? null : "sub") }, val || "—")));
+    }
+  });
+  grid.append(h("div", { class: "lab" }, "Where"));
+  for (const v of vs) {
+    grid.append(h("div", { class: cls(v) }, h("div", { class: "locs" }, v.files.map(f => h("div", { class: "loc" },
+      h("span", { class: "loc-drv" }, h("span", { class: "dot" + (driveOnline(f.volume) ? "" : " off"), title: driveOnline(f.volume) ? "connected" : "not connected" }), f.volume),
+      h("span", { class: "path", title: f.rel_path }, f.rel_path),
+      h("span", { class: "acts" },
+        h("button", { class: "link", onclick: () => openFile(f.id, false) }, "Open"),
+        h("button", { class: "link", onclick: () => openFile(f.id, true) }, "Show in folder")))))));
+  }
+
+  const sameFolder = g.same_folder_formats || [];
+  const who = [ref.best.authors, g.reasons.map(r => REASON_LABEL[r] + (r === "fuzzy" && g.fuzzy_score && g.reasons.length === 1 ? ` ${Math.round(g.fuzzy_score)}%` : "")).join(", ")];
   put(card,
     h("header", {},
-      h("h3", {}, g.title),
-      ...g.reasons.map(r => h("span", { class: "badge muted" }, REASON_LABEL[r] + (r === "fuzzy" && g.fuzzy_score && g.reasons.length === 1 ? ` ${Math.round(g.fuzzy_score)}%` : ""))),
-      sameFolder.length ? h("span", { class: "badge info" }, "formats side by side") : null,
-      g.status === "decided" ? h("span", { class: "badge keep" }, "decided") : null),
-    sameFolder.length ? h("div", { class: "notice" },
-      h("b", {}, "Note: "),
-      "this book is in several formats in the same folder, which is often intentional. ",
+      h("div", {}, h("h3", {}, g.title), h("div", { class: "who" }, who.filter(Boolean).join(" · "))),
+      h("div", { class: "nav-btns" },
+        single ? h("button", { class: "ghost", disabled: dupes.idx === 0, onclick: () => moveDupe(-1) }, "‹ Previous") : null,
+        one ? null : h("button", { class: "ghost", title: "Never group these files again",
+          onclick: () => act("/api/not-dupes", allShas, "Marked as different books.") }, "These are different books"),
+        g.status === "decided" ? h("button", { class: "secondary", onclick: () => act("/api/undecide", allShas, "Decision cleared: the book is back in “To decide”.") }, "Change decision") : null,
+        single ? h("button", { class: "secondary", disabled: dupes.idx >= dupes.groups.length - 1, onclick: () => moveDupe(1) }, "Skip ›") : null)),
+    sameFolder.length ? h("div", { class: "notice" }, h("b", {}, "Note: "),
+      "this book is in several formats in the same folder, which is often intentional; “Keep all” keeps every format. ",
       h("span", { class: "sub" }, sameFolder.join(" · "))) : null,
-    h("div", { class: "versions" }, versions),
-    h("footer", {},
-      single ? null : h("button", { class: "danger", onclick: () => act("/api/not-dupes", allShas, "Marked as different books.") }, "Not duplicates"),
-      g.status === "decided" ? h("button", { class: "secondary", onclick: () => act("/api/undecide", allShas, "Decision cleared.") }, "Reset") : null,
-      h("button", { onclick: save }, single ? "Mark as reviewed" : "Save choice")),
+    h("div", { class: "cmp-scroll" }, grid),
+    one ? null : h("footer", {},
+      h("span", { class: "why" }, pending ? (g.suggested ? `Why suggested: ${g.suggested_why.join(", ")}.` : "No clear favourite: compare the versions and choose.") : ""),
+      dupes.several
+        ? h("span", { class: "several" },
+          h("button", { onclick: () => {
+            const k = boxes.filter(([b]) => b.checked).map(([, sha]) => sha);
+            if (!k.length) return toast("Tick at least one version to keep.", true);
+            keep(k);
+          } }, "Save choice"),
+          h("button", { class: "link", onclick: () => { dupes.several = false; renderDupes(); } }, "Cancel"))
+        : [vs.length > 2 ? h("button", { class: "link", onclick: () => { dupes.several = true; renderDupes(); } }, "Keep some…") : null,
+          h("button", { class: "secondary", title: "Keep every version (none is discarded)", onclick: () => keep(allShas) }, "Keep all")],
+      single ? h("span", { class: "sub keys" }, h("kbd", {}, "1"), "–", h("kbd", {}, String(Math.min(vs.length, 9))), " keep · ",
+        h("kbd", {}, "A"), " keep all · ", h("kbd", {}, "→"), " skip") : null),
   );
   return card;
 }
 
-for (const b of $$("#dupe-status button")) {
-  b.addEventListener("click", () => {
-    dupes.status = b.dataset.status;
-    $$("#dupe-status button").forEach(x => x.classList.toggle("on", x === b));
+$$("#dupe-status button").forEach(b => b.addEventListener("click", () => setDupeStatus(b.dataset.status)));
+$$("#dupe-kinds input").forEach(i => i.addEventListener("change", () => { dupes.idx = 0; loadDupes(); }));
+$("#dupe-volume").addEventListener("change", () => { dupes.idx = 0; loadDupes(); });
+$("#dupe-accept-all").addEventListener("click", async () => {
+  const gs = dupes.groups.filter(g => g.status === "pending" && g.suggested);
+  if (!gs.length) return;
+  const fmt = g => (g.versions.find(v => v.sha256 === g.suggested).best.format || "").toUpperCase();
+  const ex = gs.slice(0, 3).map(g => `${g.title} (${fmt(g)})`).join(", ") + (gs.length > 3 ? ` and ${gs.length - 3} more` : "");
+  if (!await confirmBox(`For each book the suggested version is kept and the others are marked to discard: ${ex}.\n\nBooks without a clear favourite stay in “To decide”. You can change any decision later under “Decided”.`,
+    { title: `Accept the suggestion for ${plural(gs.length, "book")}?`, ok: "Accept all" })) return;
+  try {
+    await api("/api/keep", { shas: gs.map(g => g.suggested) });
+    toast(`Decided ${plural(gs.length, "book")}.`);
+    await loadSummary();
+    dupes.idx = 0;
     loadDupes();
-  });
+  } catch (e) { toast(e.message, true); }
+});
+document.addEventListener("keydown", e => {
+  if (VIEW !== "dupes" || dupes.status !== "pending" || dupes.several || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+  const g = dupes.groups[dupes.idx];
+  if (!g || !g._keep) return;
+  if (/^[1-9]$/.test(e.key)) {
+    const v = g.versions[+e.key - 1];
+    if (v) { e.preventDefault(); g._keep([v.sha256]); }
+  } else if (e.key === "a" || e.key === "A") { e.preventDefault(); g._keep(g.versions.map(v => v.sha256)); }
+  else if (e.key === "ArrowRight" || e.key === "s" || e.key === "S") { e.preventDefault(); moveDupe(1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); moveDupe(-1); }
+});
+
+// ------------------------------------------------------------------ home
+
+function meter(frac, cls = "") {
+  const bar = h("i");
+  bar.style.width = `${Math.round(Math.max(0, Math.min(1, frac || 0)) * 100)}%`;
+  return h("div", { class: "meter " + cls }, bar);
 }
-$$("#dupe-kinds input").forEach(i => i.addEventListener("change", loadDupes));
-$("#dupe-volume").addEventListener("change", loadDupes);
+
+function ago(iso) {
+  if (!iso) return "never";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+async function loadHome() {
+  const [s, c] = await Promise.all([loadSummary(), loadCategoryList()]);
+  if (VIEW !== "home") return;
+  const vols = s.volumes, connected = vols.filter(v => v.online).length;
+  const books = s.books, inLib = Math.min(s.in_library, books), categorized = c.books - c.uncategorized;
+  const kpi = (n, label, extra) => h("div", { class: "home-kpi" }, h("b", {}, n), h("span", {}, label), extra);
+  put($("#home-kpis"),
+    kpi(books.toLocaleString(), `${books === 1 ? "book" : "books"} in ${plural(s.files, "file")}`),
+    kpi(vols.length, `${vols.length === 1 ? "drive" : "drives"} · ${connected} connected now`),
+    kpi(c.books ? `${Math.floor(categorized * 100 / c.books)}%` : "—", "categorized", meter(c.books ? categorized / c.books : 0)),
+    kpi(inLib.toLocaleString(), `${inLib === 1 ? "book" : "books"} already in the library folder`, meter(books ? inLib / books : 0, "keep")));
+  const scanned = vols.length > 0;
+  const last = vols.map(v => v.last_scan_at).filter(Boolean).sort().pop();
+  const ident = s.dupe_identical ? ` ${plural(s.dupe_identical, "group")} of identical copies need nothing from you.` : "";
+  const reviewCats = () => { show("categories"); setTimeout(() => $("#review-panel").scrollIntoView({ behavior: "smooth" }), 300); };
+  const steps = [
+    { done: scanned, title: "Scan your drives",
+      text: scanned ? `${plural(vols.length, "drive")} in the catalog, ${connected} connected now. Last scan ${ago(last)}.`
+        : "Scan a folder or a whole disk to start your catalog. Your files are only read.",
+      actions: [[scanned ? "Scan a folder" : "Scan your first folder", () => { show("drives"); $("#scan-folder").focus(); }]] },
+    { done: scanned && !s.dupe_pending, title: "Choose between versions",
+      text: s.dupe_pending ? `${plural(s.dupe_pending, "book")} ${s.dupe_pending === 1 ? "exists" : "exist"} in more than one version (e.g. EPUB and PDF).${ident}`
+        : scanned ? `Nothing to decide.${ident}` : "Books found in more than one version show up here after a scan.",
+      actions: s.dupe_pending ? [[`Review ${plural(s.dupe_pending, "book")}`, () => { setDupeStatusQuiet("pending"); show("dupes"); }]]
+        : scanned ? [["See decisions", () => { setDupeStatusQuiet("decided"); show("dupes"); }]] : [] },
+    { done: scanned && !c.review, title: "Check categories",
+      text: !scanned ? "Categories are suggested from the files, folder names and titles."
+        : [c.review ? `${plural(c.review, "suggestion")} ${c.review === 1 ? "waits" : "wait"} for a yes or no.` : "No suggestion waits for review.",
+          c.uncategorized ? `${plural(c.uncategorized, "book")} ${c.uncategorized === 1 ? "has" : "have"} no category yet.` : "Every book has a category."].join(" "),
+      actions: !scanned ? [] : c.review ? [[`Review ${c.review}`, reviewCats], ["Find more", () => show("categories"), true]]
+        : [["Open categories", () => show("categories")]] },
+    { done: books > 0 && inLib >= books, title: "Copy to your library",
+      text: inLib ? `${plural(books - inLib, "book")} not in the library folder yet.`
+        : "One copy of each book, renamed and in folders, e.g. on your external disk. Originals are never touched.",
+      actions: scanned ? [[inLib ? "Copy the rest" : "Set up the copy", () => show("consolidate")]] : [] },
+  ];
+  const next = steps.findIndex(x => !x.done);
+  put($("#home-steps"), ...steps.map((st, i) => h("div", { class: "step" + (st.done ? " done" : "") + (i === next ? " next" : "") },
+    h("div", { class: "num" }, st.done ? "✓" : String(i + 1)),
+    h("h3", {}, st.title),
+    h("p", {}, st.text),
+    h("div", { class: "row" }, st.actions.map(([label, fn, ghost], j) =>
+      h("button", { class: j === 0 && i === next ? "next-btn" : ghost ? "ghost" : null, onclick: fn }, label))))));
+}
+
+function setDupeStatusQuiet(status) {
+  dupes.status = status;
+  dupes.idx = 0;
+  $$("#dupe-status button").forEach(x => x.classList.toggle("on", x.dataset.status === status));
+}
 
 // ------------------------------------------------------------------ categories view
 
@@ -581,7 +821,7 @@ async function loadCategories() {
   const src = d.by_source;
   put($("#cat-summary"),
     h("div", { class: "kpis" },
-      kpi(d.books, "books"),
+      kpi(d.books, "unique files"),
       kpi(d.books - d.uncategorized, "categorized"),
       kpi(d.uncategorized, "uncategorized", () => showCategoryInLibrary("__none__")),
       kpi(src.manual || 0, "set by you"),
@@ -677,13 +917,13 @@ async function catAction(path, body, msg) {
   try { await api(path, body); toast(msg); CATS = []; loadCategories(); }
   catch (e) { toast(e.message, true); }
 }
-function renameCategory(path) {
-  const name = prompt(`Rename “${path}” to:`, path);
+async function renameCategory(path) {
+  const name = await promptBox("Use / for sub-categories, e.g. Development/Java.", path, { title: `Rename “${path}”`, ok: "Rename" });
   if (name && name.trim() !== path) catAction("/api/categories/rename", { old: path, new: name.trim() }, "Category renamed.");
 }
-function removeCategory(path, books) {
-  const msg = `Remove “${path}”, its sub-categories and their keyword rules?` + (books ? ` ${books} book(s) will become uncategorized.` : "");
-  if (confirm(msg)) catAction("/api/categories/remove", { path }, "Category removed.");
+async function removeCategory(path, books) {
+  const msg = "Its sub-categories and their keyword rules go too." + (books ? ` ${plural(books, "book")} will become uncategorized.` : "");
+  if (await confirmBox(msg, { title: `Remove “${path}”?`, ok: "Remove", danger: true })) catAction("/api/categories/remove", { path }, "Category removed.");
 }
 $("#cat-add").addEventListener("submit", e => {
   e.preventDefault();
@@ -704,7 +944,10 @@ function renderRules() {
     h("td", {}, h("select", { class: "weight w" + r.priority, onchange: e => saveRule(r, { priority: +e.target.value }) },
       [[1, "specific"], [0, "normal"], [-1, "generic"]].map(([v, l]) => h("option", { value: v, selected: v === r.priority }, l)))),
     h("td", {}, h("button", { class: "link", title: "Edit the words that cancel this rule",
-      onclick: () => { const u = prompt(`Words that cancel “${r.keyword}” (comma separated):`, (r.unless || "").replace(/; /g, ", ")); if (u !== null) saveRule(r, { unless: u }); } },
+      onclick: async () => {
+        const u = await promptBox("Separate words with commas. Leave empty for none.", (r.unless || "").replace(/; /g, ", "), { title: `Words that cancel “${r.keyword}”`, ok: "Save" });
+        if (u !== null) saveRule(r, { unless: u });
+      } },
       r.unless ? r.unless.replace(/; /g, ", ") : "add")),
     h("td", { class: "num" }, h("button", { class: "link danger-link", onclick: () => catAction("/api/rules/remove", { id: r.id }, "Rule removed.") }, "remove")))),
     rows.length > 400 ? h("tr", {}, h("td", { colspan: 5, class: "sub" }, `… ${rows.length - 400} more, use the filter`)) : null);
@@ -723,8 +966,9 @@ $("#rule-add").addEventListener("submit", e => {
     "Rule added. Run “Suggest categories” to apply it.");
   $("#rule-keyword").value = ""; $("#rule-unless").value = "";
 });
-$("#rule-reset").addEventListener("click", () => {
-  if (confirm("Replace all keyword rules with the defaults? Your own rules will be removed.")) catAction("/api/rules/reset", {}, "Rules reset.");
+$("#rule-reset").addEventListener("click", async () => {
+  if (await confirmBox("Your own rules will be removed.", { title: "Replace all keyword rules with the defaults?", ok: "Reset rules", danger: true }))
+    catAction("/api/rules/reset", {}, "Rules reset.");
 });
 $("#categorize-btn").addEventListener("click", () => startJob("/api/categorize", { recompute: $("#categorize-recompute").checked }));
 $("#google-key-form").addEventListener("submit", ev => {
@@ -746,13 +990,13 @@ function updateLookupButton() {
 }
 $$("input[name=lookup-scope]").forEach(i => i.addEventListener("change", updateLookupButton));
 $("#lookup-again").addEventListener("change", updateLookupButton);
-function confirmLookup(n) {
-  return n <= 100 || confirm(`Look up ${n} books online? It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`);
+async function confirmLookup(n) {
+  return n <= 100 || await confirmBox(`It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`, { title: `Look up ${n} books online?`, ok: "Look up" });
 }
-$("#lookup-btn").addEventListener("click", () => {
+$("#lookup-btn").addEventListener("click", async () => {
   const n = +($("#lookup-btn").dataset.count || 0);
   if (!n) return toast("Nothing to look up with this choice. Pick “ask again for…” to repeat books already looked up.", true);
-  if (confirmLookup(n)) startJob("/api/lookup", lookupChoice());
+  if (await confirmLookup(n)) startJob("/api/lookup", lookupChoice());
 });
 let LOOKUP_DRAWER = null;  // file id whose drawer reopens when its lookup ends
 async function lookupOne(f) {
@@ -760,12 +1004,12 @@ async function lookupOne(f) {
   await startJob("/api/lookup", { file_ids: [f.id] });
   toast("Looking up this book online…");
 }
-$("#bulk-lookup").addEventListener("click", () => {
+$("#bulk-lookup").addEventListener("click", async () => {
   const ids = [...lib.selected.keys()];
-  if (!ids.length || !confirmLookup(ids.length)) return;
+  if (!ids.length || !await confirmLookup(ids.length)) return;
   lib.selected.clear();
   startJob("/api/lookup", { file_ids: ids });
-  toast(`Looking up ${plural(ids.length, "book")} online; follow the progress in Categories.`);
+  toast(`Looking up ${plural(ids.length, "book")} online; the progress is shown at the top.`);
 });
 
 // ------------------------------------------------------------------ drives & scan
@@ -789,7 +1033,7 @@ async function loadDrives() {
 }
 
 async function renameDrive(v) {
-  const name = prompt(`New name for the drive “${v.name}” (no rescan needed):`, v.name);
+  const name = await promptBox("No rescan is needed.", v.name, { title: `Rename the drive “${v.name}”`, ok: "Rename" });
   if (name === null || name.trim() === v.name) return;
   try {
     const r = await api("/api/volumes/rename", { name: v.name, new_name: name });
@@ -799,9 +1043,9 @@ async function renameDrive(v) {
 }
 
 async function removeDrive(v) {
-  if (!confirm(`Remove the drive “${v.name}” and its ${plural(v.files, "file record")} from the catalog?\n\n` +
-    "Your ebook files are not touched, and a copy of the catalog is saved first. Categories, duplicate choices and lists are kept, " +
-    "and the books come back if you scan the drive again.")) return;
+  if (!await confirmBox("Your ebook files are not touched, and a copy of the catalog is saved first. Categories, duplicate choices and lists are kept, " +
+    "and the books come back if you scan the drive again.",
+    { title: `Remove “${v.name}” and its ${plural(v.files, "file record")} from the catalog?`, ok: "Remove drive", danger: true })) return;
   try {
     const r = await api("/api/volumes/remove", { name: v.name });
     toast(`Removed “${r.name}” (${plural(r.files, "file record")}).`);
@@ -961,7 +1205,7 @@ $("#tpl-preset").addEventListener("change", () => {
 
 $("#preset-save").addEventListener("click", async () => {
   const p = currentPreset();
-  const name = prompt("Name for this preset (templates and style):", p && !p.builtin ? p.name : "");
+  const name = await promptBox("The folder and file name templates and the style are saved together.", p && !p.builtin ? p.name : "", { title: "Save as preset", placeholder: "Preset name", ok: "Save" });
   if (!name || !name.trim()) return;
   try {
     const d = await api("/api/organize/presets", { name, folder: $("#tpl-folder").value, name_template: $("#tpl-name").value, style: getStyle() });
@@ -974,7 +1218,7 @@ $("#preset-save").addEventListener("click", async () => {
 
 $("#preset-delete").addEventListener("click", async () => {
   const p = currentPreset();
-  if (!p || p.builtin || !confirm(`Delete the preset “${p.name}”?`)) return;
+  if (!p || p.builtin || !await confirmBox("Books already in the library keep their names.", { title: `Delete the preset “${p.name}”?`, ok: "Delete", danger: true })) return;
   try {
     renderPresets((await api("/api/organize/presets/delete", { name: p.name })).presets);
     toast("Preset deleted.");
@@ -1091,11 +1335,10 @@ function renderPlan() {
   $("#plan-run").textContent = todo ? `Start copying (${todo})` : "Nothing to do";
 }
 
-$("#plan-run").addEventListener("click", () => {
+$("#plan-run").addEventListener("click", async () => {
   const s = con.plan.summary;
-  const msg = `Copy ${plural(s.copy + s.adopt, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") +
-    ` into ${s.dest}?\n\nYour original files are not touched. You can stop the app at any time and run again to resume.`;
-  if (confirm(msg)) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope });
+  const title = `Copy ${plural(s.copy + s.adopt, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") + "?";
+  if (await confirmBox(`Into ${s.dest}.\n\nYour original files are not touched. You can stop at any time and run again to resume.`, { title, ok: "Start copying" })) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope });
 });
 
 async function loadReport() {
@@ -1126,9 +1369,9 @@ async function loadReport() {
       : x === undoable ? h("button", { class: "danger job-btn", title: "Remove the copies this run made from the library and put renamed books back", onclick: () => undoRun(x) }, "Undo") : ""))));
 }
 
-function undoRun(run) {
-  const msg = `Undo run ${run.id}? The ${run.copied} file(s) it copied into the library are removed (only if unchanged) and books it renamed get their old names back.\n\nFiles outside the library are not touched.`;
-  if (confirm(msg)) startJob("/api/consolidate/undo", { dest: con.report.dest, run_id: run.id });
+async function undoRun(run) {
+  const msg = `The ${plural(run.copied, "file")} it copied into the library are removed (only if unchanged) and books it renamed get their old names back.\n\nFiles outside the library are not touched.`;
+  if (await confirmBox(msg, { title: `Undo run ${run.id}?`, ok: "Undo run", danger: true })) startJob("/api/consolidate/undo", { dest: con.report.dest, run_id: run.id });
 }
 
 $("#report-csv").addEventListener("click", () => {
@@ -1151,6 +1394,7 @@ async function startJob(path, body) {
   try {
     await api(path, body);
     JOB_STARTED_HERE = true;
+    JOB_SEEN = true;
     pollJob();
   } catch (e) { toast(e.message, true); }
 }
@@ -1222,6 +1466,36 @@ function renderJob(st) {
       errors.length ? h("ul", {}, errors.map(e => h("li", {}, e))) : null);
   }
   for (const b of $$(".job-btn")) b.disabled = !!st.running;
+  renderPill(st);
+}
+
+// The pill at the top shows a running job on every page; click it to go to its page.
+const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate" };
+let pillTimer = null;
+let JOB_SEEN = false;  // a job ran while this page was open (old results are not shown at load)
+function renderPill(st) {
+  const pill = $("#jobpill");
+  clearTimeout(pillTimer);
+  pill.onclick = () => show(JOB_VIEW[st.kind] || "home");
+  if (st.running) {
+    JOB_SEEN = true;
+    pill.className = "jobpill";
+    pill.title = "Open the page of this task";
+    put(pill, h("span", { class: "spin" }), h("span", { class: "label" }, jobLines(st)[0]),
+      st.stopping ? h("span", { class: "sub" }, "stopping …")
+        : h("span", { class: "link danger-link", role: "button", tabindex: "0", title: "Stop this task",
+          onclick: e => { e.stopPropagation(); stopJob(); },
+          onkeydown: e => { if (e.key === "Enter") { e.stopPropagation(); e.preventDefault(); stopJob(); } } }, "Stop"));
+    pill.hidden = false;
+  } else if (JOB_SEEN && (st.result || st.error)) {
+    const head = st.error ? (st.stopped ? "Stopped: " : "Failed: ") + st.error : jobLines(st)[0];
+    pill.className = "jobpill done";
+    put(pill, h("span", { class: st.error ? "err" : "ok" }, st.error ? "!" : "✓"), h("span", { class: "label" }, head));
+    pill.hidden = false;
+    pillTimer = setTimeout(() => (pill.hidden = true), 12000);
+  } else {
+    pill.hidden = true;
+  }
 }
 
 async function stopJob() {
@@ -1236,6 +1510,8 @@ async function pollJob() {
   if (st.running) polling = setTimeout(pollJob, 700);
   else if (st.result) {
     await loadSummary();
+    if (VIEW === "home") loadHome();
+    if (VIEW === "dupes" && st.kind === "scan") loadDupes();
     if (!$("#view-drives").hidden) loadDrives();
     if (!$("#view-categories").hidden) loadCategories();
     if ((st.kind === "consolidate" || st.kind === "undo") && JOB_STARTED_HERE && !$("#view-consolidate").hidden) {
@@ -1293,7 +1569,8 @@ $("#browser").addEventListener("close", () => {
 
 window.addEventListener("unhandledrejection", e => toast(e.reason?.message || String(e.reason), true));
 loadSummary().then(() => {
-  show(location.hash.slice(1) || (SUMMARY.files ? "library" : "drives"));
+  show(location.hash.slice(1) || "home");
+  if (!CATINFO) loadCategoryList();  // review count in the sidebar
   api("/api/job").then(st => { if (st.running) pollJob(); });
 });
 
@@ -1302,10 +1579,11 @@ loadSummary().then(() => {
 
 $("#quit").addEventListener("click", async () => {
   const job = await api("/api/job").catch(() => ({}));
-  const msg = job.running
-    ? `${job.label[0].toUpperCase() + job.label.slice(1)} is still running. Stop it and quit Shelfwise?\n\nEverything done so far is kept; run it again later to finish.`
-    : "Stop Shelfwise? Open it again from its shortcut (or `shelfwise ui`) when you need it.";
-  if (!confirm(msg)) return;
+  const ok = job.running
+    ? await confirmBox("Everything done so far is kept; run it again later to finish.",
+      { title: `${job.label[0].toUpperCase() + job.label.slice(1)} is still running. Stop it and quit?`, ok: "Stop and quit", danger: true })
+    : await confirmBox("Open it again from its shortcut (or `shelfwise ui`) when you need it.", { title: "Quit Shelfwise?", ok: "Quit" });
+  if (!ok) return;
   if (job.running) toast(`Stopping ${job.label} …`);
   try {
     await api("/api/quit", { force: !!job.running });
