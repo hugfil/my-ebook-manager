@@ -417,3 +417,25 @@ def test_library_marks_books_already_copied(server, tmp_path):
     assert {f["volume"]: bool(f["in_library"]) for f in all_["items"]} == {"A": True, "B": False}
     assert [f["volume"] for f in call(base, "/api/files?copied=1")[1]["items"]] == ["A"]
     assert [f["volume"] for f in call(base, "/api/files?copied=0")[1]["items"]] == ["B"]
+
+
+def test_book_info_endpoints(server):
+    base, app, _ = server
+    status, files = call(base, "/api/files")
+    fid = files["items"][0]["id"]
+    status, d = call(base, f"/api/files/{fid}")
+    assert d["edited"] is None and d["filename_guess"]["title"]
+    status, _ = call(base, "/api/book/info", {"file_ids": [fid], "title": "Dune Messiah"}, token=app.token)
+    assert status == 200
+    status, d = call(base, f"/api/files/{fid}")
+    assert (d["title"], d["meta_source"], d["edited"]["title"]) == ("Dune Messiah", "manual", "Dune Messiah")
+    ids = [f["id"] for f in files["items"]]
+    status, _ = call(base, "/api/book/info", {"file_ids": ids, "title": "Same"}, token=app.token)
+    assert status == 400  # one title for several books is refused
+    status, r = call(base, "/api/book/info", {"file_ids": ids, "authors": "F. Herbert"}, token=app.token)
+    assert r["changed"] == 2
+    status, r = call(base, "/api/book/use-filename", {"file_ids": ids}, token=app.token)
+    assert r == {"changed": 2, "skipped": 0}
+    status, _ = call(base, "/api/book/reset", {"file_ids": ids}, token=app.token)
+    status, d = call(base, f"/api/files/{fid}")
+    assert (d["title"], d["edited"]) == ("Dune", None)

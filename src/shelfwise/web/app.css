@@ -173,6 +173,10 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .cat-box { padding: 10px 12px; border-radius: 8px; background: var(--bg); margin-bottom: 14px; }
 .cat-box input { flex: 1; min-width: 180px; }
+.info-box { margin: -4px 0 10px; }
+.info-edit { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.info-edit label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
+.info-edit .row { margin: 0; }
 .cat-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; align-items: start; }
 .cat-grid > div { display: flex; flex-direction: column; gap: 16px; }
 .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 8px; }

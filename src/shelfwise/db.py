@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS files (
     pages         INTEGER,
     subjects      TEXT,                      -- '; ' separated genres/keywords from the file
     meta_version  INTEGER NOT NULL DEFAULT 0, -- metadata.META_VERSION used to extract
-    meta_source   TEXT,                      -- 'embedded', 'filename' or NULL
+    meta_source   TEXT,                      -- 'embedded', 'filename', 'mixed', 'manual' or NULL
     meta_error    TEXT,
     first_seen    TEXT NOT NULL,
     last_seen     TEXT NOT NULL,
@@ -116,6 +116,15 @@ CREATE TABLE IF NOT EXISTS online_lookups (
     status        TEXT NOT NULL,             -- 'found' | 'not_found' | 'error'
     data          TEXT,                      -- JSON: subjects, publisher, year, pages, language
     fetched_at    TEXT NOT NULL
+);
+
+-- Title/author typed by the user for a content (by hash). They win over what
+-- the file says and are applied again after every rescan. NULL = not edited.
+CREATE TABLE IF NOT EXISTS book_edits (
+    sha256        TEXT PRIMARY KEY,
+    title         TEXT,
+    authors       TEXT,
+    updated_at    TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS settings (

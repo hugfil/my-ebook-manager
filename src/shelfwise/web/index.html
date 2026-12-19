@@ -52,6 +52,8 @@
         <input id="bulk-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
         <button type="submit">Set category</button>
         <button type="button" class="secondary" id="bulk-lookup" title="Ask Open Library (and Google Books, with a key) again for the selected books">Look up online</button>
+        <button type="button" class="secondary" id="bulk-filename" title="Each selected book takes its title (and author) from its own file name; kept after rescans">Title from file name</button>
+        <button type="button" class="secondary" id="bulk-author" title="Give all selected books the same author; kept after rescans">Set author…</button>
         <button type="button" class="secondary" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic</button>
         <span class="bulk-list">
           <select id="bulk-list" aria-label="List"></select>

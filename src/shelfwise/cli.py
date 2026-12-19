@@ -474,6 +474,34 @@ def cmd_category(args, conn) -> int:
     return 0
 
 
+def cmd_book(args, conn) -> int:
+    from . import bookinfo
+
+    shas = _file_shas(conn, args.file_ids)
+    try:
+        if args.action == "set":
+            fields = {k: getattr(args, k) for k in ("title", "authors") if getattr(args, k) is not None}
+            if not fields:
+                print("error: give --title and/or --authors", file=sys.stderr)
+                return 2
+            if len(shas) > 1 and (fields.get("title") or "").strip():
+                print("error: one title cannot be given to several books (use `book from-filename`)", file=sys.stderr)
+                return 2
+            bookinfo.set_info(conn, shas, **fields)
+            print(f"{len(shas)} book(s) updated. These values now win over the files' own metadata.")
+        elif args.action == "from-filename":
+            r = bookinfo.use_filename(conn, shas)
+            print(f"{r['changed']} book(s) now use their file name"
+                  + (f"; {r['skipped']} skipped (no usable name)." if r["skipped"] else "."))
+        elif args.action == "reset":
+            bookinfo.reset(conn, shas)
+            print(f"{len(shas)} book(s) back to their own metadata.")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_rules(args, conn) -> int:
     try:
         if args.action == "list":
@@ -783,6 +811,18 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="all details of one file")
     s.add_argument("file_id", type=int)
     s.set_defaults(func=cmd_show)
+
+    s = sub.add_parser("book", help="set title/author by hand (kept across rescans), or take them from the file name")
+    bsub = s.add_subparsers(dest="action", required=True)
+    b = bsub.add_parser("set", help='e.g. shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"; "" forgets a value')
+    b.add_argument("file_ids", type=int, nargs="+")
+    b.add_argument("--title")
+    b.add_argument("--authors", help='several authors separated by ";"')
+    b = bsub.add_parser("from-filename", help="use each book's own file name as its title (and author)")
+    b.add_argument("file_ids", type=int, nargs="+")
+    b = bsub.add_parser("reset", help="forget manual title/author: back to the file's metadata")
+    b.add_argument("file_ids", type=int, nargs="+")
+    s.set_defaults(func=cmd_book)
 
     s = sub.add_parser("dupes", help="list groups of possible duplicates")
     s.add_argument("--kind", action="append", choices=KINDS, help="only these match kinds (repeatable)")

@@ -243,9 +243,14 @@ def scan(
             result.missing += 1
             note("missing", rel)
 
-    # Suggest categories for new or changed contents (never overrides manual ones).
+    # Titles and authors set by hand win over what the files say.
+    from .bookinfo import apply_edits
     from .categories import categorize
 
+    if touched:
+        apply_edits(conn, shas=touched)
+
+    # Suggest categories for new or changed contents (never overrides manual ones).
     if touched:
         categorize(conn, shas=touched)
 
