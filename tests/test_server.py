@@ -442,3 +442,45 @@ def test_book_info_endpoints(server):
     status, _ = call(base, "/api/book/reset", {"file_ids": ids}, token=app.token)
     status, d = call(base, f"/api/files/{fid}")
     assert (d["title"], d["edited"]) == ("Dune", None)
+
+
+def test_books_one_row_per_book(server, tmp_path):
+    base, _, dbp = server
+    conn = db.connect(dbp)
+    make_epub(tmp_path / "a" / "emma.epub", title="Emma", authors=["Jane Austen"])
+    scan(conn, tmp_path / "a", name="A")
+    conn.close()
+    _, d = call(base, "/api/books?sort=title")
+    assert d["total"] == 2 and d["files"] == 3
+    dune, emma = d["items"]
+    assert (dune["title"], emma["title"]) == ("Dune", "Emma")
+    assert dune["versions"] == 2 and len(dune["file_ids"]) == 2 and dune["formats"] == ["epub"]
+    assert emma["versions"] == 1 and len(emma["file_ids"]) == 1
+    assert [b["title"] for b in call(base, "/api/books?sort=title&dir=desc")[1]["items"]] == ["Emma", "Dune"]
+    assert [b["title"] for b in call(base, "/api/books?q=emma")[1]["items"]] == ["Emma"]
+
+
+def test_file_detail_lists_the_other_versions(server):
+    base, _, _ = server
+    _, files = call(base, "/api/files?sort=title")
+    _, detail = call(base, f"/api/files/{files['items'][0]['id']}")
+    assert detail["decision"] is None
+    [other] = detail["versions"]
+    assert other["sha256"] != detail["sha256"] and other["format"] == "epub"
+    assert other["files"][0]["volume"] in {"A", "B"}
+
+
+def test_summary_names_the_catalog_file(server):
+    base, _, dbp = server
+    _, s = call(base, "/api/summary")
+    assert s["catalog"].endswith("c.sqlite")
+
+
+def test_books_show_the_kept_version(server):
+    base, app, _ = server
+    [dune] = call(base, "/api/books")[1]["items"]
+    for fid in dune["file_ids"]:
+        sha = call(base, f"/api/files/{fid}")[1]["sha256"]
+        call(base, "/api/keep", {"shas": [sha]}, token=app.token)
+        [book] = call(base, "/api/books")[1]["items"]
+        assert book["id"] == fid and book["versions"] == 2

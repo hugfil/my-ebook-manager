@@ -84,14 +84,19 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 - **Home**: totals and the four steps to put the collection in order (scan,
   choose between versions, check categories, copy to the library), each with
   what is left to do and a button to do it.
-- **Library**: search (press `/` anywhere) by title, author, file name, publisher or ISBN; filter by
-  drive, format and whether the book is already in the library folder (a green
-  ✓ marks books already copied to the library); sort any column; click a book for every detail, its
-  identical copies, and buttons to open the file or show it in its folder.
-  **Edit title & author** fixes a wrong title or author by hand (or with
-  **Use file name**); select several books for **Title from file name** or
-  **Set author…** at once. What you set is kept after rescans and is used
-  everywhere: duplicates, categories, online lookup and consolidation.
+- **Library**: **one row per book**, with its formats and where its files
+  are (switch to **Files** to see every file). Search (press `/` anywhere) by
+  title, author, file name, publisher or ISBN; filter by drive, format and
+  whether the book is already in the library folder (a green ✓ marks books
+  already copied); pick a category (or *To review*, *No category*) in the list
+  on the left; sort any column. Tick books and a bar at the bottom offers **Set
+  category…**, **Add to list**, **Copy to library…** and, under **More**,
+  *Look up online*, *Title from file name*, *Set author…* and *Use automatic
+  category*. Click a book for its details, every file and version
+  of it (which one is kept), and buttons to open it, show it in its folder or
+  add it to a list. **Edit title & author** fixes a wrong title or author by
+  hand (or with **Use file name**). What you set is kept after rescans and is
+  used everywhere: duplicates, categories, online lookup and consolidation.
 - **Duplicates**: one book at a time, its versions side by side, with the
   values that differ highlighted. **Keep this one** (or the keys `1`–`9`) keeps
   a version and marks the others *discard*; **Keep all** keeps every version.
@@ -102,25 +107,33 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   need no decision (one copy goes to the library) and are listed apart under
   *Identical copies*. Decisions are stored in the catalog and can be changed
   under *Decided*. Nothing is moved or deleted.
-- **Categories**: see how many books are categorized, suggest categories,
-  look books up online (optional), and edit the category list and the keyword
-  rules. In the Library, filter by category, tick books and set a category for
-  all of them at once, or change one book's category in its details panel.
-- **Copy to library** (consolidate): choose how files and folders are named (with examples
-  updated as you type), preview what will be copied to the library folder,
-  start copying, and see which files elsewhere could now be deleted. Runs can
-  be undone.
+- **Categories**: the books **to review** first (accept, reject or set another
+  category), the category tree beside them, and one **Find categories** button
+  (tick **Also ask online** to look the books up online right after). In the
+  Library, pick a category on the left, tick books and set a category for all
+  of them at once, or change one book's category in its details panel.
+- **Copy to library** (consolidate), in four steps: **where** (the library
+  folder), **which books** (all, a list, a category, a drive or a Library
+  selection), **names and folders** (start from a preset, pick how folders are
+  made, remove or add parts of the file name, and see the result as a folder
+  tree of your own books; letters, separators and the raw templates are under
+  *Advanced*) and **preview and copy**. **History** shows which files elsewhere
+  could now be deleted and the past runs, which can be undone.
 - **Lists**: reading lists to look at on your phone, also offline. See below.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress,
   **stop** a scan (what was read so far is kept; scanning again finishes it), rescan folders of drives that are connected, and **rename** a drive or
   **remove** it from the catalog (see below).
+- **Settings**: theme, the Google Books key for online lookup, the keyword
+  rules used to suggest categories, your naming presets, and where the catalog
+  file is.
 
 ![Home](docs/screenshots/home.png)
 ![Library](docs/screenshots/library.png)
 ![Duplicates (dark theme)](docs/screenshots/dupes.png)
+![Categories](docs/screenshots/categories.png)
 ![Drives & scan](docs/screenshots/drives.png)
-![Consolidate: names and folders](docs/screenshots/templates.png)
-![Consolidate: preview](docs/screenshots/consolidate.png)
+![Copy to library: names and folders](docs/screenshots/templates.png)
+![Copy to library: preview](docs/screenshots/consolidate.png)
 ![Lists: send to the phone](docs/screenshots/lists.png)
 
 Options: `--port 8765` (default; the next free port is used if busy) and
@@ -261,8 +274,8 @@ is sent to Open Library and, if you set up a key, Google Books. File names,
 folders and files never leave your computer. Answers are cached in the catalog,
 so by default each book is looked up once; books whose lookup
 failed are tried again next time. To ask again (e.g. after adding a Google
-key), choose "ask again for those not found" or "for all of them" in the UI,
-or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
+key), choose "ask again if not found" or "ask again for all" under
+Categories → Options in the UI, or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
 that are empty locally (publisher, year, pages, language); data read from the
 files is never overwritten. Results from a title search are only used when the
 title really matches: every word of the title counts ("Claude Bible" is not
@@ -278,7 +291,7 @@ are kept for later.
 it is only asked when you provide your own free API key: in the
 [Google Cloud console](https://console.cloud.google.com/) create a project,
 enable the *Books API* and create an API key under *Credentials*. Then either
-paste it in the UI (Categories → Look up online → Google Books), run
+paste it in the UI (Settings → Online lookup), run
 `shelfwise google-key YOUR_KEY` (saved in the catalog file; `--clear` removes
 it), or set the `SHELFWISE_GOOGLE_API_KEY` environment variable.
 
