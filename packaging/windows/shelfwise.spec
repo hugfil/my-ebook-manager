@@ -14,7 +14,7 @@ excludes = ["tkinter", "unittest", "pydoc_data", "test", "numpy"]
 
 def analysis(script):
     return Analysis([str(HERE / script)], pathex=[str(SRC)], datas=datas, excludes=excludes,
-                    hiddenimports=["shelfwise.launcher", "shelfwise.cli"])
+                    hiddenimports=["shelfwise.launcher", "shelfwise.cli", "truststore"])
 
 
 app = analysis("app_entry.py")

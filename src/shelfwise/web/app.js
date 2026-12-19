@@ -407,7 +407,8 @@ async function openDrawer(id) {
         f.category ? h("span", { class: "sub" }, ` · ${SOURCE_LABEL[f.category_source]}${f.category_detail ? " (" + f.category_detail + ")" : ""}`) : null),
       f.online_match ? h("div", { class: "sub" }, "Online lookup found: ", onlineMatchText(f.online_match)) : null,
       f.online_status && f.online_status !== "found" ? h("div", { class: "sub" },
-        f.online_status === "not_found" ? "Online lookup: not found." : "Online lookup failed last time.") : null,
+        f.online_status === "not_found" ? "Online lookup: not found."
+          : "Online lookup failed last time" + (f.online_error ? `: ${f.online_error}` : ".")) : null,
       h("div", { class: "row" }, h("button", { type: "button", class: "link", onclick: () => lookupOne(f) },
         f.online_status ? "Look up online again" : "Look up online")),
       f.category_review ? h("div", { class: "row" },
@@ -1201,7 +1202,7 @@ async function pollJob() {
       LOOKUP_DRAWER = null;
       const r = st.result || {};
       if ($("#view-categories").hidden && r.looked_up !== undefined)
-        toast(`Online lookup finished: ${r.found} found, ${r.not_found} not found` + (r.errors ? `, ${r.errors} errors` : "") + ".");
+        toast(`Online lookup finished: ${r.found} found, ${r.not_found} not found` + (r.errors ? `, ${r.errors} errors (last: ${r.last_error})` : "") + ".", !!r.errors && !r.found);
     }
     CATS = [];
   }

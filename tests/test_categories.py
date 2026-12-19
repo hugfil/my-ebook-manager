@@ -239,6 +239,7 @@ def test_lookup_network_errors_are_not_cached(conn, tmp_path):
 
     c = run_lookup(conn, fetch=broken, delay=0)
     assert c["errors"] == 1
+    assert c["last_error"] == "offline"  # the reason is shown, not just a count
     assert run_lookup(conn, fetch=fake_fetch({}, []), delay=0)["total"] == 1  # retried next time
 
 
@@ -251,7 +252,7 @@ def test_http_refusals_mark_the_source_unavailable(monkeypatch):
     from shelfwise import online
 
     def raiser(code):
-        def urlopen(req, timeout=None):
+        def urlopen(req, timeout=None, context=None):
             raise urllib.error.HTTPError(req.full_url, code, "x", {}, None)
         return urlopen
 
@@ -400,3 +401,39 @@ def test_lookup_again_choices(conn, tmp_path):
     import pytest
     with pytest.raises(ValueError):
         candidates(conn, again="bogus")
+
+
+def test_title_variants_drop_extras_online_catalogs_lack():
+    from shelfwise.online import title_variants
+
+    assert title_variants("Dune (Dune Chronicles, Book 1)") == ["Dune (Dune Chronicles, Book 1)", "Dune"]
+    assert title_variants("Dune: Deluxe Edition") == ["Dune: Deluxe Edition", "Dune"]
+    assert title_variants("The Hobbit [retail]") == ["The Hobbit [retail]", "The Hobbit"]
+    assert title_variants("Os Maias - Edição Livros do Brasil") == ["Os Maias - Edição Livros do Brasil", "Os Maias"]
+    assert title_variants("Dune") == ["Dune"]
+
+
+def test_title_search_retries_without_the_extras():
+    calls = []
+    hit = {"docs": [{"title": "Dune", "author_name": ["Frank Herbert"], "subject": ["Science fiction"],
+                     "language": ["eng", "pol"]}]}
+
+    def fetch(url):
+        calls.append(url)
+        return hit if "title=Dune&" in url else {"docs": []}
+
+    _, provider, data = look_up(None, "Dune (Dune Chronicles, Book 1)", "Frank Herbert", fetch)
+    assert provider == "openlibrary" and data["title"] == "Dune"
+    assert len(calls) == 2
+    assert data["language"] is None  # several edition languages: none is trusted
+
+
+def test_https_uses_the_operating_system_certificate_check():
+    import ssl
+
+    from shelfwise import online
+
+    ctx = online.ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    assert type(ctx).__module__.startswith("truststore")

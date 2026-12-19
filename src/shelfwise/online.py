@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sqlite3
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -83,10 +84,32 @@ def set_google_api_key(conn: sqlite3.Connection, key: str | None) -> None:
     set_setting(conn, GOOGLE_KEY_SETTING, key)
 
 
+_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
+def ssl_context() -> ssl.SSLContext:
+    """Check HTTPS certificates with the operating system's own verifier.
+
+    Python's default check only sees the root certificates already on disk. On
+    Windows that list is often incomplete (Windows fetches missing roots only when
+    its own verifier asks), so every request could fail in the installed app.
+    truststore hands the check to Windows/macOS/Linux, like a browser.
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        try:
+            import truststore
+
+            _SSL_CONTEXT = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        except Exception:  # not installed or not supported here: Python's own check
+            _SSL_CONTEXT = ssl.create_default_context()
+    return _SSL_CONTEXT
+
+
 def http_get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         host = urllib.parse.urlparse(url).netloc
@@ -130,13 +153,50 @@ def openlibrary_isbn(isbn: str, fetch: Fetch) -> dict | None:
     }
 
 
+_EDITION_RE = re.compile(
+    r"\b(\d+(st|nd|rd|th)|first|second|third|revised|updated|expanded|deluxe|illustrated|"
+    r"anniversary|special|collector'?s|annotated|unabridged)\s+edition\b|\bedi[cç][aã]o\b.*$",
+    re.I,
+)
+
+
+def title_variants(title: str) -> list[str]:
+    """Ways to search for a title, best first: as it is, then without the extras that
+    online catalogs rarely have ("(Book 1)", "[retail]", "Deluxe Edition"), then only
+    the main title (before ':' or ' - ')."""
+    out: list[str] = []
+
+    def add(t: str) -> None:
+        t = " ".join(t.split()).strip(" -:;,.")
+        if t and t.lower() not in (o.lower() for o in out):
+            out.append(t)
+
+    add(title)
+    clean = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", title)
+    clean = _EDITION_RE.sub(" ", clean)
+    add(clean)
+    add(_main_title(clean))
+    return out
+
+
+def _openlibrary_language(doc: dict) -> str | None:
+    # a work lists the languages of all its editions in no particular order: only
+    # trust it when there is just one
+    langs = doc.get("language") or []
+    return langs[0] if len(langs) == 1 else None
+
+
 def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | None:
-    params = {"title": title, "limit": 5,
-              "fields": "title,author_name,subject,first_publish_year,publisher,number_of_pages_median,language"}
-    if author:
-        params["author"] = author
-    docs = fetch("https://openlibrary.org/search.json?" + urllib.parse.urlencode(params)).get("docs", [])
-    doc = _best_match(title, author, docs, lambda d: d.get("title"), lambda d: d.get("author_name"))
+    fields = "title,author_name,subject,first_publish_year,publisher,number_of_pages_median,language"
+    doc = None
+    for variant in title_variants(title):
+        params = {"title": variant, "limit": 5, "fields": fields}
+        if author:
+            params["author"] = author
+        docs = fetch("https://openlibrary.org/search.json?" + urllib.parse.urlencode(params)).get("docs", [])
+        doc = _best_match(title, author, docs, lambda d: d.get("title"), lambda d: d.get("author_name"))
+        if doc:
+            break
     if not doc:
         return None
     return {
@@ -146,7 +206,7 @@ def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | N
         "publisher": (doc.get("publisher") or [None])[0],
         "year": doc.get("first_publish_year"),
         "pages": doc.get("number_of_pages_median"),
-        "language": (doc.get("language") or [None])[0],
+        "language": _openlibrary_language(doc),
     }
 
 
@@ -302,7 +362,7 @@ def look_up(
         data = ol(lambda: openlibrary_search(title, surname or None, fetch))
         if data and data["subjects"]:
             return query, "openlibrary", data
-        q = f'intitle:"{title}"' + (f" inauthor:{surname}" if surname else "")
+        q = f'intitle:"{title_variants(title)[-1]}"' + (f" inauthor:{surname}" if surname else "")
         g = google(q, title, surname or None)
         if g:
             return query, "googlebooks", _merge(data, g)
@@ -427,6 +487,7 @@ def run_lookup(
         except LookupError_ as exc:
             query, provider, data, status = "", None, {"error": str(exc)}, "error"
             counts["errors"] += 1
+            counts["last_error"] = str(exc)
             errors_in_a_row += 1
         conn.execute(
             "INSERT INTO online_lookups (sha256, query, provider, status, data, fetched_at) VALUES (?, ?, ?, ?, ?, ?) "
@@ -443,9 +504,9 @@ def run_lookup(
             counts["not_found"] += 1
         conn.commit()
         if progress:
-            progress(status, label)
+            progress(status, label + (f" ({data['error']})" if status == "error" else ""))
         if errors_in_a_row >= 5:
-            counts["stopped"] = "5 errors in a row: is the internet connection working?"
+            counts["stopped"] = f"5 errors in a row ({counts['last_error']}): is the internet connection working?"
             break
         if delay and i + 1 < len(rows):
             time.sleep(delay)  # be polite to the free APIs
