@@ -1530,7 +1530,7 @@ function renderPlan() {
   if (s.skipped_undecided) notes.push(["warn", `${plural(s.skipped_undecided, "version")} in undecided duplicate groups ${s.skipped_undecided === 1 ? "is" : "are"} left out.`]);
   else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or tick “Leave out…”.`]);
   if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review (Categories → To review).`]);
-  if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now because ${s.unavailable === 1 ? "its drive is" : "their drives are"} not connected; run again later to add ${s.unavailable === 1 ? "it" : "them"}.`]);
+  if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now: the drive is not connected, or the file was moved or changed since the last scan (the reason is in the Not reachable list). Connect the drive or scan it again, then Refresh.`]);
   if (s.renamed_for_conflict) notes.push(["", `${plural(s.renamed_for_conflict, "name")} got a number because another book or file had the same name.`]);
   if (s.extras) notes.push(["", `${plural(s.extras, "file")} in the library ${s.extras === 1 ? "is" : "are"} no longer wanted (discarded since). ${s.extras === 1 ? "It is" : "They are"} left there.`]);
   put($("#plan-notes"), ...notes.map(([cls, t]) => h("li", { class: cls }, t)));
@@ -1552,7 +1552,7 @@ function renderPlan() {
     h("td", { class: "path sub", title: i.action === "rename" ? i.current : (i.source_path || i.source) }, i.action === "rename" ? i.current : i.source),
     h("td", { class: "path", title: i.target }, i.target),
     h("td", { class: "num" }, size(i.size)),
-    h("td", { class: "sub", title: i.notes.join("; ") }, [
+    h("td", { class: "sub" + (i.action === "unavailable" ? " why" : ""), title: i.notes.join("; ") }, [
       i.undecided ? "undecided duplicate" : null, i.review ? "category to review" : null, ...i.notes].filter(Boolean).join("; ")))));
   if (!rows.length) put($("#plan-list"), h("tr", {}, h("td", { colspan: 5, class: "sub" }, todo ? "Nothing here." : "Nothing to do: the library is up to date.")));
   $("#plan-run").disabled = !todo || !s.enough_space;

@@ -588,6 +588,7 @@ class PlanItem:
     notes: list[str] = field(default_factory=list)
     undecided: bool = False
     review: bool = False
+    why_not: list[str] = field(default_factory=list)  # why no copy can be read now
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in (
@@ -718,16 +719,26 @@ def build_plan(
         base = target_path(folder_tpl, name_tpl, values, style)
         # read from a connected copy outside the library, with the expected size
         source = None
+        why_not: list[str] = []  # why each copy cannot be read, shown when none can
         for r in sorted(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"])):
             p = _abs(mounts, r)
-            if p is None or _under(p, dest_abs):
+            if p is None:
+                why_not.append(f"drive '{r['volume']}' is not connected")
+                continue
+            if _under(p, dest_abs):
                 continue
             try:
-                if p.stat().st_size == r["size"]:
-                    source = (r, p)
-                    break
-            except OSError:
+                size = p.stat().st_size
+            except FileNotFoundError:
+                why_not.append(f"{p} was not found (moved or renamed since the last scan? scan the drive again)")
                 continue
+            except OSError as exc:
+                why_not.append(f"{p} cannot be read: {exc.strerror or exc}")
+                continue
+            if size == r["size"]:
+                source = (r, p)
+                break
+            why_not.append(f"{p} changed since the last scan (size {size} instead of {r['size']}): scan the drive again")
         r = source[0] if source else meta
         item = PlanItem(
             sha256=sha, size=meta["size"], title=values["title"],
@@ -736,6 +747,7 @@ def build_plan(
             source_path=str(source[1]) if source else None,
             undecided=sha in undecided, review=bool(review),
         )
+        item.why_not = why_not
         wanted.append((item, base))
 
     # Names are given out in a stable order; books already in the library at
@@ -796,7 +808,7 @@ def build_plan(
                 item.notes.append("was copied before but is no longer in the library")
         if item.action == "copy" and not item.source_path:
             item.action = "unavailable"
-            item.notes.append("no copy is reachable now: connect its drive")
+            item.notes.extend(item.why_not or ["no copy is reachable now: connect its drive"])
         plan.items.append(item)
     _find_moved_copies(plan, dest_abs, recorded, taken)
     for sha, rec in recorded.items():

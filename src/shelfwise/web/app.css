@@ -528,3 +528,4 @@ details.help.advanced .style-row, details.help.advanced .tpl-form { margin-top: 
 .tree li.dir.root { font-weight: 600; }
 .tree li.dir.root li { font-weight: 400; }
 @media (max-width: 1000px) { .wiz-cols { grid-template-columns: 1fr; } }
+.plan-wrap td.why { white-space: normal; min-width: 320px; color: var(--warn); }
