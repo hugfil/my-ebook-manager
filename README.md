@@ -81,6 +81,10 @@ the installer's shortcut runs).
   drive, format and whether the book is already in the library folder (a green
   ✓ marks books Consolidate has copied); sort any column; click a book for every detail, its
   identical copies, and buttons to open the file or show it in its folder.
+  **Edit title & author** fixes a wrong title or author by hand (or with
+  **Use file name**); select several books for **Title from file name** or
+  **Set author…** at once. What you set is kept after rescans and is used
+  everywhere: duplicates, categories, online lookup and consolidation.
 - **Duplicates**: each group shows its versions side by side, with the fields
   that differ highlighted. Tick the version(s) to keep and press
   **Save choice**; the others are marked *discard*. **Not duplicates** separates
@@ -400,8 +404,19 @@ the files that are identical copies of it.
 | FB2                | `<title-info>` / `<publish-info>`                             |
 | Others             | Filename only                                                  |
 
-When a file has no embedded title/author, the filename is parsed
-(`Author - Title (Year).ext`).
+When a file has no embedded title/author, or they are placeholders or ids
+(`539179712`, `untitled`, `Microsoft Word - x.doc`, author `Unknown`), the file
+name is used instead: `Author - Title (Year).ext` or `Title - Author.ext` (the
+side that reads like a person's name is the author; otherwise the whole name is
+the title). A file named only with an id uses its folder's name.
+
+Titles and authors can also be set by hand; they always win and survive rescans:
+
+```bash
+shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"
+shelfwise book from-filename 12 57     # each book takes its own file name
+shelfwise book reset 12                # back to what the file says
+```
 
 ## Roadmap
 

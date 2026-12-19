@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, db
+from . import __version__, bookinfo, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
@@ -36,7 +36,7 @@ from .scanner import ScanError, scan
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 9
+API_LEVEL = 10
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -233,6 +233,8 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
             "match": match_quality(r["title"], r["authors"], r["online_query"], data),
         }
     d["full_path"] = full_path(r)
+    d["edited"] = bookinfo.edits(conn, [r["sha256"]]).get(r["sha256"])
+    d["filename_guess"] = bookinfo.filename_guess(r["rel_path"])
     d["copies"] = [
         {"id": c["id"], "volume": c["volume"], "rel_path": c["rel_path"]}
         for c in conn.execute(
@@ -741,6 +743,21 @@ class App:
                     raise ApiError(400, str(exc))
         if path.startswith("/api/lists/"):
             return self._lists_post(path, body)
+        if path in ("/api/book/info", "/api/book/use-filename", "/api/book/reset"):
+            if self.job.status().get("running"):
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            with self.connect() as conn:
+                shas = _shas(conn, body)
+                if path.endswith("use-filename"):
+                    return bookinfo.use_filename(conn, shas)
+                if path.endswith("reset"):
+                    return {"changed": bookinfo.reset(conn, shas)}
+                fields = {k: str(body[k] or "") for k in ("title", "authors") if k in body}
+                if not fields:
+                    raise ApiError(400, "give a title or an author")
+                if len(shas) > 1 and "title" in fields and fields["title"].strip():
+                    raise ApiError(400, "one title cannot be given to several books; use their file names instead")
+                return {"changed": bookinfo.set_info(conn, shas, **fields)}
         if path == "/api/share/start":
             return self.start_share(str(body.get("id") or ""))
         if path == "/api/share/stop":

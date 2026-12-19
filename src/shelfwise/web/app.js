@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 9;
+const API_LEVEL = 10;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -210,6 +210,20 @@ $("#bulk-form").addEventListener("submit", e => {
 });
 $("#bulk-auto").addEventListener("click", () => bulk("/api/category/clear", {}, "Back to automatic suggestions."));
 $("#bulk-none").addEventListener("click", () => { lib.selected.clear(); loadLibrary(); });
+$("#bulk-filename").addEventListener("click", async () => {
+  const n = lib.selected.size;
+  if (!confirm(`Use the file name as the title of ${plural(n, "book")}? (and as the author, when the name has one, e.g. “Title - Author”). You can undo it per book in its details.`)) return;
+  try {
+    const r = await api("/api/book/use-filename", { file_ids: [...lib.selected.keys()] });
+    toast(`${plural(r.changed, "book")} now use their file name` + (r.skipped ? `; ${r.skipped} skipped (no usable name).` : "."));
+    lib.selected.clear(); loadLibrary();
+  } catch (e) { toast(e.message, true); }
+});
+$("#bulk-author").addEventListener("click", () => {
+  const a = prompt(`Author for ${plural(lib.selected.size, "book")} (several: separate with ;). Leave empty to forget authors you set before.`);
+  if (a === null) return;
+  bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
+});
 
 const reloadLibrary = () => { lib.offset = 0; loadLibrary(); };
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
@@ -380,6 +394,38 @@ async function openFile(id, reveal) {
   catch (e) { toast(e.message, true); }
 }
 
+const META_LABEL = {
+  embedded: "from inside the file", filename: "guessed from the file name",
+  mixed: "title from the file name, the rest from inside the file", manual: "title/author set by you",
+};
+const META_SHORT = { embedded: "embedded", filename: "from file name", mixed: "partly from file name", manual: "set by you" };
+
+function bookInfoBox(f, refresh) {
+  const title = h("input", { value: f.title || "", placeholder: "Title", "aria-label": "Title" });
+  const authors = h("input", { value: f.authors || "", placeholder: "Authors (several: separate with ;)", "aria-label": "Authors" });
+  const g = f.filename_guess || {};
+  const save = async (path, body, msg) => {
+    try { await api(path, { shas: [f.sha256], ...body }); toast(msg); refresh(); }
+    catch (e) { toast(e.message, true); }
+  };
+  const form = h("form", { class: "info-edit", hidden: true, onsubmit: e => {
+      e.preventDefault();
+      save("/api/book/info", { title: title.value, authors: authors.value }, "Title and author saved. They stay after rescans.");
+    } },
+    h("label", {}, "Title", title), h("label", {}, "Authors", authors),
+    h("div", { class: "row" },
+      h("button", {}, "Save"),
+      g.title ? h("button", { type: "button", class: "secondary", title: "Fill in from the file name; press Save to keep it",
+        onclick: () => { title.value = g.title; if (g.authors) authors.value = g.authors; title.focus(); } }, "Use file name") : null,
+      f.edited ? h("button", { type: "button", class: "secondary", title: "Forget your title and author and use the file's own again",
+        onclick: () => save("/api/book/reset", {}, "Back to the file's own metadata.") }, "Undo my changes") : null,
+      h("button", { type: "button", class: "link", onclick: () => { form.hidden = true; link.hidden = false; } }, "Cancel")),
+    g.title ? h("div", { class: "sub" }, "File name suggests: ", g.title, g.authors ? ` · ${g.authors}` : "") : null);
+  const link = h("button", { type: "button", class: "link", onclick: () => { form.hidden = false; link.hidden = true; title.focus(); } },
+    "Edit title & author");
+  return h("div", { class: "info-box" }, link, form);
+}
+
 async function openDrawer(id) {
   const f = await api("/api/files/" + id);
   const rows = [
@@ -387,7 +433,7 @@ async function openDrawer(id) {
     ["Language", f.language], ["Pages", f.pages], ["Format", f.format], ["Size", size(f.size)],
     ["Subjects", f.subjects], ["Online subjects", (f.online_subjects || []).join("; ")],
     ["Drive", f.volume], ["Path", f.rel_path], ["Full path", f.full_path],
-    ["Metadata", f.meta_source === "embedded" ? "from inside the file" : f.meta_source === "filename" ? "guessed from the file name" : "none found"],
+    ["Metadata", META_LABEL[f.meta_source] || "none found"],
     ["Read error", f.meta_error], ["SHA-256", f.sha256], ["First seen", f.first_seen], ["Last seen", f.last_seen],
     ["Status", f.missing ? "missing on last scan" : null],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");
@@ -398,6 +444,7 @@ async function openDrawer(id) {
   };
   put($("#drawer-body"),
     h("h2", {}, f.title || f.filename),
+    bookInfoBox(f, () => { openDrawer(id); if (!$("#view-library").hidden) loadLibrary(); }),
     h("div", { class: "actions" },
       h("button", { onclick: () => openFile(f.id, false) }, "Open"),
       h("button", { class: "secondary", onclick: () => openFile(f.id, true) }, "Show in folder")),
@@ -436,7 +483,7 @@ const FIELDS = [
   ["Authors", v => v.best.authors], ["Year", v => v.best.year], ["Pages", v => v.best.pages],
   ["Size", v => size(v.best.size)], ["ISBN", v => v.best.isbn], ["Language", v => v.best.language],
   ["Publisher", v => v.best.publisher],
-  ["Metadata", v => v.best.meta_source === "embedded" ? "embedded" : v.best.meta_source === "filename" ? "from file name" : "none"],
+  ["Metadata", v => META_SHORT[v.best.meta_source] || "none"],
 ];
 
 async function loadDupes() {

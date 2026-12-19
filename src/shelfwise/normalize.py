@@ -132,8 +132,64 @@ def book_key(title: str | None, authors: str | None) -> str | None:
 _FILENAME_YEAR_RE = re.compile(r"[\(\[]((?:1[5-9]|20)\d{2})[\)\]]")
 
 
+# Words that appear in titles but not in people's names (lower case).
+_TITLE_WORDS = set("""
+the an of to for in on with from by at how what why your my our this that into
+guide code clean introduction handbook edition ed vol volume part book books learning beginning
+beginners programming testing using art science history complete practical manual
+essentials fundamentals principles mastering advanced basics hacking computer
+penetration security python java data design patterns
+guia livro como para com sobre uma um os no na nos nas pelo pela introducao
+""".split())
+_NAME_PARTICLES = {"de", "da", "do", "dos", "das", "van", "von", "der", "den", "la", "le",
+                   "di", "du", "del", "y", "e", "st", "st.", "jr", "jr.", "sr", "sr."}
+
+
+def _one_name(name: str) -> bool:
+    name = name.strip()
+    if "," in name:  # "Saramago, José"
+        last, _, first = name.partition(",")
+        name = f"{first} {last}"
+    words = name.split()
+    if not 2 <= len(words) <= 5:
+        return False
+    capitals = 0
+    for w in words:
+        low = w.lower()
+        if any(ch.isdigit() for ch in w) or strip_accents(low).strip(".") in _TITLE_WORDS:
+            return False
+        if low in _NAME_PARTICLES:
+            continue
+        if not w[0].isupper():
+            return False
+        capitals += 1
+    return capitals >= 2
+
+
+def _name_signals(text: str) -> int:
+    """How strongly a name-like text reads as names: initials, "Last, First", particles, several people."""
+    words = text.split()
+    return (
+        sum(1 for w in words if re.fullmatch(r"[A-Z]\.(?:[A-Z]\.)*", w))
+        + text.count(",") + len(re.findall(r";|&", text))
+        + sum(1 for w in words if w.lower() in _NAME_PARTICLES)
+    )
+
+
+def looks_like_names(text: str | None) -> bool:
+    """True when the text reads like one or more people's names ("Jane Doe; John Smith")."""
+    parts = re.split(r"\s*(?:;|&|\band\b|\|)\s*", text or "")
+    parts = [p for p in parts if p.strip()]
+    return bool(parts) and all(_one_name(p) for p in parts)
+
+
 def parse_filename(stem: str) -> dict:
-    """Best-effort guess of author/title/year from names like 'Author - Title (2001)'."""
+    """Best-effort guess of author/title/year from a file (or folder) name.
+
+    Understands "Author - Title (2001)" and "Title - Author" (the side that
+    reads like a person's name is the author). When neither side does, as in
+    "Hacking - Guide to Computer Hacking", the whole name is the title.
+    """
     s = stem.replace("_", " ")
     out: dict = {}
     m = _FILENAME_YEAR_RE.search(s)
@@ -143,9 +199,17 @@ def parse_filename(stem: str) -> dict:
     s = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", s)  # drop other bracketed tags
     s = " ".join(s.split()).strip(" -.")
     if " - " in s:
-        left, right = s.split(" - ", 1)
-        out["authors"] = left.strip()
-        out["title"] = right.strip()
+        left, right = (x.strip() for x in s.split(" - ", 1))
+        left_name, right_name = looks_like_names(left), looks_like_names(right)
+        if left_name and right_name:  # both could be names: the more name-like side wins
+            right_name = _name_signals(right) > _name_signals(left)
+            left_name = not right_name
+        if left_name:  # "Author - Title"
+            out["authors"], out["title"] = left, right
+        elif right_name and " - " not in right:  # "Title - Author"
+            out["authors"], out["title"] = right, left
+        else:
+            out["title"] = s
     elif s:
         out["title"] = s
     return out
