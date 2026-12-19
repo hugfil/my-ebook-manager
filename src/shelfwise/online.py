@@ -45,8 +45,8 @@ class LookupError_(Exception):
 class SourceUnavailable(LookupError_):
     """The service answered but refuses us (quota, rate limit, bad key): skip it for this run."""
 
-    def __init__(self, host: str, code: int):
-        super().__init__(f"{host} refused the request (HTTP {code})")
+    def __init__(self, host: str, code: int | None, message: str | None = None):
+        super().__init__(message or f"{host} refused the request (HTTP {code})")
         self.host = host
         self.code = code
 
@@ -120,7 +120,18 @@ def http_get_json(url: str) -> dict:
             raise SourceUnavailable(host, exc.code) from exc
         raise LookupError_(f"HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}") from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise LookupError_(f"{urllib.parse.urlparse(url).netloc}: {getattr(exc, 'reason', exc)}") from exc
+        host = urllib.parse.urlparse(url).netloc
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            # the same will happen for every book: skip this service for the run
+            raise SourceUnavailable(
+                host, None,
+                f"{host}: the certificate that answered is not the site's own, so the connection "
+                "was refused. Something between this computer and the site is answering in its "
+                "place: a block by the internet provider or router, or an antivirus or proxy "
+                f"that inspects HTTPS. Try opening https://{host} in a browser. ({reason})"
+            ) from exc
+        raise LookupError_(f"{host}: {reason}") from exc
 
 
 # ------------------------------------------------------------------ providers
@@ -482,7 +493,9 @@ def run_lookup(
             errors_in_a_row = 0
         except SourceUnavailable:
             # nothing left to ask: leave this book (and the rest) for a later run
-            counts["stopped"] = "; ".join(sources.unavailable.values()) + ". Try again later."
+            counts["stopped"] = "; ".join(sources.unavailable.values()).rstrip(".") + ". " + (
+                "Try again later." if sources.google_key else
+                "Google Books can be used instead: add a Google API key (Categories tab, Look up online, Google Books; or `shelfwise google-key`).")
             break
         except LookupError_ as exc:
             query, provider, data, status = "", None, {"error": str(exc)}, "error"

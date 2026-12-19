@@ -437,3 +437,44 @@ def test_https_uses_the_operating_system_certificate_check():
     assert isinstance(ctx, ssl.SSLContext)
     assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
     assert type(ctx).__module__.startswith("truststore")
+
+
+def test_a_refused_certificate_explains_what_may_be_intercepting(monkeypatch):
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    import pytest
+
+    from shelfwise import online
+
+    def refuse(req, timeout=None, context=None):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("untrusted root"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(online.SourceUnavailable, match="internet provider") as err:
+        online.http_get_json("https://openlibrary.org/search.json?q=x")
+    assert "https://openlibrary.org" in str(err.value)
+
+
+def test_intercepted_open_library_is_skipped_for_google_books(conn, tmp_path):
+    from shelfwise.online import SourceUnavailable
+
+    for name in ("Dune", "Emma"):
+        make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "openlibrary.org" in url:
+            raise SourceUnavailable("openlibrary.org", None, "openlibrary.org: not the site's own certificate")
+        return {"items": [{"volumeInfo": {"title": "Dune", "authors": ["Someone"], "categories": ["Fiction"]}}]}
+
+    c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
+    assert c["found"] == 1 and c["not_found"] == 1 and c["errors"] == 0 and "stopped" not in c
+    assert len([u for u in calls if "openlibrary" in u]) == 1  # asked once, then skipped
+    assert "certificate" in c["skipped"][0]
+
+    c = run_lookup(conn, fetch=fetch, delay=0, google_key="", again="all")
+    assert c["looked_up"] == 0 and "Google API key" in c["stopped"]

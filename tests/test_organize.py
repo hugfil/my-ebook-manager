@@ -315,3 +315,39 @@ def test_long_title_is_shortened_but_author_kept():
     stem = target_path("", "{title} - {author}", v, style).rsplit(".", 1)[0]
     assert stem.endswith("_jose-saramago") and len(stem) <= MAX_STEM
     assert target_path("", "{title} - {author}", book_fields(_row(), None)) == "Dune - Frank Herbert.epub"
+
+
+def test_an_unrecorded_copy_under_an_old_name_is_moved_not_copied_again(conn, lib):
+    """A book copied earlier under another title/category, which the catalog does
+    not know about (e.g. a new catalog), is moved to its new name: one copy only."""
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    sha = _sha(conn, "neuromancer.epub")
+    cats.set_manual(conn, [sha], "Development")
+    dest = lib / "library"
+    run_plan(conn, build_plan(conn, dest))
+    old = dest / "Development/William Gibson - Neuromancer (1984).epub"
+    assert old.exists()
+    conn.execute("DELETE FROM library_copies")  # the catalog forgot the copies
+    conn.commit()
+    cats.set_manual(conn, [sha], "Development/Java")
+    plan = build_plan(conn, dest, only={sha})
+    item = plan.items[0]
+    assert item.action == "adopt" and item.current == "Development/William Gibson - Neuromancer (1984).epub"
+    res = run_plan(conn, plan)
+    assert res["renamed"] == 1 and res["copied"] == 0
+    assert not old.exists()
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*Neuromancer*")) == [
+        "Development/Java/William Gibson - Neuromancer (1984).epub"]
+    assert build_plan(conn, dest, only={sha}).items[0].action == "present"
+
+
+def test_a_different_file_of_the_same_size_is_not_moved(conn, lib):
+    sha = _sha(conn, "neuromancer.epub")
+    dest = lib / "library"
+    dest.mkdir()
+    size = conn.execute("SELECT size FROM files WHERE sha256 = ?", (sha,)).fetchone()[0]
+    (dest / "other.epub").write_bytes(b"x" * size)
+    plan = build_plan(conn, dest, only={sha})
+    assert plan.items[0].action == "adopt"
+    res = run_plan(conn, plan)
+    assert res["copied"] == 1 and (dest / "other.epub").exists()

@@ -53,6 +53,8 @@ SORTS = {
     "path": "f.rel_path COLLATE NOCASE",
 }
 
+MAX_POST_BYTES = 16 * 1024 * 1024  # the UI sends small JSON bodies
+
 
 class ApiError(Exception):
     def __init__(self, status: int, message: str):
@@ -861,13 +863,23 @@ def make_handler(app: App):
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            # read the body first, even of a request that is refused: closing a
+            # connection with unread data makes Windows abort it (WinError 10053)
+            # and the browser never sees the answer
+            raw = self.rfile.read(length) if 0 < length <= MAX_POST_BYTES else b""
+            if length > MAX_POST_BYTES:
+                self.close_connection = True
+                return self._json(413, {"error": "request too large"})
             if not self._host_ok():
                 return self._send(HTTPStatus.FORBIDDEN, b"forbidden host", "text/plain")
             if not secrets.compare_digest(self.headers.get("X-Token", ""), app.token):
                 return self._json(403, {"error": "missing or invalid token; reload the page"})
-            length = int(self.headers.get("Content-Length") or 0)
             try:
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json(400, {"error": "invalid JSON"})
             self._handle(lambda: app.post(urlparse(self.path).path, body))
