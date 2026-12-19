@@ -798,6 +798,7 @@ def build_plan(
             item.action = "unavailable"
             item.notes.append("no copy is reachable now: connect its drive")
         plan.items.append(item)
+    _find_moved_copies(plan, dest_abs, recorded, taken)
     for sha, rec in recorded.items():
         if only is None and sha not in in_plan and (dest_abs / Path(*rec["rel_path"].split("/"))).is_file():
             plan.extras.append(rec["rel_path"])
@@ -805,6 +806,39 @@ def build_plan(
     plan.scope = scope
     plan.items.sort(key=lambda i: i.target.casefold())
     return plan
+
+
+def _find_moved_copies(plan: Plan, dest_abs: Path, recorded: dict, taken: dict) -> None:
+    """A book to copy may already be in the library under another name: copied
+    earlier with another title or category, when the catalog did not record it
+    (e.g. a new catalog). A file there that the catalog does not know, with the
+    same size, is checked at run time and moved to the new name if identical,
+    instead of leaving two copies."""
+    todo = [i for i in plan.items if i.action == "copy" and i.sha256 not in recorded]
+    if not todo or not dest_abs.is_dir():
+        return
+    known = {rec["rel_path"].casefold() for rec in recorded.values()} | set(taken)
+    by_size: dict[int, list[str]] = defaultdict(list)
+    for root, dirs, files in os.walk(dest_abs):
+        if Path(root) == dest_abs:
+            dirs[:] = [d for d in dirs if d != META_DIR]
+        for name in files:
+            if name.endswith(".part") or ".renaming-" in name:
+                continue
+            p = Path(root) / name
+            rel = p.relative_to(dest_abs).as_posix()
+            if rel.casefold() in known:
+                continue
+            try:
+                by_size[p.stat().st_size].append(rel)
+            except OSError:
+                continue
+    for item in todo:
+        candidates = by_size.get(item.size)
+        if candidates:
+            item.action, item.current = "adopt", candidates.pop(0)
+            item.notes.append(f"a file of the same size is already in the library ({item.current}): "
+                              "it is checked and moved here if identical")
 
 
 # ------------------------------------------------------------------ run
@@ -931,7 +965,21 @@ def run_plan(
             progress("unavailable", item.title)
             continue
         try:
-            if item.action == "adopt":
+            if item.action == "adopt" and item.current:
+                # the same book under an older name: move it, or copy if it differs
+                cur = abs_(item.current)
+                if (cur.is_file() and not abs_(item.target).exists()
+                        and _hash_file(cur) == item.sha256):
+                    abs_(item.target).parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(cur, abs_(item.target))
+                    _remove_empty_dirs(cur.parent, dest)
+                    _record(conn, lib, run_id, "rename", item, item.current)
+                    counts["renamed"] += 1
+                    progress("renamed", item.target)
+                    continue
+                if not item.source_path:
+                    raise OrganizeError("no copy is reachable now: connect its drive")
+            elif item.action == "adopt":
                 if _hash_file(abs_(item.target)) == item.sha256:
                     _record(conn, lib, run_id, "adopt", item, None)
                     counts["adopted"] += 1
