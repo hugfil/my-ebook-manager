@@ -543,6 +543,19 @@ def _share_handler(share: ShareServer):
         def do_HEAD(self):
             self._send(405, b"")
 
-        do_POST = do_PUT = do_DELETE = do_HEAD
+        def do_POST(self):
+            # read a small body before refusing: closing a connection with unread
+            # data makes Windows abort it (WinError 10053) instead of answering
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if 0 < length <= 64 * 1024:
+                self.rfile.read(length)
+            else:
+                self.close_connection = True
+            self._send(405, b"")
+
+        do_PUT = do_DELETE = do_POST
 
     return Handler

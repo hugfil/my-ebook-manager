@@ -18,6 +18,7 @@
     <symbol id="i-categories" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></symbol>
     <symbol id="i-consolidate" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></symbol>
     <symbol id="i-drives" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13M7 16.5h.01"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-quit" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
   </svg>
 
@@ -36,10 +37,11 @@
       <div class="nav-group">Organize</div>
       <button class="tab" data-view="consolidate"><svg><use href="#i-consolidate"/></svg>Copy to library</button>
       <button class="tab" data-view="drives"><svg><use href="#i-drives"/></svg>Drives &amp; scan</button>
+      <button class="tab" data-view="settings"><svg><use href="#i-settings"/></svg>Settings</button>
     </nav>
     <div class="side-foot">
       <div class="stats" id="stats"></div>
-      <div class="segmented theme" id="theme" role="radiogroup" aria-label="Theme">
+      <div class="segmented theme theme-pick" id="theme" role="radiogroup" aria-label="Theme">
         <button type="button" data-theme="auto" title="Follow the Windows setting">Auto</button>
         <button type="button" data-theme="light">Light</button>
         <button type="button" data-theme="dark">Dark</button>
@@ -75,28 +77,39 @@
       <section class="view" id="view-library" hidden>
         <div class="toolbar">
           <input type="search" id="lib-q" placeholder="Search title, author, ISBN, file name…  ( / )" autocomplete="off">
-          <select id="lib-volume"><option value="">All drives</option></select>
-          <select id="lib-category"><option value="">All categories</option></select>
-          <select id="lib-format"><option value="">All formats</option></select>
-          <select id="lib-copied" title="Books already copied to a library folder by Copy to library">
+          <select id="lib-volume" class="chip-select" aria-label="Drive"><option value="">All drives</option></select>
+          <select id="lib-format" class="chip-select" aria-label="Format"><option value="">All formats</option></select>
+          <select id="lib-copied" class="chip-select" aria-label="In the library" title="Books already copied to a library folder by Copy to library">
             <option value="">In library or not</option>
             <option value="1">Already in library</option>
             <option value="0">Not in library yet</option>
           </select>
-          <label class="check"><input type="checkbox" id="lib-missing"> Missing only</label>
-          <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters above into a list">Save as list…</button>
+          <label class="check chip-check"><input type="checkbox" id="lib-missing"> Missing only</label>
+          <div class="segmented push" id="lib-mode" role="radiogroup" aria-label="Show">
+            <button type="button" data-mode="books" class="on" title="One row per book: its versions (EPUB, PDF…) together">Books</button>
+            <button type="button" data-mode="files" title="One row per file">Files</button>
+          </div>
+          <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters into a list">Save as list…</button>
         </div>
-        <div id="bulk" hidden>
-        <form class="bulk" id="bulk-form">
+        <input type="hidden" id="lib-category" value="">
+        <div class="lib-layout">
+          <nav class="facets" id="lib-facets" aria-label="Categories"></nav>
+          <div class="lib-main">
+            <div class="table-wrap">
+              <table class="grid" id="lib-table"><thead></thead><tbody></tbody></table>
+            </div>
+            <div class="pager" id="lib-pager"></div>
+          </div>
+        </div>
+        <div class="actionbar" id="bulk" hidden>
           <b id="bulk-count"></b>
-          <input id="bulk-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
-          <button type="submit">Set category</button>
+          <button type="button" id="bulk-setcat">Set category…</button>
           <span class="bulk-list">
             <select id="bulk-list" aria-label="List"></select>
             <button type="button" class="secondary" id="bulk-list-add" title="Add the selected books to a reading list (nothing in the catalog changes)">Add to list</button>
           </span>
           <button type="button" class="secondary" id="bulk-consolidate" title="Copy only the selected books to the library folder">Copy to library…</button>
-          <details class="more">
+          <details class="more up">
             <summary class="button secondary">More</summary>
             <div class="menu">
               <button type="button" id="bulk-lookup" title="Ask Open Library (and Google Books, with a key) again for the selected books">Look up online</button>
@@ -105,26 +118,8 @@
               <button type="button" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic category</button>
             </div>
           </details>
-          <button type="button" class="link" id="bulk-none">Clear selection</button>
-        </form>
+          <button type="button" class="close-sel" id="bulk-none" title="Clear the selection" aria-label="Clear the selection">×</button>
         </div>
-        <div class="table-wrap">
-          <table class="grid" id="lib-table">
-            <thead><tr>
-              <th class="pick"><input type="checkbox" id="lib-all" aria-label="Select all on this page"></th>
-              <th data-sort="title" class="c-title">Title</th>
-              <th data-sort="authors" class="c-authors">Authors</th>
-              <th data-sort="category" class="c-category">Category</th>
-              <th data-sort="year" class="num c-year">Year</th>
-              <th data-sort="format" class="c-format">Format</th>
-              <th data-sort="size" class="num c-size">Size</th>
-              <th data-sort="volume" class="c-drive">Drive</th>
-              <th class="num c-copies" title="Identical copies in the catalog">Copies</th>
-            </tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="pager" id="lib-pager"></div>
       </section>
 
       <!-- Duplicates -->
@@ -159,51 +154,52 @@
 
       <!-- Categories -->
       <section class="view" id="view-categories" hidden>
-        <div class="cat-grid">
-          <div>
-            <div class="panel">
-              <h2>Overview</h2>
-              <div id="cat-summary"></div>
-              <h2>Suggest categories</h2>
-              <p class="hint">Uses only what is on this computer. Categories you set yourself are never changed.</p>
-              <div class="row">
-                <button id="categorize-btn" class="job-btn">Suggest categories</button>
-                <label class="check"><input type="checkbox" id="categorize-recompute"> Recalculate existing automatic categories</label>
+        <div class="panel find-panel">
+          <div id="cat-summary"></div>
+          <div class="find-row">
+            <button id="find-btn" class="job-btn">Find categories</button>
+            <label class="check"><input type="checkbox" id="find-online"> Also ask online <span class="sub" id="find-online-count"></span></label>
+            <details class="more find-options">
+              <summary class="button secondary">Options</summary>
+              <div class="menu menu-body">
+                <label class="check"><input type="checkbox" id="categorize-recompute"> Recalculate automatic categories (after changing the rules)</label>
+                <p class="menu-h">Online, ask about</p>
+                <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> Uncategorized, weak or to review</label>
+                <label class="check"><input type="radio" name="lookup-scope" value="all"> All books</label>
+                <label class="row lookup-again">Already looked up:
+                  <select id="lookup-again">
+                    <option value="none">skip them</option>
+                    <option value="not_found">ask again if not found</option>
+                    <option value="all">ask again for all</option>
+                  </select>
+                </label>
+                <p class="sub" id="lookup-done"></p>
               </div>
-              <details class="help">
-                <summary>How this works</summary>
-                <p>Suggestions come from the subjects stored inside the files, folder names and keywords in titles (see the keyword rules below). A guess that is not certain waits in “To review” instead of being applied silently.</p>
-              </details>
-            </div>
-            <div class="panel">
-              <h2>Look up online</h2>
-              <p class="hint">Asks Open Library (and Google Books, with your key) for subjects and missing details. Only the ISBN, or the title and author, is sent.</p>
-              <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> Uncategorized, weakly categorized or to review</label>
-              <label class="check"><input type="radio" name="lookup-scope" value="all"> All books</label>
-              <label class="row lookup-again">Books already looked up:
-                <select id="lookup-again">
-                  <option value="none">skip them (only new books)</option>
-                  <option value="not_found">ask again for those not found</option>
-                  <option value="all">ask again for all of them</option>
-                </select>
-              </label>
-              <div class="row"><button id="lookup-btn" class="job-btn">Look up online</button> <span class="sub" id="lookup-done"></span></div>
-              <details class="help">
-                <summary>How this works</summary>
-                <p>Each book's subjects suggest a category, and empty fields (publisher, year, pages, language) are filled in. File names, folders and files never leave this computer. Answers are kept in the catalog, so by default only new books are asked; choose above to ask again.</p>
-                <p>To look up only some books (e.g. after adding a Google key), select them in the Library and use More → Look up online, or open a book.</p>
-              </details>
-              <details id="google-key" class="google-key">
-                <summary id="google-key-state">Google Books: off</summary>
-                <p class="hint">Optional. Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
-                <form id="google-key-form" class="row">
-                  <input id="google-key-input" type="password" placeholder="Google API key" autocomplete="off">
-                  <button type="submit" class="secondary">Save key</button>
-                  <button type="button" id="google-key-clear" class="link danger-link" hidden>Remove key</button>
-                </form>
-              </details>
-            </div>
-            <div class="job-status scan-status" data-kinds="categorize,lookup" hidden></div>
+            </details>
+          </div>
+          <details class="help">
+            <summary>How this works</summary>
+            <p>Categories come from the subjects stored inside the files, folder names and keywords in titles (the keyword rules are in <a href="#settings" class="go-settings">Settings</a>). Categories you set yourself are never changed. A guess that is not certain waits in “To review” instead of being applied silently.</p>
+            <p><b>Also ask online</b> sends only the ISBN, or the title and author, to Open Library and Google Books (with your key, in Settings) for subjects and empty fields such as year and publisher. Answers are kept, so by default only new books are asked. To ask about some books only, select them in the Library and use More → Look up online.</p>
+          </details>
+          <div class="job-status scan-status" data-kinds="categorize,lookup" hidden></div>
+        </div>
+        <div class="cat-grid">
+          <div class="panel" id="review-panel">
+            <h2>To review <span class="sub" id="review-count"></span></h2>
+            <p class="hint"><b>Accept</b> keeps the category, <b>Reject</b> never suggests it again for that book.</p>
+            <details class="help">
+              <summary>How this works</summary>
+              <p>Guesses are not applied silently: a generic word (e.g. “bible”, “handbook”), an ordinary keyword in the title, or an online match without an author to confirm it waits here. Accepted categories become yours. After a Reject the next best guess, if any, takes its place. To choose another category, tick the books and type it below, or open the book.</p>
+            </details>
+            <form id="review-bulk" class="row">
+              <label class="check"><input type="checkbox" id="review-all"> Select all</label>
+              <button type="button" id="review-accept">Accept selected</button>
+              <button type="button" class="secondary" id="review-reject">Reject selected</button>
+              <input id="review-category" list="category-names" placeholder="Category for the selected books" autocomplete="off">
+              <button type="submit" class="secondary">Set</button>
+            </form>
+            <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th></th><th>Book</th><th>Suggested category</th><th>Why</th><th>Online match</th><th></th></tr></thead><tbody id="review-list"></tbody></table></div>
           </div>
           <div class="panel">
             <h2>Categories</h2>
@@ -214,39 +210,60 @@
             <ul class="cat-tree" id="cat-tree"></ul>
           </div>
         </div>
-        <div class="panel" id="review-panel">
-          <h2>To review <span class="sub" id="review-count"></span></h2>
-          <p class="hint"><b>Accept</b> keeps the category, <b>Reject</b> never suggests it again for that book.</p>
-          <details class="help">
-            <summary>How this works</summary>
-            <p>Guesses are not applied silently: a generic word (e.g. “bible”, “handbook”), an ordinary keyword in the title, or an online match without an author to confirm it waits here. Accepted categories become yours. After a Reject the next best guess, if any, takes its place. To choose another category, tick the books and type it below, or open the book.</p>
-          </details>
-          <form id="review-bulk" class="row">
-            <label class="check"><input type="checkbox" id="review-all"> Select all</label>
-            <button type="button" id="review-accept">Accept selected</button>
-            <button type="button" class="secondary" id="review-reject">Reject selected</button>
-            <input id="review-category" list="category-names" placeholder="Category for the selected books" autocomplete="off">
-            <button type="submit" class="secondary">Set</button>
-          </form>
-          <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th></th><th>Book</th><th>Suggested category</th><th>Why</th><th>Online match</th><th></th></tr></thead><tbody id="review-list"></tbody></table></div>
-        </div>
-        <div class="panel">
-          <h2>Keyword rules <span class="sub" id="rule-count"></span></h2>
-          <p class="hint">A keyword in a book's subjects, folder names or title suggests its category.</p>
-          <details class="help">
-            <summary>How this works</summary>
-            <p>A <b>specific</b> keyword beats a normal one, which beats a <b>generic</b> one (so “The Claude Bible” goes to AI, not Religion); then the deepest category wins. <b>Unless</b> lists words that cancel the rule (e.g. “claude” unless “monet”). Generic keywords and ordinary title keywords only suggest a category to review.</p>
-          </details>
-          <form id="rule-add" class="row">
-            <input id="rule-keyword" placeholder="Keyword, e.g. spring boot" autocomplete="off">
-            <input id="rule-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
-            <select id="rule-weight" title="Weight"><option value="1">specific</option><option value="0" selected>normal</option><option value="-1">generic</option></select>
-            <input id="rule-unless" placeholder="Unless (optional), e.g. monet, debussy" autocomplete="off">
-            <button type="submit" class="secondary">Add rule</button>
-            <input id="rule-filter" type="search" placeholder="Filter rules" autocomplete="off">
-            <button type="button" class="link danger-link" id="rule-reset">Reset to defaults</button>
-          </form>
-          <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
+      </section>
+
+      <!-- Settings -->
+      <section class="view" id="view-settings" hidden>
+        <div class="settings">
+          <div class="panel">
+            <h2>Appearance</h2>
+            <div class="segmented theme theme-pick" role="radiogroup" aria-label="Theme">
+              <button type="button" data-theme="auto">Auto (follow Windows)</button>
+              <button type="button" data-theme="light">Light</button>
+              <button type="button" data-theme="dark">Dark</button>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Online lookup</h2>
+            <p class="hint">Open Library is always asked. Google Books is asked only with your own free API key.</p>
+            <div id="google-key" class="google-key">
+              <p><b id="google-key-state">Google Books: off</b></p>
+              <p class="hint">Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
+              <form id="google-key-form" class="row">
+                <input id="google-key-input" type="password" placeholder="Google API key" autocomplete="off">
+                <button type="submit" class="secondary">Save key</button>
+                <button type="button" id="google-key-clear" class="link danger-link" hidden>Remove key</button>
+              </form>
+            </div>
+          </div>
+          <div class="panel" id="rules-panel">
+            <h2>Keyword rules <span class="sub" id="rule-count"></span></h2>
+            <p class="hint">A keyword in a book's subjects, folder names or title suggests its category.</p>
+            <details class="help">
+              <summary>How this works</summary>
+              <p>A <b>specific</b> keyword beats a normal one, which beats a <b>generic</b> one (so “The Claude Bible” goes to AI, not Religion); then the deepest category wins. <b>Unless</b> lists words that cancel the rule (e.g. “claude” unless “monet”). Generic keywords and ordinary title keywords only suggest a category to review.</p>
+            </details>
+            <form id="rule-add" class="row">
+              <input id="rule-keyword" placeholder="Keyword, e.g. spring boot" autocomplete="off">
+              <input id="rule-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
+              <select id="rule-weight" title="Weight"><option value="1">specific</option><option value="0" selected>normal</option><option value="-1">generic</option></select>
+              <input id="rule-unless" placeholder="Unless (optional), e.g. monet, debussy" autocomplete="off">
+              <button type="submit" class="secondary">Add rule</button>
+              <input id="rule-filter" type="search" placeholder="Filter rules" autocomplete="off">
+              <button type="button" class="link danger-link" id="rule-reset">Reset to defaults</button>
+            </form>
+            <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
+          </div>
+          <div class="panel">
+            <h2>Naming presets</h2>
+            <p class="hint">Presets you saved in Copy to library. The built-in ones cannot be removed.</p>
+            <ul class="preset-list" id="preset-list"></ul>
+          </div>
+          <div class="panel">
+            <h2>Catalog</h2>
+            <dl class="meta" id="catalog-info"></dl>
+            <p class="hint">Everything Shelfwise knows is in this file. Your ebook files are only read; a backup of the catalog is made before each upgrade.</p>
+          </div>
         </div>
       </section>
 
@@ -300,109 +317,145 @@
 
       <!-- Copy to library (consolidate) -->
       <section class="view" id="view-consolidate" hidden>
-        <p class="hint">Copies <b>one copy of every book</b> (or a part: a list, a category, a drive or a selection) into a library folder, renamed and organized. Your original files are <b>never</b> moved, renamed or deleted.</p>
-        <details class="help">
-          <summary>How this works</summary>
-          <p>Versions you marked to <b>discard</b> in Duplicates are left out. Every copy is checked against the catalog (SHA-256). At the end you get a list of what could be deleted elsewhere, and every run can be undone.</p>
-        </details>
-        <div class="panel">
-          <h2>Names and folders</h2>
-          <div class="preset-row">
-            <label>Preset
-              <select id="tpl-preset"></select>
-            </label>
-            <button type="button" class="secondary" id="preset-save">Save as preset…</button>
-            <button type="button" class="link danger-link" id="preset-delete" hidden>Delete preset</button>
-          </div>
-          <form id="tpl-form" class="tpl-form">
-            <label>Folders
-              <input id="tpl-folder" autocomplete="off" spellcheck="false" placeholder="empty: everything in the library folder">
-            </label>
-            <label title="The extension (.epub, .pdf…) is added">File name
-              <input id="tpl-name" autocomplete="off" spellcheck="false" required>
-            </label>
-            <div class="tpl-actions">
-              <button type="submit" class="secondary">Save</button>
-              <button type="button" class="link" id="tpl-reset">Defaults</button>
-            </div>
-          </form>
-          <div class="chips field-chips" id="tpl-fields"></div>
-          <details class="help style-help">
-            <summary>Letters, spaces and separators</summary>
-            <div class="style-row" id="tpl-style">
-              <label>Letters
-                <select id="st-case">
-                  <option value="as-is">As written</option>
-                  <option value="lower">lowercase</option>
-                  <option value="upper">UPPERCASE</option>
-                </select>
-              </label>
-              <label title="What replaces spaces, e.g. Rui Sousa -> Rui-Sousa">Spaces
-                <span class="row">
-                  <select id="st-spaces">
-                    <option value=" ">Keep spaces</option>
-                    <option value="-">- (dash)</option>
-                    <option value="_">_ (underscore)</option>
-                    <option value=".">. (dot)</option>
-                    <option value="">Remove</option>
-                    <option value="other">Other…</option>
-                  </select>
-                  <input id="st-spaces-other" class="char" maxlength="3" hidden aria-label="Character for spaces">
-                </span>
-              </label>
-              <label title="Replaces the text between fields when it is only spaces and punctuation, such as ' - ' or ', '">Between parts
-                <span class="row">
-                  <select id="st-sep">
-                    <option value="keep">As in the template</option>
-                    <option value="_">_ (underscore)</option>
-                    <option value="-">- (dash)</option>
-                    <option value=".">. (dot)</option>
-                    <option value=" - ">" - "</option>
-                    <option value="other">Other…</option>
-                  </select>
-                  <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
-                </span>
-              </label>
-              <label class="check"><input type="checkbox" id="st-accents"> Remove accents (ç → c)</label>
-              <label class="check"><input type="checkbox" id="st-folders"> Folders too</label>
-            </div>
-          </details>
-          <details class="help">
-            <summary>How templates work</summary>
-            <p>Click a field to insert it. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. In folders, each level of the category becomes a folder (<code>Literature/Science Fiction</code>). Characters Windows does not accept are removed, a colon becomes “ - ”, and books that would get the same name are numbered “(2)”. A name longer than 120 characters loses words from the end of the <b>title</b>, so the author and the other parts are always kept.</p>
-            <p>The style options reshape the result, e.g. “Rui Sousa - O Livro” becomes “rui-sousa_o-livro” with lowercase, spaces as “-”, “_” between parts and no accents. Save the templates and style together as a preset to reuse them.</p>
-          </details>
-          <div id="tpl-error" class="tpl-error" hidden></div>
-          <p class="sub examples-head" id="tpl-examples-head">Examples</p>
-          <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
+        <div class="wiz-head">
+          <ol class="wiz-steps" id="wiz-steps">
+            <li><button type="button" data-step="1"><b>1</b> Where</button></li>
+            <li><button type="button" data-step="2"><b>2</b> Which books</button></li>
+            <li><button type="button" data-step="3"><b>3</b> Names and folders</button></li>
+            <li><button type="button" data-step="4"><b>4</b> Preview and copy</button></li>
+          </ol>
+          <button type="button" class="secondary" id="wiz-history" hidden>History</button>
+        </div>
+        <p class="hint">Copies <b>one copy of every book</b> (or a part) into a library folder, renamed and organized. Your original files are <b>never</b> moved, renamed or deleted, and every run can be undone.</p>
+
+        <div class="panel wiz-step" data-step="1">
+          <h2>Where is your library?</h2>
+          <label class="wiz-field">Library folder
+            <span class="row">
+              <input id="plan-dest" placeholder="e.g. F:\Library" autocomplete="off">
+              <button type="button" id="plan-browse" class="secondary">Browse…</button>
+            </span>
+          </label>
+          <p class="hint">A new, empty folder is best, for example on an external disk. Choose a folder you used before to add the books that are missing there.</p>
+          <div class="wiz-nav"><span></span><button type="button" class="wiz-next">Next</button></div>
         </div>
 
-        <div class="panel">
-          <h2>Copy to the library</h2>
-          <form id="plan-form" class="scan-form plan-form">
-            <label>Library folder
-              <span class="row">
-                <input id="plan-dest" required placeholder="e.g. F:\Ebooks" autocomplete="off">
-                <button type="button" id="plan-browse" class="secondary">Browse…</button>
-              </span>
-            </label>
-            <label>Books to copy
-              <select id="plan-scope"><option value="all">All books</option></select>
-            </label>
-            <label class="check"><input type="checkbox" id="plan-skip"> Leave out books in duplicate groups I have not decided</label>
-            <button type="submit" id="plan-btn" class="job-btn">Preview</button>
-          </form>
+        <div class="panel wiz-step" data-step="2" hidden>
+          <h2>Which books?</h2>
+          <label class="wiz-field">Books to copy
+            <select id="plan-scope"><option value="all">All books</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="plan-skip"> Leave out books in duplicate groups I have not decided</label>
+          <p class="hint">Versions you marked to <b>discard</b> in Duplicates are always left out. To copy a hand-picked set, tick books in the Library and use <b>Copy to library…</b>.</p>
+          <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next">Next</button></div>
+        </div>
+
+        <div class="panel wiz-step" data-step="3" hidden>
+          <h2>Names and folders</h2>
+          <div class="wiz-cols">
+            <div>
+              <p class="wiz-label">Start from</p>
+              <div class="preset-cards" id="preset-cards"></div>
+              <p class="wiz-label">Folders</p>
+              <div class="segmented folder-pick" id="folder-pick">
+                <button type="button" data-folder="{category}">Category</button>
+                <button type="button" data-folder="{category_top}">Top category</button>
+                <button type="button" data-folder="{author_sort}">Author</button>
+                <button type="button" data-folder="{category}/{author_sort}">Category, then author</button>
+                <button type="button" data-folder="">None</button>
+              </div>
+              <p class="wiz-label">File name <span class="sub">click a part to remove it</span></p>
+              <div class="pieces" id="name-pieces"></div>
+              <details class="help advanced">
+                <summary>Advanced: letters, separators, templates and presets</summary>
+                <div class="style-row" id="tpl-style">
+                  <label>Letters
+                    <select id="st-case">
+                      <option value="as-is">As written</option>
+                      <option value="lower">lowercase</option>
+                      <option value="upper">UPPERCASE</option>
+                    </select>
+                  </label>
+                  <label title="What replaces spaces, e.g. Rui Sousa -> Rui-Sousa">Spaces
+                    <span class="row">
+                      <select id="st-spaces">
+                        <option value=" ">Keep spaces</option>
+                        <option value="-">- (dash)</option>
+                        <option value="_">_ (underscore)</option>
+                        <option value=".">. (dot)</option>
+                        <option value="">Remove</option>
+                        <option value="other">Other…</option>
+                      </select>
+                      <input id="st-spaces-other" class="char" maxlength="3" hidden aria-label="Character for spaces">
+                    </span>
+                  </label>
+                  <label title="Replaces the text between fields when it is only spaces and punctuation, such as ' - ' or ', '">Between parts
+                    <span class="row">
+                      <select id="st-sep">
+                        <option value="keep">As in the template</option>
+                        <option value="_">_ (underscore)</option>
+                        <option value="-">- (dash)</option>
+                        <option value=".">. (dot)</option>
+                        <option value=" - ">" - "</option>
+                        <option value="other">Other…</option>
+                      </select>
+                      <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
+                    </span>
+                  </label>
+                  <label class="check"><input type="checkbox" id="st-accents"> Remove accents (ç → c)</label>
+                  <label class="check"><input type="checkbox" id="st-folders"> Folders too</label>
+                </div>
+                <form id="tpl-form" class="tpl-form">
+                  <label>Folder template
+                    <input id="tpl-folder" autocomplete="off" spellcheck="false" placeholder="empty: everything in the library folder">
+                  </label>
+                  <label title="The extension (.epub, .pdf…) is added">File name template
+                    <input id="tpl-name" autocomplete="off" spellcheck="false" required>
+                  </label>
+                  <div class="tpl-actions">
+                    <button type="submit" class="secondary">Save</button>
+                    <button type="button" class="link" id="tpl-reset">Defaults</button>
+                  </div>
+                </form>
+                <div class="chips field-chips" id="tpl-fields"></div>
+                <div class="preset-row">
+                  <label>Preset
+                    <select id="tpl-preset"></select>
+                  </label>
+                  <button type="button" class="secondary" id="preset-save">Save as preset…</button>
+                  <button type="button" class="link danger-link" id="preset-delete" hidden>Delete preset</button>
+                </div>
+                <p class="sub">Click a field to insert it in the template. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. Characters Windows does not accept are removed, a colon becomes “ - ”, books that would get the same name are numbered “(2)”, and a name longer than 120 characters loses words from the end of the <b>title</b>.</p>
+              </details>
+              <div id="tpl-error" class="tpl-error" hidden></div>
+            </div>
+            <div>
+              <p class="wiz-label" id="tpl-examples-head">Examples</p>
+              <ul class="tree" id="tpl-tree"></ul>
+              <details class="help">
+                <summary>As a list, with the current names</summary>
+                <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
+              </details>
+            </div>
+          </div>
+          <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next">Next: preview</button></div>
+        </div>
+
+        <div class="panel wiz-step" data-step="4" hidden>
+          <h2>Preview and copy <span class="sub" id="plan-where"></span></h2>
           <div id="plan-out" hidden>
             <div class="kpis" id="plan-kpis"></div>
             <ul class="plan-notes" id="plan-notes"></ul>
             <div class="toolbar">
               <div class="segmented" id="plan-filter"></div>
               <span class="sub" id="plan-shown"></span>
+              <button type="button" class="secondary" id="plan-btn">Refresh</button>
               <button id="plan-run" class="job-btn run-btn">Start copying</button>
             </div>
             <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
           </div>
           <div class="job-status scan-status" data-kinds="consolidate,undo" hidden></div>
+          <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><span></span></div>
         </div>
 
         <div class="panel" id="report-panel" hidden>

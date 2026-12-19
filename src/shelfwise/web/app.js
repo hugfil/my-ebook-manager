@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 11;
+const API_LEVEL = 12;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -53,7 +53,7 @@ function toast(msg, isError = false) {
 
 // In-page questions instead of the browser's confirm() and prompt(): same look as the
 // app, Enter / Esc work, and the text says what will happen.
-function ask({ title = "", text = "", input = false, value = "", placeholder = "", ok = "OK", danger = false } = {}) {
+function ask({ title = "", text = "", input = false, value = "", placeholder = "", list = "", ok = "OK", danger = false } = {}) {
   const dlg = $("#ask");
   $("#ask-title").textContent = title;
   $("#ask-title").hidden = !title;
@@ -62,6 +62,7 @@ function ask({ title = "", text = "", input = false, value = "", placeholder = "
   field.hidden = !input;
   field.value = value;
   field.placeholder = placeholder;
+  if (list) field.setAttribute("list", list); else field.removeAttribute("list");
   $("#ask-ok").textContent = ok;
   $("#ask-ok").className = danger ? "danger-ok" : "";
   dlg.returnValue = "";
@@ -119,8 +120,8 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives };
-const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan" };
+const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings };
+const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings" };
 let VIEW = null;
 function show(view) {
   if (!VIEWS[view]) view = "home";
@@ -152,7 +153,7 @@ document.addEventListener("click", e => {
 function applyTheme(t) {
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
-  for (const b of $$("#theme button")) {
+  for (const b of $$(".theme-pick button")) {
     b.classList.toggle("on", b.dataset.theme === t);
     b.setAttribute("aria-checked", String(b.dataset.theme === t));
   }
@@ -160,7 +161,7 @@ function applyTheme(t) {
 let THEME = "auto";
 try { THEME = localStorage.getItem("shelfwise-theme") || "auto"; } catch (e) { /* storage off */ }
 applyTheme(THEME);
-for (const b of $$("#theme button")) {
+for (const b of $$(".theme-pick button")) {
   b.setAttribute("role", "radio");
   b.addEventListener("click", () => {
     THEME = b.dataset.theme;
@@ -179,14 +180,8 @@ async function loadCategoryList() {
   CATINFO = d;
   $("#review-count-nav").textContent = d.review || "";
   put($("#category-names"), ...CATS.map(c => h("option", { value: c.path })));
-  const sel = $("#lib-category");
-  const cur = sel.value;
-  put(sel, h("option", { value: "" }, "All categories"),
-    h("option", { value: "__none__" }, `Uncategorized (${d.uncategorized})`),
-    h("option", { value: "__review__" }, `To review (${d.review})`),
-    ...CATS.filter(c => c.books || !c.path.includes("/")).map(c =>
-      h("option", { value: c.path }, " ".repeat(c.path.split("/").length - 1) + c.path.split("/").pop() + (c.books ? ` (${c.books})` : ""))));
-  sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
+  const cur = $("#lib-category").value;
+  if (cur && !cur.startsWith("__") && !CATS.some(c => c.path === cur)) $("#lib-category").value = "";
   return d;
 }
 
@@ -202,50 +197,95 @@ function categoryCell(f) {
 }
 
 // ------------------------------------------------------------------ library
+// "Books" shows one row per book (the versions of a duplicate group together);
+// "Files" shows one row per file. A selection is kept as the file ids behind each row.
 
-const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, selected: new Map() };  // id -> sha
+const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, mode: "books", sel: new Map(), rep: new Map(), page: [] };
+try { lib.mode = localStorage.getItem("shelfwise-lib-mode") === "files" ? "files" : "books"; } catch (e) { /* storage off */ }
+const selIds = () => [...new Set([...lib.sel.values()].flat())];
+const clearSel = () => lib.sel.clear();
+// one file per selected row: the version shown for a book (lists hold books, not every version)
+const selReps = () => [...lib.sel.keys()].map(k => lib.rep.get(k)).filter(Boolean);
+const selWord = () => lib.mode === "books" ? "book" : "file";
+
+const LIB_COLS = {
+  books: [["title", "Title", "c-title"], ["category", "Category", "c-category"], ["year", "Year", "num c-year"],
+    ["format", "Formats", "c-formats"], ["volume", "Where", "c-drive"], [null, "Library", "c-lib"]],
+  files: [["title", "Title", "c-title"], ["authors", "Authors", "c-authors"], ["category", "Category", "c-category"],
+    ["year", "Year", "num c-year"], ["format", "Format", "c-format"], ["size", "Size", "num c-size"],
+    ["volume", "Drive", "c-drive"], [null, "Copies", "num c-copies"]],
+};
+
+function libHead() {
+  const all = h("input", { type: "checkbox", id: "lib-all", "aria-label": "Select all on this page" });
+  all.addEventListener("change", () => {
+    for (const r of lib.page) all.checked ? lib.sel.set(r.key, r.ids) : lib.sel.delete(r.key);
+    loadLibrary();
+  });
+  put($("#lib-table thead"), h("tr", {}, h("th", { class: "pick" }, all),
+    ...LIB_COLS[lib.mode].map(([sort, label, cls]) => {
+      const th = h("th", { class: cls + (sort === lib.sort ? " sorted" + (lib.dir === "desc" ? " desc" : "") : ""), "data-sort": sort }, label);
+      if (sort) th.addEventListener("click", () => {
+        if (lib.sort === sort) lib.dir = lib.dir === "asc" ? "desc" : "asc";
+        else { lib.sort = sort; lib.dir = ["size", "year"].includes(sort) ? "desc" : "asc"; }
+        reloadLibrary();
+      });
+      return th;
+    })));
+  $("#lib-table").className = "grid mode-" + lib.mode;
+  return all;
+}
+
+const inLibMark = when => when ? h("span", { class: "in-lib", title: "Already copied to the library folder (" + new Date(when).toLocaleString() + ")" }, "✓") : null;
+const fmtBadge = f => h("span", { class: "badge fmt-" + f }, f);
 
 async function loadLibrary() {
   if (!CATS.length) await loadCategoryList();
-  const params = new URLSearchParams({
-    q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
-    category: $("#lib-category").value,
-    copied: $("#lib-copied").value, missing: $("#lib-missing").checked ? "1" : "0", sort: lib.sort, dir: lib.dir,
-    offset: lib.offset, limit: lib.limit,
-  });
-  const data = await api("/api/files?" + params);
-  if (VIEW === "library") $("#page-sub").textContent = plural(data.total, "file");
+  renderFacets();
+  const params = new URLSearchParams({ ...libraryFilter(), sort: lib.sort, dir: lib.dir, offset: lib.offset, limit: lib.limit });
+  const books = lib.mode === "books";
+  const data = await api((books ? "/api/books?" : "/api/files?") + params);
+  if (VIEW === "library") $("#page-sub").textContent = books ? `${plural(data.total, "book")} · ${plural(data.files, "file")}` : plural(data.total, "file");
+  const all = libHead();
   const tbody = $("#lib-table tbody");
+  lib.page = data.items.map(f => ({ key: books ? "b:" + f.key : "f:" + f.id, ids: books ? f.file_ids : [f.id] }));
+  data.items.forEach((f, i) => lib.rep.set(lib.page[i].key, f.id));
   if (!data.items.length) {
     const msg = SUMMARY && SUMMARY.files === 0
       ? "The catalog is empty. Go to “Drives & scan” to scan your first folder."
-      : "No files match.";
+      : `No ${selWord()}s match.`;
     put(tbody, h("tr", {}, h("td", { colspan: 9, class: "empty" }, msg)));
   } else {
-    put(tbody, ...data.items.map(f => {
-      const box = h("input", { type: "checkbox", checked: lib.selected.has(f.id), "aria-label": "Select" });
+    put(tbody, ...data.items.map((f, i) => {
+      const { key, ids } = lib.page[i];
+      const box = h("input", { type: "checkbox", checked: lib.sel.has(key), "aria-label": "Select" });
       box.addEventListener("click", e => e.stopPropagation());
-      box.addEventListener("change", () => { box.checked ? lib.selected.set(f.id, f.sha256) : lib.selected.delete(f.id); renderBulk(); });
-      return h("tr", { onclick: () => openDrawer(f.id), class: lib.selected.has(f.id) ? "selected" : null },
-        h("td", { class: "pick" }, box),
-        h("td", { title: f.filename },
-          f.in_library ? h("span", { class: "in-lib", title: "Already copied to the library folder (" + new Date(f.in_library).toLocaleString() + ")" }, "✓") : null,
-          f.title || f.filename),
+      box.addEventListener("change", () => { box.checked ? lib.sel.set(key, ids) : lib.sel.delete(key); tr.classList.toggle("selected", box.checked); renderBulk(); });
+      const cells = books ? [
+        h("td", { class: "c-title", title: f.filename },
+          h("div", { class: "t1" }, inLibMark(f.in_library), f.title || f.filename),
+          h("div", { class: "t2" }, f.authors || "—")),
+        h("td", {}, categoryCell(f)),
+        h("td", { class: "num" }, f.year || ""),
+        h("td", {}, h("span", { class: "fmts" }, f.formats.map(fmtBadge)),
+          f.files > f.versions ? h("span", { class: "sub copies", title: "identical copies in the catalog" }, ` ×${f.files}`) : null),
+        h("td", { class: "sub", title: f.volumes.join(", ") }, f.volumes.join(" · ")),
+        h("td", {}, f.in_library ? h("span", { class: "pill keep" }, "copied") : h("span", { class: "sub" }, "—")),
+      ] : [
+        h("td", { title: f.filename }, inLibMark(f.in_library), f.title || f.filename),
         h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
-        h("td", {}, h("span", { class: "badge" }, f.format)),
+        h("td", {}, fmtBadge(f.format)),
         h("td", { class: "num" }, size(f.size)),
         h("td", { title: f.volume }, f.volume),
-        h("td", { class: "num" }, f.copies > 1 ? h("span", { class: "badge warn" }, "×" + f.copies) : ""));
+        h("td", { class: "num" }, f.copies > 1 ? h("span", { class: "badge warn" }, "×" + f.copies) : ""),
+      ];
+      const tr = h("tr", { onclick: () => openDrawer(f.id), class: lib.sel.has(key) ? "selected" : null }, h("td", { class: "pick" }, box), ...cells);
+      return tr;
     }));
   }
-  lib.pageIds = data.items.map(f => [f.id, f.sha256]);
-  $("#lib-all").checked = data.items.length > 0 && data.items.every(f => lib.selected.has(f.id));
-  for (const th of $$("#lib-table th[data-sort]")) {
-    th.classList.toggle("sorted", th.dataset.sort === lib.sort);
-    th.classList.toggle("desc", th.dataset.sort === lib.sort && lib.dir === "desc");
-  }
+  all.checked = lib.page.length > 0 && lib.page.every(r => lib.sel.has(r.key));
   const pager = $("#lib-pager");
   const end = Math.min(data.offset + data.items.length, data.total);
   put(pager,
@@ -256,64 +296,90 @@ async function loadLibrary() {
   renderBulk();
 }
 
+// category tree on the left of the Library
+function renderFacets() {
+  const cur = $("#lib-category").value;
+  const d = CATINFO || { books: 0, review: 0, uncategorized: 0 };
+  const item = (value, label, count, cls = "") => h("button", {
+    type: "button", class: "facet " + cls + (cur === value ? " on" : ""),
+    onclick: () => { $("#lib-category").value = value; reloadLibrary(); } },
+    h("span", { class: "name" }, label), count ? h("span", { class: "n" }, count) : null);
+  // counts include sub-categories, as the filter does; empty categories are left out and
+  // a sub-category shows only under the selected branch
+  const total = path => CATS.reduce((n, c) => n + (c.path === path || c.path.startsWith(path + "/") ? c.books || 0 : 0), 0);
+  const visible = CATS.filter(c => {
+    if (!total(c.path)) return false;
+    const parent = c.path.includes("/") ? c.path.slice(0, c.path.lastIndexOf("/")) : null;
+    return !parent || cur === parent || cur.startsWith(parent + "/");
+  });
+  put($("#lib-facets"),
+    h("div", { class: "facet-head" }, "Categories"),
+    item("", "All", null),
+    d.review ? item("__review__", "To review", d.review, "warn") : null,
+    item("__none__", "No category", d.uncategorized, "warn"),
+    h("div", { class: "facet-sep" }),
+    ...visible.map(c => item(c.path, c.path.split("/").pop(), total(c.path), "depth-" + Math.min(c.path.split("/").length - 1, 3))));
+}
+
 function renderBulk() {
-  const n = lib.selected.size;
+  const n = lib.sel.size;
   $("#bulk").hidden = n === 0;
-  $("#bulk-count").textContent = plural(n, "file") + " selected";
+  $("#bulk-count").textContent = `${plural(n, selWord())} selected`;
   if (n && !$("#bulk-list").options.length) fillListSelect();
 }
-$("#lib-all").addEventListener("change", e => {
-  for (const [id, sha] of lib.pageIds || []) e.target.checked ? lib.selected.set(id, sha) : lib.selected.delete(id);
-  loadLibrary();
-});
 async function bulk(path, body, msg) {
   try {
-    await api(path, { file_ids: [...lib.selected.keys()], ...body });
+    await api(path, { file_ids: selIds(), ...body });
     toast(msg);
-    lib.selected.clear();
+    clearSel();
     await loadCategoryList();
     loadLibrary();
   } catch (e) { toast(e.message, true); }
 }
-$("#bulk-form").addEventListener("submit", e => {
-  e.preventDefault();
-  const category = $("#bulk-category").value.trim();
-  if (!category) return toast("Type or pick a category.", true);
-  bulk("/api/category/set", { category }, `Category set to ${category}.`);
+$("#bulk-setcat").addEventListener("click", async () => {
+  const category = await promptBox("Use / for sub-categories. It is kept after rescans and wins over automatic suggestions.", "",
+    { title: `Category for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Development/Java", list: "category-names", ok: "Set category" });
+  if (!category || !category.trim()) return;
+  bulk("/api/category/set", { category: category.trim() }, `Category set to ${category.trim()}.`);
 });
 $("#bulk-auto").addEventListener("click", () => bulk("/api/category/clear", {}, "Back to automatic suggestions."));
-$("#bulk-none").addEventListener("click", () => { lib.selected.clear(); loadLibrary(); });
+$("#bulk-none").addEventListener("click", () => { clearSel(); loadLibrary(); });
 $("#bulk-filename").addEventListener("click", async () => {
-  const n = lib.selected.size;
+  const n = lib.sel.size;
   if (!await confirmBox(`Each book takes its title (and its author, when the name has one, e.g. “Title - Author”) from its own file name. You can undo it per book in its details.`,
-    { title: `Use the file name as the title of ${plural(n, "book")}?`, ok: "Use file names" })) return;
+    { title: `Use the file name as the title of ${plural(n, selWord())}?`, ok: "Use file names" })) return;
   try {
-    const r = await api("/api/book/use-filename", { file_ids: [...lib.selected.keys()] });
-    toast(`${plural(r.changed, "book")} now use their file name` + (r.skipped ? `; ${r.skipped} skipped (no usable name).` : "."));
-    lib.selected.clear(); loadLibrary();
+    const r = await api("/api/book/use-filename", { file_ids: selIds() });
+    toast(`${plural(r.changed, "file")} now use their file name` + (r.skipped ? `; ${r.skipped} skipped (no usable name).` : "."));
+    clearSel(); loadLibrary();
   } catch (e) { toast(e.message, true); }
 });
 $("#bulk-author").addEventListener("click", async () => {
   const a = await promptBox("Several authors: separate them with ;. Leave empty to forget authors you set before.", "",
-    { title: `Author for ${plural(lib.selected.size, "book")}`, placeholder: "e.g. Isaac Asimov", ok: "Set author" });
+    { title: `Author for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Isaac Asimov", ok: "Set author" });
   if (a === null) return;
   bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
 });
 
 const reloadLibrary = () => { lib.offset = 0; loadLibrary(); };
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
-for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing", "#lib-category"]) $(id).addEventListener("change", reloadLibrary);
-for (const th of $$("#lib-table th[data-sort]")) {
-  th.addEventListener("click", () => {
-    if (lib.sort === th.dataset.sort) lib.dir = lib.dir === "asc" ? "desc" : "asc";
-    else { lib.sort = th.dataset.sort; lib.dir = ["size", "year"].includes(lib.sort) ? "desc" : "asc"; }
-    reloadLibrary();
-  });
+for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing"]) $(id).addEventListener("change", reloadLibrary);
+function setLibMode(mode) {
+  lib.mode = mode;
+  try { localStorage.setItem("shelfwise-lib-mode", mode); } catch (e) { /* storage off */ }
+  $$("#lib-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+  if (mode === "books" && !BOOK_SORTABLE.includes(lib.sort)) { lib.sort = "title"; lib.dir = "asc"; }
+  clearSel();
+  reloadLibrary();
 }
+const BOOK_SORTABLE = ["title", "category", "year", "format", "volume"];
+$$("#lib-mode button").forEach(b => b.addEventListener("click", () => setLibMode(b.dataset.mode)));
+$$("#lib-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === lib.mode));
 function showCategoryInLibrary(path) {
   $("#lib-q").value = "";
+  $("#lib-category").value = path;
+  lib.offset = 0;
   show("library");
-  loadCategoryList().then(() => { $("#lib-category").value = path; reloadLibrary(); });
 }
 
 // ------------------------------------------------------------------ reading lists
@@ -357,12 +423,13 @@ async function addToList(target, body, what) {
 }
 
 $("#bulk-list-add").addEventListener("click", async () => {
-  const l = await addToList($("#bulk-list").value, { file_ids: [...lib.selected.keys()] }, "Added");
-  if (l) { lib.selected.clear(); loadLibrary(); }
+  const l = await addToList($("#bulk-list").value, { file_ids: selReps() }, "Added");
+  if (l) { clearSel(); loadLibrary(); }
 });
 $("#lib-to-list").addEventListener("click", async () => {
   const f = libraryFilter();
-  const desc = [f.q && `“${f.q}”`, f.category && $("#lib-category").selectedOptions[0].textContent.trim(), f.volume, f.format].filter(Boolean).join(", ");
+  const catName = { __none__: "No category", __review__: "To review" }[f.category] || f.category;
+  const desc = [f.q && `“${f.q}”`, catName, f.volume, f.format].filter(Boolean).join(", ");
   const name = await askListName("Save as a new list", desc, "Every book that matches the search and filters goes into the list.");
   if (!name) return;
   try {
@@ -503,26 +570,42 @@ function bookInfoBox(f, refresh) {
 
 async function openDrawer(id) {
   const f = await api("/api/files/" + id);
-  const rows = [
-    ["Authors", f.authors], ["Year", f.year], ["Publisher", f.publisher], ["ISBN", f.isbn],
-    ["Language", f.language], ["Pages", f.pages], ["Format", f.format], ["Size", size(f.size)],
+  const main = [
+    ["Publisher", f.publisher], ["ISBN", f.isbn], ["Language", f.language], ["Pages", f.pages],
     ["Subjects", f.subjects], ["Online subjects", (f.online_subjects || []).join("; ")],
-    ["Drive", f.volume], ["Path", f.rel_path], ["Full path", f.full_path],
-    ["Metadata", META_LABEL[f.meta_source] || "none found"],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== "");
+  const tech = [
+    ["Path", f.rel_path], ["Full path", f.full_path], ["Metadata", META_LABEL[f.meta_source] || "none found"],
     ["Read error", f.meta_error], ["SHA-256", f.sha256], ["First seen", f.first_seen], ["Last seen", f.last_seen],
     ["Status", f.missing ? "missing on last scan" : null],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");
-  const catInput = h("input", { list: "category-names", value: f.category || "", placeholder: "e.g. Development/Java" });
+  const catInput = h("input", { list: "category-names", value: f.category || "", placeholder: "e.g. Development/Java", "aria-label": "Category" });
+  const refresh = () => { openDrawer(id); if (VIEW === "library") loadLibrary(); };
   const saveCat = async (path, body, msg) => {
-    try { await api(path, { shas: [f.sha256], ...body }); toast(msg); await loadCategoryList(); openDrawer(id); if (!$("#view-library").hidden) loadLibrary(); }
+    try { await api(path, { shas: [f.sha256], ...body }); toast(msg); await loadCategoryList(); refresh(); }
     catch (e) { toast(e.message, true); }
   };
+  // add to a list straight from the panel
+  const listSel = h("select", { "aria-label": "List" });
+  api("/api/lists").then(d => put(listSel, ...d.lists.map(l => h("option", { value: l.id }, l.name)), h("option", { value: "__new__" }, "New list…")));
+  const fileRow = (x, format, decision, here) => h("li", { class: here ? "here" : null },
+    h("span", { class: "dot" + (driveOnline(x.volume) ? "" : " off"), title: driveOnline(x.volume) ? "connected" : "not connected" }),
+    format ? fmtBadge(format) : null,
+    h("span", { class: "loc-drive" }, x.volume),
+    decision ? h("span", { class: "pill " + decision }, decision === "keep" ? "kept" : "discard") : null,
+    here ? h("span", { class: "sub" }, "this file") : h("button", { class: "link", onclick: () => openDrawer(x.id) }, "details"),
+    h("span", { class: "path", title: x.rel_path }, x.rel_path));
+  const nFiles = 1 + f.copies.length + f.versions.reduce((n, v) => n + v.files.length, 0);
   put($("#drawer-body"),
     h("h2", {}, f.title || f.filename),
-    bookInfoBox(f, () => { openDrawer(id); if (!$("#view-library").hidden) loadLibrary(); }),
+    h("div", { class: "sub drawer-who" }, [f.authors, f.year].filter(Boolean).join(" · ") || "No author"),
+    bookInfoBox(f, refresh),
     h("div", { class: "actions" },
       h("button", { onclick: () => openFile(f.id, false) }, "Open"),
-      h("button", { class: "secondary", onclick: () => openFile(f.id, true) }, "Show in folder")),
+      h("button", { class: "secondary", onclick: () => openFile(f.id, true) }, "Show in folder"),
+      h("span", { class: "list-add" }, listSel, h("button", { class: "secondary", onclick: async () => {
+        await addToList(listSel.value, { shas: [f.sha256] }, "Added");
+      } }, "Add to list"))),
     h("div", { class: "cat-box" },
       h("div", {}, h("b", {}, "Category: "), f.category || "none",
         f.category_review ? h("span", { class: "badge review-badge" }, "to review") : null,
@@ -531,19 +614,23 @@ async function openDrawer(id) {
       f.online_status && f.online_status !== "found" ? h("div", { class: "sub" },
         f.online_status === "not_found" ? "Online lookup: not found."
           : "Online lookup failed last time" + (f.online_error ? `: ${f.online_error}` : ".")) : null,
-      h("div", { class: "row" }, h("button", { type: "button", class: "link", onclick: () => lookupOne(f) },
-        f.online_status ? "Look up online again" : "Look up online")),
       f.category_review ? h("div", { class: "row" },
         h("button", { type: "button", onclick: () => saveCat("/api/review/accept", {}, "Category accepted.") }, "Accept"),
         h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/review/reject", {}, "Suggestion rejected.") }, "Reject")) : null,
       h("form", { class: "row", onsubmit: e => { e.preventDefault(); const c = catInput.value.trim(); if (c) saveCat("/api/category/set", { category: c }, "Category saved."); } },
         catInput, h("button", {}, "Set"),
-        f.category_source === "manual" ? h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/category/clear", {}, "Back to automatic.") }, "Use automatic") : null)),
-    h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
-    f.copies.length ? h("div", {},
-      h("h2", {}, "Identical copies"),
-      h("ul", { class: "locations" }, f.copies.map(c => h("li", {},
-        h("span", { class: "loc-drive" }, c.volume), h("span", { class: "path" }, c.rel_path))))) : null,
+        f.category_source === "manual" ? h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/category/clear", {}, "Back to automatic.") }, "Use automatic") : null),
+      h("button", { type: "button", class: "link", onclick: () => lookupOne(f) }, f.online_status ? "Look up online again" : "Look up online")),
+    main.length ? h("dl", {}, main.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
+    h("h3", { class: "drawer-h" }, plural(nFiles, "file"), f.versions.length ? ` · ${plural(f.versions.length + 1, "version")}` : ""),
+    h("ul", { class: "files" },
+      fileRow(f, f.format, f.decision, true),
+      f.copies.map(c => fileRow(c, f.format, null, false)),
+      f.versions.flatMap(v => v.files.map(x => fileRow(x, v.format, v.decision, false)))),
+    f.versions.length ? h("button", { class: "link", onclick: () => { $("#drawer").hidden = true; setDupeStatusQuiet(f.decision ? "decided" : "pending"); show("dupes"); } },
+      f.decision ? "Change which version is kept" : "Choose which version to keep") : null,
+    h("details", { class: "help tech" }, h("summary", {}, "Technical details"),
+      h("dl", {}, tech.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))),
   );
   $("#drawer").hidden = false;
 }
@@ -820,12 +907,11 @@ async function loadCategories() {
   const d = await loadCategoryList();
   const src = d.by_source;
   put($("#cat-summary"),
-    h("div", { class: "kpis" },
-      kpi(d.books, "unique files"),
+    h("div", { class: "kpis small" },
       kpi(d.books - d.uncategorized, "categorized"),
-      kpi(d.uncategorized, "uncategorized", () => showCategoryInLibrary("__none__")),
-      kpi(src.manual || 0, "set by you"),
-      kpi(d.review, "to review", () => $("#review-panel").scrollIntoView({ behavior: "smooth" }))),
+      kpi(d.uncategorized, "no category", () => showCategoryInLibrary("__none__")),
+      kpi(d.review, "to review"),
+      kpi(src.manual || 0, "set by you")),
     h("div", { class: "sub" }, "Automatic: " + [
       ["embedded", "from file subjects"], ["online", "online"], ["folder", "folder names"], ["keyword", "title keywords"],
     ].map(([k, l]) => `${src[k] || 0} ${l}`).join(" · ")));
@@ -835,12 +921,7 @@ async function loadCategories() {
   $("#lookup-done").textContent = Object.keys(lk.done).length
     ? "Already looked up: " + Object.entries(lk.done).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ")
     : "";
-  $("#google-key-state").textContent = {
-    env: "Google Books: on (key from SHELFWISE_GOOGLE_API_KEY)",
-    settings: "Google Books: on (key saved)",
-  }[lk.google_key] || "Google Books: off (optional API key)";
-  $("#google-key-clear").hidden = lk.google_key !== "settings";
-  $("#google-key-form").hidden = lk.google_key === "env";
+  renderGoogleKey(lk.google_key);
 
   const tree = $("#cat-tree");
   put(tree, ...d.categories.map(c => {
@@ -852,8 +933,15 @@ async function loadCategories() {
         h("button", { class: "link", onclick: () => renameCategory(c.path) }, "rename"),
         h("button", { class: "link danger-link", onclick: () => removeCategory(c.path, c.books) }, "remove")));
   }));
-  loadRules();
   loadReview();
+}
+function renderGoogleKey(state) {
+  $("#google-key-state").textContent = {
+    env: "Google Books: on (key from SHELFWISE_GOOGLE_API_KEY)",
+    settings: "Google Books: on (key saved)",
+  }[state] || "Google Books: off";
+  $("#google-key-clear").hidden = state !== "settings";
+  $("#google-key-form").hidden = state === "env";
 }
 
 const MATCH_LABEL = { isbn: "same ISBN", title_author: "title and author match", title: "title only (no author to compare)" };
@@ -914,7 +1002,7 @@ function kpi(n, label, onclick) {
 }
 
 async function catAction(path, body, msg) {
-  try { await api(path, body); toast(msg); CATS = []; loadCategories(); }
+  try { await api(path, body); toast(msg); CATS = []; VIEW === "settings" ? loadRules() : loadCategories(); }
   catch (e) { toast(e.message, true); }
 }
 async function renameCategory(path) {
@@ -955,7 +1043,7 @@ function renderRules() {
 }
 function saveRule(r, change) {
   catAction("/api/rules/add", { keyword: r.keyword, category: r.category, priority: r.priority, unless: r.unless || "", ...change },
-    "Rule saved. Run “Suggest categories” with “Recalculate” to apply it.");
+    "Rule saved. In Categories, use Find categories with “Recalculate” (in Options) to apply it.");
 }
 $("#rule-filter").addEventListener("input", debounce(renderRules, 150));
 $("#rule-add").addEventListener("submit", e => {
@@ -963,41 +1051,55 @@ $("#rule-add").addEventListener("submit", e => {
   const keyword = $("#rule-keyword").value.trim(), category = $("#rule-category").value.trim();
   if (!keyword || !category) return toast("Fill in the keyword and the category.", true);
   catAction("/api/rules/add", { keyword, category, priority: +$("#rule-weight").value, unless: $("#rule-unless").value },
-    "Rule added. Run “Suggest categories” to apply it.");
+    "Rule added. In Categories, use Find categories to apply it.");
   $("#rule-keyword").value = ""; $("#rule-unless").value = "";
 });
 $("#rule-reset").addEventListener("click", async () => {
   if (await confirmBox("Your own rules will be removed.", { title: "Replace all keyword rules with the defaults?", ok: "Reset rules", danger: true }))
     catAction("/api/rules/reset", {}, "Rules reset.");
 });
-$("#categorize-btn").addEventListener("click", () => startJob("/api/categorize", { recompute: $("#categorize-recompute").checked }));
+// "Find categories": the local suggestion first, then (optionally) the online lookup,
+// which applies the subjects it finds to the categories too
+let CHAIN_LOOKUP = null;
+$("#find-btn").addEventListener("click", async () => {
+  CHAIN_LOOKUP = null;
+  if ($("#find-online").checked) {
+    const n = +($("#find-online").dataset.count || 0);
+    if (n && await confirmLookup(n)) CHAIN_LOOKUP = lookupChoice();
+  }
+  startJob("/api/categorize", { recompute: $("#categorize-recompute").checked });
+});
+try { $("#find-online").checked = localStorage.getItem("shelfwise-find-online") === "1"; } catch (e) { /* storage off */ }
+$("#find-online").addEventListener("change", e => {
+  try { localStorage.setItem("shelfwise-find-online", e.target.checked ? "1" : "0"); } catch (err) { /* storage off */ }
+});
+$$(".go-settings").forEach(a => a.addEventListener("click", e => { e.preventDefault(); show("settings"); }));
+async function saveGoogleKey(key, msg) {
+  try { await api("/api/settings/google-key", { key }); toast(msg); CATS = []; loadSettings(); }
+  catch (e) { toast(e.message, true); }
+}
 $("#google-key-form").addEventListener("submit", ev => {
   ev.preventDefault();
   const key = $("#google-key-input").value.trim();
   if (!key) return;
   $("#google-key-input").value = "";
-  catAction("/api/settings/google-key", { key }, "Google API key saved.");
+  saveGoogleKey(key, "Google API key saved.");
 });
-$("#google-key-clear").addEventListener("click", () => catAction("/api/settings/google-key", { key: "" }, "Google API key removed."));
+$("#google-key-clear").addEventListener("click", () => saveGoogleKey("", "Google API key removed."));
 let LOOKUP_PENDING = null;
 const lookupChoice = () => ({ scope: $("input[name=lookup-scope]:checked").value, again: $("#lookup-again").value });
 function updateLookupButton() {
   if (!LOOKUP_PENDING) return;
   const { scope, again } = lookupChoice();
   const n = LOOKUP_PENDING[scope][again];
-  $("#lookup-btn").textContent = n ? `Look up ${plural(n, "book")} online` : "Nothing to look up";
-  $("#lookup-btn").dataset.count = n;
+  $("#find-online-count").textContent = n ? `(${plural(n, "book")})` : "(nothing new to ask)";
+  $("#find-online").dataset.count = n;
 }
 $$("input[name=lookup-scope]").forEach(i => i.addEventListener("change", updateLookupButton));
 $("#lookup-again").addEventListener("change", updateLookupButton);
 async function confirmLookup(n) {
   return n <= 100 || await confirmBox(`It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`, { title: `Look up ${n} books online?`, ok: "Look up" });
 }
-$("#lookup-btn").addEventListener("click", async () => {
-  const n = +($("#lookup-btn").dataset.count || 0);
-  if (!n) return toast("Nothing to look up with this choice. Pick “ask again for…” to repeat books already looked up.", true);
-  if (await confirmLookup(n)) startJob("/api/lookup", lookupChoice());
-});
 let LOOKUP_DRAWER = null;  // file id whose drawer reopens when its lookup ends
 async function lookupOne(f) {
   LOOKUP_DRAWER = f.id;
@@ -1005,9 +1107,9 @@ async function lookupOne(f) {
   toast("Looking up this book online…");
 }
 $("#bulk-lookup").addEventListener("click", async () => {
-  const ids = [...lib.selected.keys()];
+  const ids = selIds();
   if (!ids.length || !await confirmLookup(ids.length)) return;
-  lib.selected.clear();
+  clearSel();
   startJob("/api/lookup", { file_ids: ids });
   toast(`Looking up ${plural(ids.length, "book")} online; the progress is shown at the top.`);
 });
@@ -1049,7 +1151,7 @@ async function removeDrive(v) {
   try {
     const r = await api("/api/volumes/remove", { name: v.name });
     toast(`Removed “${r.name}” (${plural(r.files, "file record")}).`);
-    lib.selected.clear();
+    clearSel();
     loadDrives();
   } catch (e) { toast(e.message, true); }
 }
@@ -1058,7 +1160,35 @@ async function removeDrive(v) {
 // ------------------------------------------------------------------ consolidate (rename + copy to the library)
 
 const ACTION_LABEL = { copy: "Copy", rename: "Rename", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
-const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null };
+const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null, step: 1, history: false };
+
+// the copy is set up in four steps: where, which books, names and folders, preview and copy
+function wizGo(n) {
+  if (n > 1 && !$("#plan-dest").value.trim()) {
+    n = 1;
+    $("#plan-dest").focus();
+    toast("Choose the library folder first.", true);
+  }
+  con.step = n;
+  for (const p of $$(".wiz-step")) p.hidden = +p.dataset.step !== n;
+  for (const b of $$("#wiz-steps button")) {
+    b.classList.toggle("on", +b.dataset.step === n);
+    b.classList.toggle("done", +b.dataset.step < n);
+  }
+  if (n === 3) { renderPresetCards(); previewTemplates(); }
+  if (n === 4) makePlan();
+}
+$$("#wiz-steps button").forEach(b => b.addEventListener("click", () => wizGo(+b.dataset.step)));
+$$(".wiz-next").forEach(b => b.addEventListener("click", () => wizGo(con.step + 1)));
+$$(".wiz-back").forEach(b => b.addEventListener("click", () => wizGo(con.step - 1)));
+$("#plan-dest").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); wizGo(2); } });
+$("#plan-dest").addEventListener("change", () => { con.plan = null; $("#plan-out").hidden = true; loadReport(); });
+$("#wiz-history").addEventListener("click", () => {
+  con.history = !con.history;
+  $("#wiz-history").classList.toggle("on", con.history);
+  $("#report-panel").hidden = !con.history;
+  if (con.history) $("#report-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
 async function fillScope() {
   const sel = $("#plan-scope");
@@ -1084,10 +1214,11 @@ function planScope() {
   return { kind: v.slice(0, i), value: v.slice(i + 1) };
 }
 
-$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; previewTemplates(); });
+$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
+$("#plan-skip").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
 
 $("#bulk-consolidate").addEventListener("click", () => {
-  con.selection = [...lib.selected.keys()];
+  con.selection = selIds();
   con.scopeWanted = "selection";
   con.autoPlan = true;  // preview the selection straight away
   $("#plan-out").hidden = true;
@@ -1095,7 +1226,7 @@ $("#bulk-consolidate").addEventListener("click", () => {
 });
 
 async function loadConsolidate() {
-  const scopeReady = fillScope().then(previewTemplates);
+  const scopeReady = fillScope();
   if (!con.loaded) {
     const d = await api("/api/organize");
     $("#tpl-folder").value = d.folder_template;
@@ -1109,20 +1240,15 @@ async function loadConsolidate() {
       h("button", { type: "button", title: help, onclick: () => insertField(k) }, `{${k}}`)));
     con.loaded = true;
   }
-  previewTemplates();
   if ($("#plan-dest").value.trim()) loadReport();
   if (con.autoPlan) {
     con.autoPlan = false;
     await scopeReady;
-    $("#plan-form").scrollIntoView({ behavior: "smooth", block: "start" });
-    if ($("#plan-dest").value.trim()) {
-      await makePlan();
-      $("#plan-out").scrollIntoView({ behavior: "smooth", block: "start" });
-    } else {
-      $("#plan-dest").focus();
-      toast("Choose the library folder, then press Preview to see the selected books.");
-    }
+    if ($("#plan-dest").value.trim()) return wizGo(4);
+    toast("Choose the library folder, then press Next.");
+    return wizGo(1);
   }
+  wizGo(con.step === 4 && !con.plan ? 3 : con.step);
 }
 
 function insertField(name) {
@@ -1189,6 +1315,7 @@ function renderPresets(list) {
     h("optgroup", { label: "Built-in" }, ...list.filter(p => p.builtin).map(opt)),
     ...(mine.length ? [h("optgroup", { label: "Yours" }, ...mine.map(opt))] : []));
   $("#preset-delete").hidden = true;
+  if (con.loaded && con.step === 3) renderPresetCards();
 }
 
 function currentPreset() { return (con.presets || []).find(p => presetKey(p) === $("#tpl-preset").value); }
@@ -1197,11 +1324,107 @@ $("#tpl-preset").addEventListener("change", () => {
   const p = currentPreset();
   $("#preset-delete").hidden = !p || p.builtin;
   if (!p) return;
+  applyPreset(p);
+});
+function applyPreset(p) {
   $("#tpl-folder").value = p.folder;
   $("#tpl-name").value = p.name_template;
   setStyle(p.style);
   previewTemplates();
-});
+}
+
+// preset cards, each with the name it gives the first book
+async function renderPresetCards() {
+  const list = con.presets || [];
+  const box = $("#preset-cards");
+  const cards = list.map(p => {
+    const ex = h("span", { class: "ex" }, "…");
+    const card = h("button", { type: "button", class: "preset-card", onclick: () => {
+      $("#tpl-preset").value = presetKey(p);
+      $("#preset-delete").hidden = p.builtin;
+      applyPreset(p);
+    } }, h("b", {}, p.name), ex);
+    card.preset = p;
+    return [card, ex, p];
+  });
+  put(box, ...cards.map(c => c[0]));
+  markPreset();
+  const scope = planScope();
+  await Promise.all(cards.map(async ([, ex, p]) => {
+    const q = new URLSearchParams({ folder: p.folder, name: p.name_template, limit: 1, style: JSON.stringify(p.style) });
+    if (scope.kind !== "all") q.set("scope", JSON.stringify(scope));
+    try {
+      const d = await api("/api/organize/preview?" + q);
+      ex.textContent = d.examples.length ? d.examples[0].new : "";
+    } catch (e) { ex.textContent = ""; }
+  }));
+}
+function markPreset() {
+  const style = JSON.stringify(getStyle());
+  for (const c of $$("#preset-cards .preset-card")) {
+    const p = c.preset;
+    c.classList.toggle("on", p.folder === $("#tpl-folder").value && p.name_template === $("#tpl-name").value && JSON.stringify(p.style) === style);
+  }
+  for (const b of $$("#folder-pick button")) b.classList.toggle("on", b.dataset.folder === $("#tpl-folder").value.trim());
+}
+$$("#folder-pick button").forEach(b => b.addEventListener("click", () => {
+  $("#tpl-folder").value = b.dataset.folder;
+  previewTemplates();
+}));
+
+// the file name template as pieces with friendly names
+const FIELD_LABEL = {
+  author: "Author", author_sort: "Surname, First", surname: "Surname", authors: "Authors", title: "Title",
+  short_title: "Short title", year: "Year", publisher: "Publisher", isbn: "ISBN", language: "Language",
+  format: "Format", category: "Category", category_top: "Top category", category_last: "Last category",
+};
+const fieldText = t => t.replace(/\{([a-z_]+)\}/g, (m, k) => FIELD_LABEL[k] || k);
+function tplTokens(t) { return t.match(/\[[^\]]*\]|\{[a-z_]+\}|[^\[{]+|[\[{]/g) || []; }
+function renderPieces() {
+  const toks = tplTokens($("#tpl-name").value);
+  const isPart = x => x.startsWith("{") || x.startsWith("[");
+  const remove = i => {
+    const t = toks.slice();
+    if (toks.filter(isPart).length < 2) return toast("A name needs at least one part.", true);
+    const sep = i > 0 && !isPart(t[i - 1]) ? i - 1 : (i + 1 < t.length && !isPart(t[i + 1]) ? i + 1 : -1);
+    t.splice(i, 1);
+    if (sep >= 0) t.splice(sep > i ? sep - 1 : sep, 1);
+    $("#tpl-name").value = t.join("").trim();
+    previewTemplates();
+  };
+  const add = h("details", { class: "more add-part" },
+    h("summary", { class: "piece add" }, "+ add part"),
+    h("div", { class: "menu" }, ...Object.keys(FIELD_LABEL).filter(k => !k.startsWith("category") && !$("#tpl-name").value.includes(`{${k}}`)).map(k => h("button", { type: "button", onclick: e => {
+      const cur = $("#tpl-name").value.trim();
+      const part = k === "year" ? "[ ({year})]" : `{${k}}`;
+      $("#tpl-name").value = cur + (cur && k !== "year" ? " - " : "") + part;
+      e.target.closest("details").open = false;
+      previewTemplates();
+    } }, FIELD_LABEL[k]))));
+  put($("#name-pieces"), ...toks.map((x, i) => isPart(x)
+    ? h("button", { type: "button", class: "piece" + (x.startsWith("[") ? " optional" : ""), title: x.startsWith("[") ? "Left out when empty. Click to remove." : "Click to remove",
+      onclick: () => remove(i) }, fieldText(x.startsWith("[") ? x.slice(1, -1) : x).trim())
+    : h("span", { class: "sep" }, x)), h("span", { class: "piece ext" }, ".epub"), add);
+}
+
+// the examples as a folder tree
+function renderTree(examples) {
+  const root = { dirs: new Map(), files: [] };
+  for (const r of examples) {
+    const parts = r.new.split("/");
+    let node = root;
+    for (const d of parts.slice(0, -1)) {
+      if (!node.dirs.has(d)) node.dirs.set(d, { dirs: new Map(), files: [] });
+      node = node.dirs.get(d);
+    }
+    node.files.push(parts[parts.length - 1]);
+  }
+  const lib = $("#plan-dest").value.trim().split(/[\\/]/).filter(Boolean).pop() || "Library";
+  const draw = node => [
+    ...[...node.dirs].map(([name, sub]) => h("li", { class: "dir" }, name, h("ul", {}, ...draw(sub)))),
+    ...node.files.map(f => h("li", { class: "file" }, f))];
+  put($("#tpl-tree"), h("li", { class: "dir root" }, lib, h("ul", {}, ...draw(root))));
+}
 
 $("#preset-save").addEventListener("click", async () => {
   const p = currentPreset();
@@ -1226,17 +1449,20 @@ $("#preset-delete").addEventListener("click", async () => {
 });
 
 async function previewTemplates() {
+  renderPieces();
+  markPreset();
   const scope = planScope();
   const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value,
-    limit: scope.kind === "all" ? 8 : 50, style: JSON.stringify(getStyle()) });
+    limit: scope.kind === "all" ? 12 : 50, style: JSON.stringify(getStyle()) });
   if (scope.kind !== "all") params.set("scope", JSON.stringify(scope));
   try {
     const d = await api("/api/organize/preview?" + params);
     $("#tpl-error").hidden = true;
     $("#tpl-examples-head").textContent = d.scope
       ? `${d.scope[0].toUpperCase() + d.scope.slice(1)}: ${plural(d.books, "book")}` + (d.books > d.examples.length ? `, first ${d.examples.length} shown` : "")
-      : "Examples";
+      : "Examples from your books";
     put($("#tpl-examples"), ...d.examples.map(r => h("tr", {}, h("td", { class: "sub", title: r.current }, r.current), h("td", { title: r.new }, r.new))));
+    renderTree(d.examples);
     if (!d.examples.length) put($("#tpl-examples"), h("tr", {}, h("td", { colspan: 2, class: "sub" }, "Scan some books first.")));
   } catch (e) {
     $("#tpl-error").textContent = e.message;
@@ -1266,10 +1492,7 @@ $("#tpl-reset").addEventListener("click", () => {
 
 $("#plan-browse").addEventListener("click", () => openBrowser($("#plan-dest")));
 
-$("#plan-form").addEventListener("submit", async e => {
-  e.preventDefault();
-  await makePlan();
-});
+$("#plan-btn").addEventListener("click", () => makePlan());
 
 async function makePlan() {
   const btn = $("#plan-btn");
@@ -1280,10 +1503,11 @@ async function makePlan() {
     con.planScope = planScope();
     con.plan = await api("/api/organize/plan", { dest: $("#plan-dest").value.trim(), skip_undecided: $("#plan-skip").checked, scope: con.planScope });
     $("#plan-dest").value = con.plan.summary.dest;
+    $("#plan-where").textContent = `into ${con.plan.summary.dest}`;
     renderPlan();
     loadReport();
   } catch (err) { toast(err.message, true); }
-  finally { btn.disabled = false; btn.textContent = "Preview"; }
+  finally { btn.disabled = false; btn.textContent = "Refresh"; }
 }
 
 function renderPlan() {
@@ -1346,9 +1570,10 @@ async function loadReport() {
   if (!dest) return;
   try {
     con.report = await api("/api/consolidate/report?" + new URLSearchParams({ dest }));
-  } catch (e) { $("#report-panel").hidden = true; return; }
+  } catch (e) { $("#report-panel").hidden = true; $("#wiz-history").hidden = true; return; }
   const r = con.report;
-  $("#report-panel").hidden = !r.library;
+  $("#wiz-history").hidden = !r.library;
+  $("#report-panel").hidden = !r.library || !con.history;
   if (!r.library) return;
   $("#report-count").textContent = `${plural(r.count, "file")} · ${size(r.bytes)}`;
   $("#report-rest").textContent = r.not_in_library ? `${plural(r.not_in_library, "book")} on other drives ${r.not_in_library === 1 ? "is" : "are"} not in the library yet.` : "";
@@ -1514,6 +1739,11 @@ async function pollJob() {
     if (VIEW === "dupes" && st.kind === "scan") loadDupes();
     if (!$("#view-drives").hidden) loadDrives();
     if (!$("#view-categories").hidden) loadCategories();
+    if (st.kind === "categorize" && CHAIN_LOOKUP) {
+      const body = CHAIN_LOOKUP;
+      CHAIN_LOOKUP = null;
+      return startJob("/api/lookup", body);
+    }
     if ((st.kind === "consolidate" || st.kind === "undo") && JOB_STARTED_HERE && !$("#view-consolidate").hidden) {
       JOB_STARTED_HERE = false;
       makePlan();
@@ -1564,6 +1794,27 @@ $("#browse-btn").addEventListener("click", () => openBrowser($("#scan-folder")))
 $("#browser").addEventListener("close", () => {
   if ($("#browser").returnValue === "ok" && browsePath && browseInput) browseInput.value = browsePath;
 });
+
+// ------------------------------------------------------------------ settings
+
+async function loadSettings() {
+  const [cat, o] = await Promise.all([loadCategoryList(), api("/api/organize")]);
+  renderGoogleKey(cat.lookup.google_key);
+  loadRules();
+  const mine = o.presets.filter(p => !p.builtin);
+  put($("#preset-list"), ...(mine.length ? mine.map(p => h("li", {},
+    h("b", {}, p.name),
+    h("code", { class: "sub" }, [p.folder, p.name_template].filter(Boolean).join(" / ")),
+    h("button", { type: "button", class: "link danger-link", onclick: async () => {
+      if (!await confirmBox("Books already in the library keep their names.", { title: `Delete the preset “${p.name}”?`, ok: "Delete", danger: true })) return;
+      try { await api("/api/organize/presets/delete", { name: p.name }); con.loaded = false; toast("Preset deleted."); loadSettings(); }
+      catch (e) { toast(e.message, true); }
+    } }, "delete"))) : [h("li", { class: "sub" }, "None yet. In Copy to library, use “Save as preset…”.")]));
+  put($("#catalog-info"),
+    h("dt", {}, "Catalog file"), h("dd", {}, h("code", {}, SUMMARY.catalog || "")),
+    h("dt", {}, "Contents"), h("dd", {}, `${plural(SUMMARY.books, "book")} · ${plural(SUMMARY.files, "file")} on ${plural(SUMMARY.volumes.length, "drive")}`),
+    h("dt", {}, "Version"), h("dd", {}, "Shelfwise " + $(".version").textContent.replace(/^v/, "")));
+}
 
 // ------------------------------------------------------------------ start
 

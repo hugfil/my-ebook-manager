@@ -29,14 +29,14 @@ from . import __version__, bookinfo, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
-from .duplicates import KINDS, find_duplicates, keep_versions, suggest
+from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 11
+API_LEVEL = 12
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -224,6 +224,82 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     return {"total": total, "offset": offset, "limit": limit, "items": items}
 
 
+BOOK_SORTS = {
+    "title": lambda d: (d["title"] or d["filename"] or "").casefold(),
+    "authors": lambda d: (d["authors"] or "").casefold() or None,
+    "format": lambda d: d["formats"][0] if d["formats"] else None,
+    "size": lambda d: d["size"],
+    "year": lambda d: str(d["year"]) if d["year"] else None,
+    "volume": lambda d: d["volumes"][0].casefold() if d["volumes"] else None,
+    "category": lambda d: (d["category"] or "").casefold() or None,
+}
+
+
+def book_groups(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, DuplicateGroup]]:
+    """Book key of every content that has other versions, and the groups by key.
+
+    A book is one duplicate group with several versions, or one content on its own
+    (byte-identical copies are one content already)."""
+    key_of: dict[str, str] = {}
+    by_key: dict[str, DuplicateGroup] = {}
+    for g in find_duplicates(conn):
+        if len(g.contents) > 1:
+            by_key[g.key] = g
+            for c in g.contents:
+                key_of[c.sha256] = g.key
+    return key_of, by_key
+
+
+def list_books(conn: sqlite3.Connection, q: dict) -> dict:
+    """The Library with one row per book: the versions of a duplicate group count once.
+
+    The filters work on files, as in list_files; a book is shown when any of its files
+    matches. Its row shows the version you kept, else the suggested one."""
+    base, params = file_filter(q)
+    rows = conn.execute(
+        f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        f"bc.detail AS category_detail, bc.review AS category_review, "
+        f"(SELECT MAX(lc.copied_at) FROM library_copies lc WHERE lc.sha256 = f.sha256) AS in_library "
+        f"{base} ORDER BY f.id",
+        params,
+    ).fetchall()
+    key_of, by_key = book_groups(conn)
+    books: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        books.setdefault(key_of.get(r["sha256"], r["sha256"][:16]), []).append(r)
+    items = []
+    for key, rs in books.items():
+        pick = None
+        g = by_key.get(key)
+        if g:
+            want = [c.sha256 for c in g.contents if c.decision == "keep"]
+            if not want:
+                s = suggest(g)
+                want = [s[0]] if s else []
+            pick = next((r for sha in want for r in rs if r["sha256"] == sha), None)
+        if pick is None:
+            pick = sorted(rs, key=lambda r: (r["meta_source"] != "embedded", r["id"]))[0]
+        d = file_dict(pick)
+        d.update(
+            key=key,
+            formats=sorted({r["format"] for r in rs}),
+            files=len(rs),
+            versions=len({r["sha256"] for r in rs}),
+            volumes=sorted({r["volume"] for r in rs}, key=str.casefold),
+            in_library=max((r["in_library"] for r in rs if r["in_library"]), default=None),
+            file_ids=[r["id"] for r in rs],
+        )
+        items.append(d)
+    get = BOOK_SORTS.get(q.get("sort", "title"), BOOK_SORTS["title"])
+    known = [d for d in items if get(d) is not None]
+    known.sort(key=lambda d: (get(d), BOOK_SORTS["title"](d)), reverse=q.get("dir") == "desc")
+    items = known + sorted((d for d in items if get(d) is None), key=BOOK_SORTS["title"])
+    limit = max(1, min(int(q.get("limit", 100)), 1000))
+    offset = max(0, int(q.get("offset", 0)))
+    return {"total": len(items), "files": len(rows), "offset": offset, "limit": limit,
+            "items": items[offset:offset + limit]}
+
+
 def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
     r = conn.execute(
         "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
@@ -258,6 +334,21 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
             (r["sha256"], r["id"]),
         )
     ]
+    # the other versions of this book (files with different content in its duplicate group)
+    key_of, by_key = book_groups(conn)
+    g = by_key.get(key_of.get(r["sha256"], ""))
+    d["decision"] = None
+    d["versions"] = []
+    if g:
+        for c in g.contents:
+            if c.sha256 == r["sha256"]:
+                d["decision"] = c.decision
+                continue
+            d["versions"].append({
+                "sha256": c.sha256, "format": c.best["format"], "decision": c.decision,
+                "title": c.best["title"] or c.best["filename"], "size": c.best["size"],
+                "files": [{"id": f["id"], "volume": f["volume"], "rel_path": f["rel_path"]} for f in c.files],
+            })
     return d
 
 
@@ -446,9 +537,11 @@ class App:
     def get(self, path: str, q: dict):
         with self.connect() as conn:
             if path == "/api/summary":
-                return summary(conn)
+                return {**summary(conn), "catalog": str(Path(self.db_path) if self.db_path else db.default_db_path())}
             if path == "/api/files":
                 return list_files(conn, q)
+            if path == "/api/books":
+                return list_books(conn, q)
             if path.startswith("/api/files/"):
                 return file_detail(conn, _int(path.rsplit("/", 1)[1]))
             if path == "/api/dupes":
