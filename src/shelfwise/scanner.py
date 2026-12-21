@@ -73,6 +73,44 @@ def iter_ebooks(root: Path, extensions: Iterable[str]) -> Iterable[Path]:
                 yield Path(dirpath) / name
 
 
+def carry_over(conn: sqlite3.Connection, replaced: Iterable[tuple[str, str]]) -> int:
+    """Keep what you set for a book when its file's content changed.
+
+    Categories, titles and authors set by hand are stored per content (hash).
+    When a file is changed (its hash too), they would stay with the old hash
+    and the book would show up with no category. They move to the new content
+    when no other file has the old content any more and the new content has
+    none of its own.
+    """
+    n = 0
+    for old_sha, new_sha in replaced:
+        if old_sha == new_sha:
+            continue
+        if conn.execute("SELECT 1 FROM files WHERE sha256 = ? AND missing = 0 LIMIT 1", (old_sha,)).fetchone():
+            continue  # another copy still has the old content: it keeps its settings
+        cat = conn.execute("SELECT * FROM book_categories WHERE sha256 = ? AND source = 'manual'", (old_sha,)).fetchone()
+        if cat and not conn.execute(
+                "SELECT 1 FROM book_categories WHERE sha256 = ? AND source = 'manual'", (new_sha,)).fetchone():
+            conn.execute(
+                "INSERT INTO book_categories (sha256, category, source, detail, review, updated_at) "
+                "VALUES (?, ?, 'manual', NULL, 0, ?) ON CONFLICT(sha256) DO UPDATE SET category = excluded.category, "
+                "source = 'manual', detail = NULL, review = 0, updated_at = excluded.updated_at",
+                (new_sha, cat["category"], db.now_iso()))
+            n += 1
+        edit = conn.execute("SELECT * FROM book_edits WHERE sha256 = ?", (old_sha,)).fetchone()
+        if edit and not conn.execute("SELECT 1 FROM book_edits WHERE sha256 = ?", (new_sha,)).fetchone():
+            conn.execute("INSERT INTO book_edits (sha256, title, authors, updated_at) VALUES (?, ?, ?, ?)",
+                         (new_sha, edit["title"], edit["authors"], db.now_iso()))
+            n += 1
+        decision = conn.execute("SELECT * FROM decisions WHERE sha256 = ?", (old_sha,)).fetchone()
+        if decision and not conn.execute("SELECT 1 FROM decisions WHERE sha256 = ?", (new_sha,)).fetchone():
+            cols = [k for k in decision.keys()]
+            vals = [new_sha if k == "sha256" else decision[k] for k in cols]
+            conn.execute(f"INSERT INTO decisions ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
+            n += 1
+    return n
+
+
 def resolve_volume(
     conn: sqlite3.Connection, name: str | None, vid: str | None, mount: Path
 ) -> sqlite3.Row:
@@ -137,6 +175,7 @@ def scan(
     seen: set[str] = set()
     added_ids: dict[str, list[int]] = {}  # sha256 -> new row ids, for move detection
     touched: set[str] = set()  # contents whose metadata was (re)read: recategorise them
+    replaced: list[tuple[str, str]] = []  # (old sha, new sha): a file whose content changed
     pending = 0
 
     def note(event: str, rel: str) -> None:
@@ -195,6 +234,8 @@ def scan(
                     last_seen=now,
                 )
                 if old:
+                    if old["sha256"] != digest:
+                        replaced.append((old["sha256"], digest))
                     sets = ", ".join(f"{k} = :{k}" for k in values)
                     conn.execute(
                         f"UPDATE files SET {sets}, missing = 0 WHERE id = :id",
@@ -221,6 +262,7 @@ def scan(
             pending = 0
 
     # Reconcile files that vanished from their old path.
+    vanished: list[sqlite3.Row] = []
     for rel, old in existing.items():
         if rel in seen or old["missing"]:
             continue
@@ -241,7 +283,24 @@ def scan(
         else:
             conn.execute("UPDATE files SET missing = 1 WHERE id = ?", (old["id"],))
             result.missing += 1
+            vanished.append(old)
             note("missing", rel)
+
+    # A file that was moved or renamed AND changed (e.g. a reader or Calibre
+    # wrote into it) is new content: pair it with the file of the same name
+    # that vanished, so what you set for the book is not lost.
+    new_by_name: dict[str, list[str]] = {}
+    for sha, ids in added_ids.items():
+        for new_id in ids:
+            row = conn.execute("SELECT filename FROM files WHERE id = ?", (new_id,)).fetchone()
+            if row:
+                new_by_name.setdefault(row["filename"].casefold(), []).append(sha)
+    for old in vanished:
+        name = old["rel_path"].rsplit("/", 1)[-1].casefold()
+        candidates = new_by_name.get(name, [])
+        if len(candidates) == 1 and candidates[0] != old["sha256"]:
+            replaced.append((old["sha256"], candidates[0]))
+    carry_over(conn, replaced)
 
     # Titles and authors set by hand win over what the files say.
     from .bookinfo import apply_edits

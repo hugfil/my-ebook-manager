@@ -547,7 +547,7 @@ function bookInfoBox(f, refresh) {
   const authors = h("input", { value: f.authors || "", placeholder: "Authors (several: separate with ;)", "aria-label": "Authors" });
   const g = f.filename_guess || {};
   const save = async (path, body, msg) => {
-    try { await api(path, { shas: [f.sha256], ...body }); toast(msg); refresh(); }
+    try { await api(path, { shas: [f.sha256], whole_book: true, ...body }); toast(msg); refresh(); }
     catch (e) { toast(e.message, true); }
   };
   const form = h("form", { class: "info-edit", hidden: true, onsubmit: e => {
@@ -582,7 +582,7 @@ async function openDrawer(id) {
   const catInput = h("input", { list: "category-names", value: f.category || "", placeholder: "e.g. Development/Java", "aria-label": "Category" });
   const refresh = () => { openDrawer(id); if (VIEW === "library") loadLibrary(); };
   const saveCat = async (path, body, msg) => {
-    try { await api(path, { shas: [f.sha256], ...body }); toast(msg); await loadCategoryList(); refresh(); }
+    try { await api(path, { shas: [f.sha256], whole_book: true, ...body }); toast(msg); await loadCategoryList(); refresh(); }
     catch (e) { toast(e.message, true); }
   };
   // add to a list straight from the panel

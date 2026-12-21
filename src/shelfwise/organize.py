@@ -704,6 +704,7 @@ def build_plan(
 
     plan = Plan(str(dest_abs), lib, folder_tpl, name_tpl, [], style=style, free_bytes=_free_space(dest_abs))
     wanted: list[tuple[PlanItem, str]] = []  # item, base target
+    other_libraries: dict[str, Path] | None = None  # looked up only when a book needs them
     for sha, copies in rows.items():
         if only is not None and sha not in only:
             continue
@@ -739,6 +740,13 @@ def build_plan(
                 source = (r, p)
                 break
             why_not.append(f"{p} changed since the last scan (size {size} instead of {r['size']}): scan the drive again")
+        from_library = None
+        if source is None:
+            if other_libraries is None:
+                other_libraries = _other_libraries(conn, lib, dest_abs)
+            from_library = _library_copy(conn, sha, meta["size"], other_libraries)
+            if from_library:
+                source = (meta, from_library)
         r = source[0] if source else meta
         item = PlanItem(
             sha256=sha, size=meta["size"], title=values["title"],
@@ -748,6 +756,9 @@ def build_plan(
             undecided=sha in undecided, review=bool(review),
         )
         item.why_not = why_not
+        if from_library:
+            item.source = str(from_library)
+            item.notes.append(f"read from the copy in your other library: {from_library}")
         wanted.append((item, base))
 
     # Names are given out in a stable order; books already in the library at
@@ -818,6 +829,133 @@ def build_plan(
     plan.scope = scope
     plan.items.sort(key=lambda i: i.target.casefold())
     return plan
+
+
+def _other_libraries(conn: sqlite3.Connection, lib: str | None, dest_abs: Path) -> dict[str, Path]:
+    """Other library folders that are connected now (id -> folder), from the runs made into them."""
+    out: dict[str, Path] = {}
+    for r in conn.execute("SELECT library, dest FROM organize_runs ORDER BY id"):
+        if r["library"] != lib:
+            out[r["library"]] = Path(r["dest"])  # the latest folder of each library wins
+    found = {}
+    for other, folder in out.items():
+        if not _under(folder, dest_abs) and library_id(folder) == other:
+            found[other] = folder
+    return found
+
+
+def _library_copy(conn: sqlite3.Connection, sha: str, size: int, libraries: dict[str, Path]) -> Path | None:
+    """A copy of this content in another library, when its drive path in the
+    catalog cannot be read (moved or renamed since the last scan, or deleted
+    after it was copied). The copy is checked against the hash when it is read."""
+    if not libraries:
+        return None
+    for r in conn.execute("SELECT library, rel_path, size FROM library_copies WHERE sha256 = ?", (sha,)):
+        folder = libraries.get(r["library"])
+        if folder is None or r["size"] != size:
+            continue
+        p = folder / Path(*r["rel_path"].split("/"))
+        try:
+            if p.stat().st_size == size:
+                return p
+        except OSError:
+            continue
+    return None
+
+
+class CatalogSync:
+    """Keeps the catalog in step with what Shelfwise itself does in a library.
+
+    A library folder can lie inside a drive folder that was scanned (e.g. the
+    library on the same external disk as the books). Its files are then in the
+    catalog too, and when a run renames or moves one of them (a new title or
+    category gives it a new name or folder), the catalog still had the old
+    path: the next copy found nothing there ("Not reachable") until the drive
+    was scanned again. Moves, copies and undos now update those rows at once.
+    """
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+        self.places: list[tuple[int, Path, list[str]]] = []  # volume id, mount, scanned folders
+        for vid, mount in volume_mounts(conn).items():
+            if mount is None:
+                continue
+            roots = [r[0] for r in conn.execute("SELECT DISTINCT root FROM scans WHERE volume_id = ?", (vid,))]
+            try:
+                self.places.append((vid, mount.resolve(), roots))
+            except OSError:
+                continue
+
+    def _where(self, path: Path) -> list[tuple[int, str, bool]]:
+        """(volume id, path on that volume, inside a scanned folder) for each volume holding ``path``."""
+        try:
+            p = path.resolve()
+        except OSError:
+            return []
+        out = []
+        for vid, mount, roots in self.places:
+            try:
+                rel = p.relative_to(mount).as_posix()
+            except ValueError:
+                continue
+            scanned = any(r == "" or rel == r or rel.startswith(r + "/") for r in roots)
+            out.append((vid, rel, scanned))
+        return out
+
+    def _clear(self, vid: int, rel: str, keep_id: int | None = None) -> None:
+        # nothing was at the destination before the move/copy: a row there is stale
+        self.conn.execute("DELETE FROM files WHERE volume_id = ? AND rel_path = ? AND id IS NOT ?",
+                          (vid, rel, keep_id))
+
+    def moved(self, old: Path, new: Path) -> int:
+        n = 0
+        try:
+            st = new.stat()
+        except OSError:
+            return 0
+        new_at = {vid: rel for vid, rel, _ in self._where(new)}
+        for vid, rel, _ in self._where(old):
+            row = self.conn.execute("SELECT id FROM files WHERE volume_id = ? AND rel_path = ?", (vid, rel)).fetchone()
+            if row is None or vid not in new_at:
+                continue
+            self._clear(vid, new_at[vid], row["id"])
+            self.conn.execute(
+                "UPDATE files SET rel_path = ?, filename = ?, mtime = ?, last_seen = ?, missing = 0 WHERE id = ?",
+                (new_at[vid], new.name, st.st_mtime, db.now_iso(), row["id"]))
+            n += 1
+        return n
+
+    def copied(self, new: Path, sha: str, source_id: int | None = None) -> int:
+        """Add the new copy to the catalog when it lands in a scanned folder."""
+        template = self.conn.execute(
+            "SELECT * FROM files WHERE sha256 = ? ORDER BY id = ? DESC, missing, id LIMIT 1", (sha, source_id)).fetchone()
+        if template is None:
+            return 0
+        try:
+            st = new.stat()
+        except OSError:
+            return 0
+        n = 0
+        for vid, rel, scanned in self._where(new):
+            if not scanned:
+                continue
+            self._clear(vid, rel)
+            values = {k: template[k] for k in template.keys() if k != "id"}
+            now = db.now_iso()
+            values.update(volume_id=vid, rel_path=rel, filename=new.name, mtime=st.st_mtime,
+                          ctime=getattr(st, "st_birthtime", st.st_ctime), first_seen=now, last_seen=now, missing=0)
+            cols = ", ".join(values)
+            self.conn.execute(f"INSERT INTO files ({cols}) VALUES ({', '.join('?' * len(values))})",
+                              list(values.values()))
+            n += 1
+        return n
+
+    def removed(self, path: Path) -> int:
+        n = 0
+        for vid, rel, _ in self._where(path):
+            n += self.conn.execute("UPDATE files SET missing = 1 WHERE volume_id = ? AND rel_path = ?",
+                                   (vid, rel)).rowcount
+        return n
 
 
 def _find_moved_copies(plan: Plan, dest_abs: Path, recorded: dict, taken: dict) -> None:
@@ -932,6 +1070,7 @@ def run_plan(
     conn.commit()
     counts = {"copied": 0, "renamed": 0, "adopted": 0, "present": 0, "unavailable": 0, "failed": 0}
     errors: list[tuple[str, str]] = []
+    sync = CatalogSync(conn)
 
     def abs_(rel: str) -> Path:
         return dest / Path(*rel.split("/"))
@@ -955,6 +1094,7 @@ def run_plan(
             dst.parent.mkdir(parents=True, exist_ok=True)
             os.replace(tmp, dst)
             _remove_empty_dirs(abs_(item.current).parent, dest)
+            sync.moved(abs_(item.current), dst)
             _record(conn, lib, run_id, "rename", item, item.current)
             counts["renamed"] += 1
             progress("renamed", item.target)
@@ -985,6 +1125,7 @@ def run_plan(
                     abs_(item.target).parent.mkdir(parents=True, exist_ok=True)
                     os.replace(cur, abs_(item.target))
                     _remove_empty_dirs(cur.parent, dest)
+                    sync.moved(cur, abs_(item.target))
                     _record(conn, lib, run_id, "rename", item, item.current)
                     counts["renamed"] += 1
                     progress("renamed", item.target)
@@ -1007,6 +1148,7 @@ def run_plan(
             if abs_(item.target).exists():
                 raise OrganizeError("a file with this name appeared in the library meanwhile")
             _copy_verified(src, abs_(item.target), item.sha256)
+            sync.copied(abs_(item.target), item.sha256, item.source_id)
             _record(conn, lib, run_id, "copy", item, item.source)
             counts["copied"] += 1
             progress("copied", item.target)
@@ -1093,6 +1235,7 @@ def undo_run(
 
     counts = {"removed": 0, "restored": 0, "kept": 0, "skipped": 0}
     notes: list[tuple[str, str]] = []
+    sync = CatalogSync(conn)
     entries = conn.execute(
         "SELECT * FROM organize_log WHERE run_id = ? ORDER BY id DESC", (run_id,)).fetchall()
     for e in entries:
@@ -1114,6 +1257,7 @@ def undo_run(
                 continue
             p.unlink()
             _remove_empty_dirs(p.parent, dest)
+            sync.removed(p)
             if rec and rec["rel_path"] == e["dst"]:
                 conn.execute("DELETE FROM library_copies WHERE library = ? AND sha256 = ?", (lib, e["sha256"]))
             counts["removed"] += 1
@@ -1127,6 +1271,7 @@ def undo_run(
             old.parent.mkdir(parents=True, exist_ok=True)
             os.replace(p, old)
             _remove_empty_dirs(p.parent, dest)
+            sync.moved(p, old)
             conn.execute("UPDATE library_copies SET rel_path = ? WHERE library = ? AND sha256 = ?",
                          (e["src"], lib, e["sha256"]))
             counts["restored"] += 1

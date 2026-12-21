@@ -366,3 +366,54 @@ def test_a_different_file_of_the_same_size_is_not_moved(conn, lib):
     assert plan.items[0].action == "adopt"
     res = run_plan(conn, plan)
     assert res["copied"] == 1 and (dest / "other.epub").exists()
+
+
+def test_library_inside_a_scanned_drive_stays_in_step_with_the_catalog(conn, tmp_path):
+    """Hugo's case: the library is on the scanned disk. A new category moves the
+    library copy; the catalog must follow without a rescan, and keep the category."""
+    drive = tmp_path / "F"
+    make_epub(drive / "Ebooks" / "fab.epub", title="A Fabulous Failure", authors=["Ann Smith"])
+    scan(conn, drive, name="WD")
+    save_templates(conn, "{category}", "{author} - {title}")
+    dest = drive / "Library"
+    sha = _sha(conn, "fab.epub")
+    cats.set_manual(conn, [sha], "Old")
+    assert run_plan(conn, build_plan(conn, dest))["copied"] == 1
+    # the copy is in the catalog at once (it landed in a scanned folder)
+    rel = {r["rel_path"].split("F/", 1)[1] for r in conn.execute("SELECT rel_path FROM files WHERE missing = 0")}
+    assert rel == {"Ebooks/fab.epub", "Library/Old/Ann Smith - A Fabulous Failure.epub"}
+
+    cats.set_manual(conn, [sha], "New category")
+    res = run_plan(conn, build_plan(conn, dest))
+    assert (res["renamed"], res["failed"]) == (1, 0)
+    rel = {r["rel_path"].split("F/", 1)[1] for r in conn.execute("SELECT rel_path FROM files WHERE missing = 0")}
+    assert rel == {"Ebooks/fab.epub", "Library/New category/Ann Smith - A Fabulous Failure.epub"}
+    # nothing for a rescan to fix, and the category is kept
+    res = scan(conn, drive, name="WD")
+    assert (res.added, res.moved, res.missing, res.updated) == (0, 0, 0, 0)
+    assert conn.execute("SELECT category FROM book_categories WHERE sha256 = ?", (sha,)).fetchone()[0] == "New category"
+    # undo puts the catalog back too
+    undo_run(conn, dest)
+    rel = {r["rel_path"].split("F/", 1)[1] for r in conn.execute("SELECT rel_path FROM files WHERE missing = 0")}
+    assert rel == {"Ebooks/fab.epub", "Library/Old/Ann Smith - A Fabulous Failure.epub"}
+    undo_run(conn, dest)
+    rel = {r["rel_path"].split("F/", 1)[1] for r in conn.execute("SELECT rel_path FROM files WHERE missing = 0")}
+    assert rel == {"Ebooks/fab.epub"}
+
+
+def test_a_library_outside_scanned_folders_adds_nothing_to_the_catalog(conn, lib):
+    n = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+    run_plan(conn, build_plan(conn, lib / "library"))
+    assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == n
+
+
+def test_copy_reads_from_another_library_when_the_drive_copy_is_gone(conn, lib):
+    first = lib / "library1"
+    run_plan(conn, build_plan(conn, first))
+    (lib / "a" / "neuromancer.epub").unlink()  # deleted after it was copied; no rescan
+    plan = build_plan(conn, lib / "library2")
+    [item] = [i for i in plan.items if i.title == "Neuromancer"]
+    assert item.action == "copy" and str(first) in item.source_path
+    assert any("other library" in n for n in item.notes)
+    res = run_plan(conn, plan)
+    assert res["failed"] == 0 and res["unavailable"] == 0
