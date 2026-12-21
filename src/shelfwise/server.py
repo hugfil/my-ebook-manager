@@ -32,6 +32,7 @@ from . import organize as org
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
+from .volume import file_path, volume_mounts
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
@@ -66,7 +67,8 @@ class ApiError(Exception):
 # ------------------------------------------------------------------ data helpers
 
 
-def file_dict(r: sqlite3.Row) -> dict:
+def file_dict(r: sqlite3.Row, mounts: dict | None = None) -> dict:
+    """A file for the page; with ``mounts`` (volume_mounts) also its full path now."""
     keys = r.keys()
     d = {
         k: r[k]
@@ -77,16 +79,15 @@ def file_dict(r: sqlite3.Row) -> dict:
         )
         if k in keys
     }
-    if "last_mount" in keys:
-        d["full_path"] = full_path(r)
+    if mounts is not None:
+        d["full_path"] = full_path(r, mounts)
     return d
 
 
-def full_path(r: sqlite3.Row) -> str | None:
-    mount = r["last_mount"]
-    if not mount:
-        return None
-    return str(Path(mount) / Path(*r["rel_path"].split("/")))
+def full_path(r: sqlite3.Row, mounts: dict) -> str | None:
+    """None when the drive is not connected: under its old letter there may be another disk."""
+    p = file_path(mounts, r)
+    return str(p) if p else None
 
 
 def group_dict(g) -> dict:
@@ -125,10 +126,14 @@ def summary(conn: sqlite3.Connection) -> dict:
             "FROM volumes v LEFT JOIN files f ON f.volume_id = v.id GROUP BY v.id ORDER BY v.name"
         )
     ]
+    mounts = volume_mounts(conn)
     for v in vols:
-        v["online"] = bool(v["last_mount"]) and os.path.isdir(v["last_mount"])
+        mount = mounts[v["id"]]
+        v["online"] = mount is not None
+        if mount:
+            v["last_mount"] = str(mount)
         v["roots"] = [
-            {"root": r["root"], "folder": str(Path(v["last_mount"]) / Path(*r["root"].split("/"))) if v["last_mount"] else None}
+            {"root": r["root"], "folder": str(mount / Path(*r["root"].split("/"))) if mount else None}
             for r in conn.execute(
                 "SELECT root, MAX(started_at) s FROM scans WHERE volume_id = ? GROUP BY root ORDER BY root",
                 (v["id"],),
@@ -208,7 +213,7 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
     offset = max(0, int(q.get("offset", 0)))
     total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
     rows = conn.execute(
-        f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        f"SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source, "
         f"bc.detail AS category_detail, bc.review AS category_review, "
         f"(SELECT COUNT(*) FROM files g WHERE g.sha256 = f.sha256 AND g.missing = 0) AS copies, "
         f"(SELECT MAX(lc.copied_at) FROM library_copies lc WHERE lc.sha256 = f.sha256) AS in_library "
@@ -216,8 +221,9 @@ def list_files(conn: sqlite3.Connection, q: dict) -> dict:
         params + [limit, offset],
     ).fetchall()
     items = []
+    mounts = volume_mounts(conn)
     for r in rows:
-        d = file_dict(r)
+        d = file_dict(r, mounts)
         d["copies"] = r["copies"]
         d["in_library"] = r["in_library"]
         items.append(d)
@@ -257,13 +263,14 @@ def list_books(conn: sqlite3.Connection, q: dict) -> dict:
     matches. Its row shows the version you kept, else the suggested one."""
     base, params = file_filter(q)
     rows = conn.execute(
-        f"SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        f"SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source, "
         f"bc.detail AS category_detail, bc.review AS category_review, "
         f"(SELECT MAX(lc.copied_at) FROM library_copies lc WHERE lc.sha256 = f.sha256) AS in_library "
         f"{base} ORDER BY f.id",
         params,
     ).fetchall()
     key_of, by_key = book_groups(conn)
+    mounts = volume_mounts(conn)
     books: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
         books.setdefault(key_of.get(r["sha256"], r["sha256"][:16]), []).append(r)
@@ -279,7 +286,7 @@ def list_books(conn: sqlite3.Connection, q: dict) -> dict:
             pick = next((r for sha in want for r in rs if r["sha256"] == sha), None)
         if pick is None:
             pick = sorted(rs, key=lambda r: (r["meta_source"] != "embedded", r["id"]))[0]
-        d = file_dict(pick)
+        d = file_dict(pick, mounts)
         d.update(
             key=key,
             formats=sorted({r["format"] for r in rs}),
@@ -302,7 +309,7 @@ def list_books(conn: sqlite3.Connection, q: dict) -> dict:
 
 def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
     r = conn.execute(
-        "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        "SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source, "
         "bc.detail AS category_detail, bc.review AS category_review, ol.status AS online_status, "
         "ol.provider AS online_provider, ol.query AS online_query, ol.data AS online_data FROM files f JOIN volumes v ON v.id = f.volume_id "
         "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
@@ -311,7 +318,7 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
     ).fetchone()
     if not r:
         raise ApiError(404, "file not found")
-    d = {k: r[k] for k in r.keys() if k not in ("last_mount", "online_data", "online_query")}
+    d = {k: r[k] for k in r.keys() if k not in ("online_data", "online_query")}
     d["online_subjects"] = []
     if r["online_status"] == "error":
         d["online_error"] = json.loads(r["online_data"] or "{}").get("error")
@@ -323,7 +330,7 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
             "authors": data.get("authors") or [],
             "match": match_quality(r["title"], r["authors"], r["online_query"], data),
         }
-    d["full_path"] = full_path(r)
+    d["full_path"] = full_path(r, volume_mounts(conn))
     d["edited"] = bookinfo.edits(conn, [r["sha256"]]).get(r["sha256"])
     d["filename_guess"] = bookinfo.filename_guess(r["rel_path"])
     d["copies"] = [
@@ -669,7 +676,7 @@ class App:
             return {
                 "folder_template": folder, "name_template": name,
                 "defaults": {"folder_template": org.DEFAULT_FOLDER_TEMPLATE, "name_template": org.DEFAULT_NAME_TEMPLATE},
-                "fields": org.FIELDS, "dest": db.get_setting(conn, "library_dest") or "",
+                "fields": org.FIELDS, "dest": org.remembered_dest(conn),
                 "style": org.name_style(conn).as_dict(), "plain_style": org.PLAIN.as_dict(),
                 "presets": org.presets(conn),
             }
@@ -685,6 +692,7 @@ class App:
         dest = (q.get("dest") or "").strip()
         if not dest:
             raise ApiError(400, "choose the library folder")
+        dest = org.reachable_dest(conn, dest)
         if path == "/api/consolidate/report":
             rep = org.deletable(conn, dest)
             rep["history"] = org.history(conn, dest)
@@ -745,6 +753,8 @@ class App:
         dest = (body.get("dest") or "").strip()
         if not dest:
             raise ApiError(400, "choose the library folder (e.g. a folder on the external disk)")
+        with self.connect() as conn:
+            dest = org.reachable_dest(conn, dest)
         skip = bool(body.get("skip_undecided"))
         only, scope = self._scope(body.get("scope"))
         if path == "/api/organize/plan":
@@ -753,7 +763,7 @@ class App:
                     plan = org.build_plan(conn, dest, skip_undecided=skip, only=only, scope=scope)
                 except (org.OrganizeError, ValueError) as exc:
                     raise ApiError(400, str(exc))
-                db.set_setting(conn, "library_dest", plan.dest)
+                org.remember_dest(conn, plan)
             return {"summary": plan.summary(), "items": [i.as_dict() for i in plan.items],
                     "extras": plan.extras[:200]}
         if path == "/api/consolidate":
@@ -818,7 +828,7 @@ class App:
             with self.connect() as conn:
                 d = file_detail(conn, _int(body.get("id")))
             if not d["full_path"]:
-                raise ApiError(404, "unknown location")
+                raise ApiError(404, f"the drive \"{d['volume']}\" is not connected")
             open_path(d["full_path"], reveal=bool(body.get("reveal")))
             return {"ok": True}
         if path == "/api/categorize":

@@ -1124,7 +1124,7 @@ async function loadDrives() {
     h("h3", {}, v.name, h("span", { class: "badge " + (v.online ? "keep" : "muted") }, v.online ? "connected" : "not connected")),
     h("div", { class: "meta" }, `${plural(v.files - v.missing, "file")} · ${size(v.bytes)}` + (v.missing ? ` · ${v.missing} missing` : "")),
     h("div", { class: "meta" }, "Last scan: " + (v.last_scan_at ? new Date(v.last_scan_at).toLocaleString() : "never")),
-    v.last_mount ? h("div", { class: "meta" }, "Mounted at: " + v.last_mount) : null,
+    v.last_mount ? h("div", { class: "meta" }, (v.online ? "Connected at: " : "Last seen at: ") + v.last_mount) : null,
     h("div", { class: "roots" }, v.roots.map(r => h("div", {},
       h("code", {}, "/" + r.root),
       h("button", { class: "secondary", disabled: !v.online || !r.folder, onclick: () => startScan(r.folder, v.name) }, "Rescan")))),
@@ -1236,9 +1236,18 @@ async function loadConsolidate() {
     con.plainStyle = d.plain_style;
     renderPresets(d.presets);
     if (d.dest && !$("#plan-dest").value) $("#plan-dest").value = d.dest;
+    con.dest = d.dest;
     put($("#tpl-fields"), ...Object.entries(d.fields).map(([k, help]) =>
       h("button", { type: "button", title: help, onclick: () => insertField(k) }, `{${k}}`)));
     con.loaded = true;
+  } else if (con.dest && $("#plan-dest").value === con.dest) {
+    // the library's drive may have come back under another letter meanwhile
+    const { dest } = await api("/api/organize");
+    if (dest !== con.dest) {
+      $("#plan-dest").value = con.dest = dest;
+      con.plan = null;
+      $("#plan-out").hidden = true;
+    }
   }
   if ($("#plan-dest").value.trim()) loadReport();
   if (con.autoPlan) {
@@ -1502,7 +1511,7 @@ async function makePlan() {
     await saveTemplates(true);
     con.planScope = planScope();
     con.plan = await api("/api/organize/plan", { dest: $("#plan-dest").value.trim(), skip_undecided: $("#plan-skip").checked, scope: con.planScope });
-    $("#plan-dest").value = con.plan.summary.dest;
+    $("#plan-dest").value = con.dest = con.plan.summary.dest;
     $("#plan-where").textContent = `into ${con.plan.summary.dest}`;
     renderPlan();
     loadReport();

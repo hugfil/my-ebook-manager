@@ -14,6 +14,7 @@ from .duplicates import KINDS, find_duplicates, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
 from .scanner import ScanError, scan
 from . import organize as org
+from .volume import file_path, volume_mounts
 
 
 def human_size(n: int | None) -> str:
@@ -88,10 +89,13 @@ def cmd_volumes(args, conn) -> int:
     ).fetchall()
     if not rows:
         print("No volumes yet. Start with: shelfwise scan <folder> --name \"<disk name>\"")
+    mounts = volume_mounts(conn)
     for r in rows:
+        mount = mounts[r["id"]]
+        where = f"connected at {mount}" if mount else f"not connected, last at {r['last_mount'] or '-'}"
         print(
             f"{r['name']}: {r['n']} files ({human_size(r['bytes'])}), {r['gone'] or 0} missing; "
-            f"id {r['volume_uuid'] or '-'}; last mount {r['last_mount'] or '-'}; "
+            f"id {r['volume_uuid'] or '-'}; {where}; "
             f"last scan {r['last_scan_at'] or '-'}"
         )
     return 0
@@ -188,7 +192,7 @@ def cmd_list(args, conn) -> int:
 
 def cmd_show(args, conn) -> int:
     r = conn.execute(
-        "SELECT f.*, v.name AS volume, v.last_mount, bc.category, bc.source AS category_source, "
+        "SELECT f.*, v.name AS volume, bc.category, bc.source AS category_source, "
         "bc.detail AS category_detail FROM files f JOIN volumes v ON v.id = f.volume_id "
         "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.id = ?",
         (args.file_id,),
@@ -198,6 +202,7 @@ def cmd_show(args, conn) -> int:
         return 1
     for key in r.keys():
         print(f"{key:12} {r[key]}")
+    print(f"{'full_path':12} {file_path(volume_mounts(conn), r) or '- (drive not connected)'}")
     copies = conn.execute(
         "SELECT f.id, v.name AS volume, f.rel_path FROM files f JOIN volumes v ON v.id = f.volume_id "
         "WHERE f.sha256 = ? AND f.id != ? AND f.missing = 0",
@@ -680,6 +685,10 @@ def _consolidate_scope(conn, args) -> tuple[set[str] | None, str | None]:
 
 def cmd_consolidate(args, conn) -> int:
     try:
+        dest = org.reachable_dest(conn, args.dest)
+        if dest != args.dest:
+            print(f"The library drive has another letter now: using {dest}")
+            args.dest = dest
         if args.action in ("preview", "run"):
             only, scope = _consolidate_scope(conn, args)
             plan = org.build_plan(conn, args.dest, skip_undecided=args.skip_undecided, only=only, scope=scope)
