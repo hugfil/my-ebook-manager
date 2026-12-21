@@ -105,7 +105,8 @@ def test_use_filename_and_reset_when_drive_offline(conn, tmp_path):
     assert got[f"{HACKING}.epub"] == (HACKING, None)  # "Unknown" placeholder dropped
 
     # drive not connected: reset uses the file name and refreshes at the next scan
-    conn.execute("UPDATE volumes SET last_mount = ?", (str(tmp_path / "gone"),))
+    # (no id either, or Windows would find the drive again under its letter)
+    conn.execute("UPDATE volumes SET last_mount = ?, volume_uuid = NULL", (str(tmp_path / "gone"),))
     bookinfo.reset(conn, shas[:1])
     r = conn.execute("SELECT * FROM files WHERE sha256 = ?", (shas[0],)).fetchone()
     assert (r["title"], r["meta_source"], r["meta_version"]) == ("Clean Code", "filename", 0)

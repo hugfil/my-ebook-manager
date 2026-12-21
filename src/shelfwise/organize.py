@@ -33,8 +33,6 @@ import os
 import re
 import shutil
 import sqlite3
-import string
-import sys
 import unicodedata
 import uuid
 from collections import defaultdict
@@ -44,7 +42,7 @@ from typing import Callable
 
 from . import db
 from .normalize import split_authors
-from .volume import volume_id
+from .volume import drive_roots, file_path, volume_mounts
 
 DEFAULT_FOLDER_TEMPLATE = "{category}"
 DEFAULT_NAME_TEMPLATE = "{author} - {title}[ ({year})]"
@@ -506,46 +504,58 @@ def with_suffix_number(rel: str, n: int) -> str:
 # ------------------------------------------------------------------ where things are
 
 
-def volume_mounts(conn: sqlite3.Connection) -> dict[int, Path | None]:
-    """Current mount of every scanned volume, or None when it is not connected.
-
-    The last mount is used when it exists and (if the volume id is known) still
-    holds the same volume; on Windows other drive letters are tried by serial.
-    """
-    out: dict[int, Path | None] = {}
-    letters: dict[str, Path] | None = None
-    for v in conn.execute("SELECT id, volume_uuid, last_mount FROM volumes"):
-        mount = Path(v["last_mount"]) if v["last_mount"] else None
-        ok = bool(mount and mount.is_dir())
-        if ok and v["volume_uuid"]:
-            current = volume_id(mount)
-            ok = current is None or current == v["volume_uuid"]
-        if not ok and v["volume_uuid"] and sys.platform == "win32":
-            if letters is None:
-                letters = {}
-                for d in string.ascii_uppercase:
-                    root = Path(f"{d}:\\")
-                    if root.exists():
-                        serial = volume_id(root)
-                        if serial:
-                            letters[serial] = root
-            mount = letters.get(v["volume_uuid"])
-            ok = mount is not None
-        out[v["id"]] = mount if ok else None
-    return out
-
-
-def _abs(mounts: dict[int, Path | None], row) -> Path | None:
-    mount = mounts.get(row["volume_id"])
-    return mount / Path(*row["rel_path"].split("/")) if mount else None
-
-
 def library_id(dest: Path) -> str | None:
     marker = dest / META_DIR / "library.json"
     try:
         return json.loads(marker.read_text(encoding="utf-8"))["id"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _off_drive(path: str) -> str | None:
+    """The path without its drive ("E:\\Ebooks\\Library" -> "Ebooks/Library"); None for a relative path."""
+    p = Path(path)
+    return p.relative_to(p.anchor).as_posix() if p.anchor else None
+
+
+def locate_library(conn: sqlite3.Connection, dest: str, lib: str | None = None) -> str:
+    """Where the library folder ``dest`` is now, when its drive got another letter.
+
+    The same folder is looked for on the other drives and must hold the marker
+    of that library (``lib``, or the one copied into that folder before). When it
+    is not found, ``dest`` is returned as it is.
+    """
+    rel = _off_drive(dest)
+    if rel is None:
+        return dest
+    if lib is None:
+        runs = conn.execute("SELECT library, dest FROM organize_runs ORDER BY id DESC").fetchall()
+        lib = next((r["library"] for r in runs if r["dest"].casefold() == dest.casefold()), None) or next(
+            (r["library"] for r in runs if (_off_drive(r["dest"]) or "").casefold() == rel.casefold()), None)
+    if lib is None or library_id(Path(dest)) == lib:
+        return dest
+    for root in drive_roots():
+        if library_id(root / rel) == lib:
+            return str(root / rel)
+    return dest
+
+
+def reachable_dest(conn: sqlite3.Connection, dest: str) -> str:
+    """A library folder given by the user. It is only looked for elsewhere when its
+    drive is gone, so a folder on a connected drive is never replaced by another."""
+    anchor = Path(dest).anchor
+    return dest if not anchor or os.path.isdir(anchor) else locate_library(conn, dest)
+
+
+def remembered_dest(conn: sqlite3.Connection) -> str:
+    """The library folder used last, under the letter its drive has now."""
+    dest = db.get_setting(conn, "library_dest") or ""
+    return locate_library(conn, dest, db.get_setting(conn, "library_dest_id") or None) if dest else ""
+
+
+def remember_dest(conn: sqlite3.Connection, plan: "Plan") -> None:
+    db.set_setting(conn, "library_dest", plan.dest)
+    db.set_setting(conn, "library_dest_id", plan.library or "")
 
 
 def _create_library(dest: Path) -> str:
@@ -684,7 +694,7 @@ def build_plan(
     style.validate()
     dest_abs = dest.resolve() if dest.exists() else dest.absolute()
 
-    mounts = volume_mounts(conn)
+    mounts = volume_mounts(conn, fresh=True)
     rows: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for r in conn.execute(
         "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
@@ -722,7 +732,7 @@ def build_plan(
         source = None
         why_not: list[str] = []  # why each copy cannot be read, shown when none can
         for r in sorted(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"])):
-            p = _abs(mounts, r)
+            p = file_path(mounts, r)
             if p is None:
                 why_not.append(f"drive '{r['volume']}' is not connected")
                 continue
@@ -838,7 +848,8 @@ def _other_libraries(conn: sqlite3.Connection, lib: str | None, dest_abs: Path) 
         if r["library"] != lib:
             out[r["library"]] = Path(r["dest"])  # the latest folder of each library wins
     found = {}
-    for other, folder in out.items():
+    for other, last in out.items():
+        folder = Path(locate_library(conn, str(last), other))
         if not _under(folder, dest_abs) and library_id(folder) == other:
             found[other] = folder
     return found
@@ -877,7 +888,7 @@ class CatalogSync:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
         self.places: list[tuple[int, Path, list[str]]] = []  # volume id, mount, scanned folders
-        for vid, mount in volume_mounts(conn).items():
+        for vid, mount in volume_mounts(conn, fresh=True).items():
             if mount is None:
                 continue
             roots = [r[0] for r in conn.execute("SELECT DISTINCT root FROM scans WHERE volume_id = ?", (vid,))]
@@ -1309,14 +1320,14 @@ def deletable(conn: sqlite3.Connection, dest: str | os.PathLike) -> dict:
         for c in g.contents:
             if decisions.get(c.sha256) == "discard" and kept:
                 kept_for[c.sha256] = kept
-    mounts = volume_mounts(conn)
+    mounts = volume_mounts(conn, fresh=True)
     files = []
     outside: set[str] = set()
     for r in conn.execute(
         "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
         "WHERE f.missing = 0 ORDER BY v.name, f.rel_path"
     ):
-        p = _abs(mounts, r)
+        p = file_path(mounts, r)
         if p is not None and _under(p, dest):
             continue  # the library itself
         outside.add(r["sha256"])

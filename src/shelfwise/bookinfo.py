@@ -14,6 +14,7 @@ from typing import Iterable
 
 from . import db
 from .metadata import clean, extract, guess_from_name, junk_author
+from .volume import file_path, volume_mounts
 
 UNSET = object()
 
@@ -135,14 +136,12 @@ def use_filename(conn: sqlite3.Connection, shas: Iterable[str]) -> dict:
 def _reread(conn: sqlite3.Connection, sha: str) -> None:
     """Read title/author from a copy that can be reached now; otherwise on the next scan."""
     rows = conn.execute(
-        "SELECT f.id, f.rel_path, v.last_mount FROM files f JOIN volumes v ON v.id = f.volume_id "
-        "WHERE f.sha256 = ? AND f.missing = 0 ORDER BY f.id", (sha,)
+        "SELECT id, volume_id, rel_path FROM files WHERE sha256 = ? AND missing = 0 ORDER BY id", (sha,)
     ).fetchall()
+    mounts = volume_mounts(conn)
     for r in rows:
-        if not r["last_mount"]:
-            continue
-        path = Path(r["last_mount"]) / Path(*r["rel_path"].split("/"))
-        if path.is_file():
+        path = file_path(mounts, r)
+        if path is not None and path.is_file():
             meta = extract(path)
             conn.execute(
                 "UPDATE files SET title = ?, authors = ?, meta_source = ? WHERE sha256 = ?",

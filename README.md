@@ -16,7 +16,8 @@ online service is used unless you run the optional online lookup.
    *adds to* the same catalog, so you can scan your laptop today, an external
    disk tomorrow and a USB stick next week, then compare everything together.
 2. For every ebook the catalog stores: disk name (plus the volume id when the
-   OS exposes one, so the disk is recognised even under another drive letter),
+   OS exposes one, so the disk is recognised even under another drive letter,
+   without a new scan),
    path, size, dates, SHA-256 hash, format and the metadata found inside the
    file (title, authors, ISBN, publisher, year, language, pages).
 3. **Find duplicates** in tiers, from certain to likely. You always decide:
@@ -385,7 +386,8 @@ be filled step by step. Running it with *All books* later copies whatever is
 still missing.
 
 The library folder gets a small `.shelfwise/library.json` marker, so it is
-recognised after a drive letter change. If you later scan the library folder
+found again after a drive letter change: *Copy to library* then shows its folder
+under the new letter. If you later scan the library folder
 itself, its files show up as identical copies of the originals, which is
 expected.
 

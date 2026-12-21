@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import __version__, db
+from .volume import file_path, volume_mounts
 
 MAX_NAME = 80
 
@@ -145,11 +146,12 @@ def books(conn: sqlite3.Connection, shas: list[str]) -> tuple[list[dict], int]:
     out: list[dict] = []
     shas = list(dict.fromkeys(shas))
     found: set[str] = set()
+    mounts = volume_mounts(conn)
     for i in range(0, len(shas), 500):
         part = shas[i:i + 500]
         marks = ",".join("?" * len(part))
         rows = conn.execute(
-            "SELECT f.*, v.name AS volume, v.last_mount, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
+            "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
             f"LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.sha256 IN ({marks}) "
             "ORDER BY f.sha256, f.missing, (f.meta_source = 'embedded') DESC, f.id",
             part,
@@ -173,20 +175,18 @@ def books(conn: sqlite3.Connection, shas: list[str]) -> tuple[list[dict], int]:
                 "language": b["language"] or "",
                 "category": b["category"] or "",
                 "where": [{"drive": r["volume"], "path": r["rel_path"], "missing": bool(r["missing"])} for r in rs],
-                "available": any(_reachable(r) for r in rs),
+                "available": any(_reachable(r, mounts) for r in rs),
             })
     out.sort(key=lambda b: (b["title"].lower(), b["authors"].lower()))
     return out, len(set(shas) - found)
 
 
-def _path(r: sqlite3.Row) -> Path | None:
-    if r["missing"] or not r["last_mount"]:
-        return None
-    return Path(r["last_mount"]) / Path(*r["rel_path"].split("/"))
+def _path(r: sqlite3.Row, mounts: dict) -> Path | None:
+    return None if r["missing"] else file_path(mounts, r)
 
 
-def _reachable(r: sqlite3.Row) -> bool:
-    p = _path(r)
+def _reachable(r: sqlite3.Row, mounts: dict) -> bool:
+    p = _path(r, mounts)
     return p is not None and p.is_file()
 
 
@@ -200,11 +200,12 @@ MIME = {
 def ebook_file(conn: sqlite3.Connection, sha: str) -> tuple[Path, str, str] | None:
     """A copy of this content that can be read now: (path, file name, MIME type)."""
     rows = conn.execute(
-        "SELECT f.rel_path, f.filename, f.format, f.size, f.missing, v.last_mount FROM files f "
-        "JOIN volumes v ON v.id = f.volume_id WHERE f.sha256 = ? ORDER BY f.missing, f.id", (sha,)
+        "SELECT f.rel_path, f.filename, f.format, f.size, f.missing, f.volume_id FROM files f "
+        "WHERE f.sha256 = ? ORDER BY f.missing, f.id", (sha,)
     ).fetchall()
+    mounts = volume_mounts(conn)
     for r in rows:
-        p = _path(r)
+        p = _path(r, mounts)
         if p is not None and p.is_file() and p.stat().st_size == r["size"]:
             return p, r["filename"], MIME.get(r["format"], "application/octet-stream")
     return None
