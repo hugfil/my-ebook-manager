@@ -51,9 +51,120 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => (t.hidden = true), isError ? 6000 : 3000);
 }
 
+// A text field with a list to choose from. Opening it shows the whole list with the
+// current value marked, whatever is in the field; typing filters it, and a text that is
+// not in the list can be used as a new entry. items() returns [{ value, label, depth,
+// within, count }], where depth and within (the parent) draw a tree. Nothing is saved
+// here: the form around the field decides what to do with its value.
+let comboCount = 0;
+const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function combo(input, items) {
+  const pop = h("div", { class: "pop", popover: "manual", role: "listbox", id: "combo-" + ++comboCount });
+  const btn = h("button", { type: "button", class: "combo-btn", tabindex: "-1", "aria-label": "Show all" });
+  const el = h("span", { class: "combo" });
+  if (input.parentNode) input.replaceWith(el);
+  el.append(input, btn, pop);
+  for (const [k, v] of Object.entries({ role: "combobox", "aria-expanded": "false", "aria-controls": pop.id, "aria-autocomplete": "list" })) input.setAttribute(k, v);
+  let enabled = true, isOpen = false, active = -1, opts = [];
+
+  function mark(i) {
+    active = i;
+    opts.forEach((o, j) => o.classList.toggle("active", j === i));
+    if (opts[i]) { opts[i].scrollIntoView({ block: "nearest" }); input.setAttribute("aria-activedescendant", opts[i].id); }
+    else input.removeAttribute("aria-activedescendant");
+  }
+  function place() {
+    if (!input.isConnected) return close();
+    const r = input.getBoundingClientRect(), gap = 4, edge = 8;
+    const below = innerHeight - r.bottom - gap - edge, above = r.top - gap - edge;
+    const up = below < 220 && above > below;
+    pop.style.width = Math.min(Math.max(r.width, 260), innerWidth - 2 * edge) + "px";
+    pop.style.maxHeight = Math.max(120, Math.min(340, up ? above : below)) + "px";
+    pop.style.left = Math.max(edge, Math.min(r.left, innerWidth - pop.offsetWidth - edge)) + "px";
+    pop.style.top = (up ? r.top - gap - pop.offsetHeight : r.bottom + gap) + "px";
+  }
+  const follow = e => { if (e.target !== pop) place(); };
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    if (pop.isConnected) pop.hidePopover();
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    removeEventListener("scroll", follow, true);
+    removeEventListener("resize", follow);
+  }
+  function pick(value) {
+    input.value = value;
+    close();
+    input.focus();
+  }
+  async function open(filter = "") {
+    if (!enabled) return;
+    const all = await items();
+    if (!enabled || !input.isConnected || document.activeElement !== input) return;
+    if (filter && input.value.trim() !== filter) return;  // typed on while the list was loading
+    const want = plain(filter), cur = plain(input.value.trim());
+    const rows = all.filter(i => !want || plain(i.value).includes(want));
+    const add = filter && !all.some(i => plain(i.value) === want) ? filter : null;
+    const row = (cls, value, ...inside) => {
+      const o = h("div", { class: "opt " + cls, role: "option", "aria-selected": String(plain(value) === cur), onclick: () => pick(value) }, ...inside);
+      o.value = value;
+      return o;
+    };
+    opts = rows.map(i => row((want ? "" : "d" + Math.min(i.depth || 0, 3)) + (plain(i.value) === cur ? " on" : ""), i.value,
+      h("span", { class: "name" }, i.label, want && i.within ? h("span", { class: "in" }, `  in ${i.within}`) : null),
+      i.count ? h("span", { class: "n" }, i.count) : null));
+    if (add) opts.push(row("new", add, h("span", { class: "name" }, `New: “${add}”`)));
+    opts.forEach((o, i) => { o.id = `${pop.id}-${i}`; });
+    if (!opts.length) return close();
+    put(pop, ...opts);
+    if (!isOpen) {
+      isOpen = true;
+      pop.showPopover();
+      input.setAttribute("aria-expanded", "true");
+      addEventListener("scroll", follow, true);
+      addEventListener("resize", follow);
+    }
+    place();
+    mark(want ? 0 : opts.findIndex(o => o.classList.contains("on")));
+    if (!want && opts[active]) pop.scrollTop = opts[active].offsetTop - pop.clientHeight / 2;
+  }
+  input.addEventListener("input", () => open(input.value.trim()));
+  input.addEventListener("click", () => { if (!isOpen) { input.select(); open(); } });
+  input.addEventListener("blur", close);
+  btn.addEventListener("mousedown", e => e.preventDefault());  // the field keeps the focus
+  btn.addEventListener("click", () => { if (isOpen) return close(); input.focus(); input.select(); open(); });
+  pop.addEventListener("mousedown", e => e.preventDefault());
+  input.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!isOpen) open();
+      else mark((active + (e.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + opts.length) % opts.length);
+    } else if (isOpen && e.key === "Escape") {
+      e.preventDefault(); e.stopImmediatePropagation(); close();
+    } else if (isOpen && e.key === "Enter") {
+      // Enter first fills in the marked entry; when it is already in the field, Enter goes to the form
+      const value = opts[active] && opts[active].value;
+      if (value !== undefined && value !== input.value.trim()) { e.preventDefault(); e.stopImmediatePropagation(); pick(value); } else close();
+    }
+  });
+  return { el, open, enable: on => { enabled = on; btn.hidden = !on; if (!on) close(); } };
+}
+
+async function categoryItems() {
+  if (!CATS.length) await loadCategoryList();
+  const known = new Set(CATS.map(c => c.path));
+  return CATS.map(c => {
+    const at = c.path.lastIndexOf("/"), within = at < 0 ? "" : c.path.slice(0, at);
+    const inTree = !within || known.has(within);
+    return { value: c.path, label: inTree ? c.path.slice(at + 1) : c.path, within: inTree ? within : "",
+      depth: inTree && within ? within.split("/").length : 0, count: c.books };
+  });
+}
+
 // In-page questions instead of the browser's confirm() and prompt(): same look as the
 // app, Enter / Esc work, and the text says what will happen.
-function ask({ title = "", text = "", input = false, value = "", placeholder = "", list = "", ok = "OK", danger = false } = {}) {
+function ask({ title = "", text = "", input = false, value = "", placeholder = "", categories = false, ok = "OK", danger = false } = {}) {
   const dlg = $("#ask");
   $("#ask-title").textContent = title;
   $("#ask-title").hidden = !title;
@@ -62,12 +173,13 @@ function ask({ title = "", text = "", input = false, value = "", placeholder = "
   field.hidden = !input;
   field.value = value;
   field.placeholder = placeholder;
-  if (list) field.setAttribute("list", list); else field.removeAttribute("list");
+  askCombo.enable(categories);
   $("#ask-ok").textContent = ok;
   $("#ask-ok").className = danger ? "danger-ok" : "";
   dlg.returnValue = "";
   dlg.showModal();
   if (input) { field.focus(); field.select(); } else $("#ask-ok").focus();
+  if (categories) askCombo.open();
   return new Promise(resolve => {
     dlg.addEventListener("close", () => {
       const yes = dlg.returnValue === "ok";
@@ -75,6 +187,7 @@ function ask({ title = "", text = "", input = false, value = "", placeholder = "
     }, { once: true });
   });
 }
+const askCombo = combo($("#ask-input"), categoryItems);
 $("#ask-input").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); $("#ask").close("ok"); }
 });
@@ -106,8 +219,6 @@ async function loadSummary() {
   $("#dupe-count").textContent = SUMMARY.dupe_pending || "";
   for (const sel of ["#lib-volume", "#dupe-volume"]) fillSelect($(sel), SUMMARY.volumes.map(v => v.name));
   fillSelect($("#lib-format"), SUMMARY.formats.map(f => f.format));
-  const dl = $("#volume-names");
-  put(dl, ...SUMMARY.volumes.map(v => h("option", { value: v.name })));
   return SUMMARY;
 }
 
@@ -145,7 +256,7 @@ document.addEventListener("keydown", e => {
 });
 // close an open "More" menu after a choice or a click elsewhere
 document.addEventListener("click", e => {
-  for (const d of $$("details.more[open]")) if (!d.contains(e.target) || e.target.closest(".menu button")) d.open = false;
+  for (const d of $$("details.more[open]")) if (!d.contains(e.target) || e.target.closest(".menu > button")) d.open = false;
 });
 
 // ------------------------------------------------------------------ theme (auto / light / dark)
@@ -179,7 +290,6 @@ async function loadCategoryList() {
   CATS = d.categories;
   CATINFO = d;
   $("#review-count-nav").textContent = d.review || "";
-  put($("#category-names"), ...CATS.map(c => h("option", { value: c.path })));
   const cur = $("#lib-category").value;
   if (cur && !cur.startsWith("__") && !CATS.some(c => c.path === cur)) $("#lib-category").value = "";
   return d;
@@ -338,7 +448,7 @@ async function bulk(path, body, msg) {
 }
 $("#bulk-setcat").addEventListener("click", async () => {
   const category = await promptBox("Use / for sub-categories. It is kept after rescans and wins over automatic suggestions.", "",
-    { title: `Category for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Development/Java", list: "category-names", ok: "Set category" });
+    { title: `Category for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Development/Java", categories: true, ok: "Set category" });
   if (!category || !category.trim()) return;
   bulk("/api/category/set", { category: category.trim() }, `Category set to ${category.trim()}.`);
 });
@@ -579,7 +689,8 @@ async function openDrawer(id) {
     ["Read error", f.meta_error], ["SHA-256", f.sha256], ["First seen", f.first_seen], ["Last seen", f.last_seen],
     ["Status", f.missing ? "missing on last scan" : null],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");
-  const catInput = h("input", { list: "category-names", value: f.category || "", placeholder: "e.g. Development/Java", "aria-label": "Category" });
+  const catInput = h("input", { value: f.category || "", placeholder: "Choose or type a category", "aria-label": "Category", autocomplete: "off" });
+  const catField = combo(catInput, categoryItems).el;
   const refresh = () => { openDrawer(id); if (VIEW === "library") loadLibrary(); };
   const saveCat = async (path, body, msg) => {
     try { await api(path, { shas: [f.sha256], whole_book: true, ...body }); toast(msg); await loadCategoryList(); refresh(); }
@@ -618,7 +729,7 @@ async function openDrawer(id) {
         h("button", { type: "button", onclick: () => saveCat("/api/review/accept", {}, "Category accepted.") }, "Accept"),
         h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/review/reject", {}, "Suggestion rejected.") }, "Reject")) : null,
       h("form", { class: "row", onsubmit: e => { e.preventDefault(); const c = catInput.value.trim(); if (c) saveCat("/api/category/set", { category: c }, "Category saved."); } },
-        catInput, h("button", {}, "Set"),
+        catField, h("button", {}, "Set"),
         f.category_source === "manual" ? h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/category/clear", {}, "Back to automatic.") }, "Use automatic") : null),
       h("button", { type: "button", class: "link", onclick: () => lookupOne(f) }, f.online_status ? "Look up online again" : "Look up online")),
     main.length ? h("dl", {}, main.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
@@ -635,7 +746,12 @@ async function openDrawer(id) {
   $("#drawer").hidden = false;
 }
 $("#drawer-close").addEventListener("click", () => ($("#drawer").hidden = true));
-document.addEventListener("keydown", e => { if (e.key === "Escape") $("#drawer").hidden = true; });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || $("dialog[open]") || e.target.closest?.("option")) return;  // an open drop-down closes itself
+  const menus = $$("details.more[open]");  // Esc closes an open menu first, then the panel
+  if (menus.length) menus.forEach(d => (d.open = false));
+  else $("#drawer").hidden = true;
+});
 
 // ------------------------------------------------------------------ duplicates
 // "To decide" shows one book at a time with its versions side by side; one click
@@ -983,6 +1099,7 @@ async function reviewAction(path, shas, msg, extra = {}) {
     toast(msg); CATS = []; loadCategories();
   } catch (e) { toast(e.message, true); }
 }
+combo($("#review-category"), categoryItems);
 $("#review-all").addEventListener("change", e => {
   reviewSel.clear();
   if (e.target.checked) REVIEW.forEach(i => reviewSel.add(i.sha256));
@@ -1029,8 +1146,8 @@ function renderRules() {
   const rows = RULES.filter(r => !f || r.keyword.includes(f) || r.category.toLowerCase().includes(f));
   put($("#rule-list"), ...rows.slice(0, 400).map(r => h("tr", {},
     h("td", {}, h("code", {}, r.keyword)), h("td", {}, r.category),
-    h("td", {}, h("select", { class: "weight w" + r.priority, onchange: e => saveRule(r, { priority: +e.target.value }) },
-      [[1, "specific"], [0, "normal"], [-1, "generic"]].map(([v, l]) => h("option", { value: v, selected: v === r.priority }, l)))),
+    h("td", {}, h("select", { class: "weight w" + r.priority, "aria-label": "Weight", onchange: e => saveRule(r, { priority: +e.target.value }) },
+      [[1, "Specific"], [0, "Normal"], [-1, "Generic"]].map(([v, l]) => h("option", { value: v, selected: v === r.priority }, l)))),
     h("td", {}, h("button", { class: "link", title: "Edit the words that cancel this rule",
       onclick: async () => {
         const u = await promptBox("Separate words with commas. Leave empty for none.", (r.unless || "").replace(/; /g, ", "), { title: `Words that cancel “${r.keyword}”`, ok: "Save" });
@@ -1054,6 +1171,7 @@ $("#rule-add").addEventListener("submit", e => {
     "Rule added. In Categories, use Find categories to apply it.");
   $("#rule-keyword").value = ""; $("#rule-unless").value = "";
 });
+combo($("#rule-category"), categoryItems);
 $("#rule-reset").addEventListener("click", async () => {
   if (await confirmBox("Your own rules will be removed.", { title: "Replace all keyword rules with the defaults?", ok: "Reset rules", danger: true }))
     catAction("/api/rules/reset", {}, "Rules reset.");
@@ -1087,7 +1205,7 @@ $("#google-key-form").addEventListener("submit", ev => {
 });
 $("#google-key-clear").addEventListener("click", () => saveGoogleKey("", "Google API key removed."));
 let LOOKUP_PENDING = null;
-const lookupChoice = () => ({ scope: $("input[name=lookup-scope]:checked").value, again: $("#lookup-again").value });
+const lookupChoice = () => ({ scope: $("#lookup-scope").value, again: $("#lookup-again").value });
 function updateLookupButton() {
   if (!LOOKUP_PENDING) return;
   const { scope, again } = lookupChoice();
@@ -1095,7 +1213,7 @@ function updateLookupButton() {
   $("#find-online-count").textContent = n ? `(${plural(n, "book")})` : "(nothing new to ask)";
   $("#find-online").dataset.count = n;
 }
-$$("input[name=lookup-scope]").forEach(i => i.addEventListener("change", updateLookupButton));
+$("#lookup-scope").addEventListener("change", updateLookupButton);
 $("#lookup-again").addEventListener("change", updateLookupButton);
 async function confirmLookup(n) {
   return n <= 100 || await confirmBox(`It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`, { title: `Look up ${n} books online?`, ok: "Look up" });
@@ -1537,7 +1655,7 @@ function renderPlan() {
   if (!s.enough_space) notes.push(["bad", "Not enough free space for this run."]);
   if (s.skipped_discarded) notes.push(["", `${plural(s.skipped_discarded, "version")} you marked to discard ${s.skipped_discarded === 1 ? "is" : "are"} left out.`]);
   if (s.skipped_undecided) notes.push(["warn", `${plural(s.skipped_undecided, "version")} in undecided duplicate groups ${s.skipped_undecided === 1 ? "is" : "are"} left out.`]);
-  else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or tick “Leave out…”.`]);
+  else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or turn on “Leave out…” in step 2.`]);
   if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review (Categories → To review).`]);
   if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now: the drive is not connected, or the file was moved or changed since the last scan (the reason is in the Not reachable list). Connect the drive or scan it again, then Refresh.`]);
   if (s.refreshed) notes.push(["", `${plural(s.refreshed, "file")} changed since the last scan (e.g. opened in Calibre) and ${s.refreshed === 1 ? "was" : "were"} read again; category, title and lists were kept.`]);
@@ -1771,6 +1889,7 @@ async function pollJob() {
   }
 }
 
+combo($("#scan-name"), () => (SUMMARY ? SUMMARY.volumes : []).map(v => ({ value: v.name, label: v.name })));
 $("#scan-form").addEventListener("submit", e => {
   e.preventDefault();
   startScan($("#scan-folder").value.trim(), $("#scan-name").value.trim());

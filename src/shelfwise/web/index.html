@@ -76,15 +76,15 @@
       <!-- Library -->
       <section class="view" id="view-library" hidden>
         <div class="toolbar">
-          <input type="search" id="lib-q" placeholder="Search title, author, ISBN, file name…  ( / )" autocomplete="off">
-          <select id="lib-volume" class="chip-select" aria-label="Drive"><option value="">All drives</option></select>
-          <select id="lib-format" class="chip-select" aria-label="Format"><option value="">All formats</option></select>
-          <select id="lib-copied" class="chip-select" aria-label="In the library" title="Books already copied to a library folder by Copy to library">
+          <input type="search" id="lib-q" placeholder="Search title, author, ISBN…  ( / )" autocomplete="off">
+          <select id="lib-volume" aria-label="Drive"><option value="">All drives</option></select>
+          <select id="lib-format" aria-label="Format"><option value="">All formats</option></select>
+          <select id="lib-copied" aria-label="In the library" title="Books already copied to a library folder by Copy to library">
             <option value="">In library or not</option>
             <option value="1">Already in library</option>
             <option value="0">Not in library yet</option>
           </select>
-          <label class="check chip-check"><input type="checkbox" id="lib-missing"> Missing only</label>
+          <label class="toggle" title="Only files that were not found in the last scan"><input type="checkbox" id="lib-missing">Missing only</label>
           <div class="segmented push" id="lib-mode" role="radiogroup" aria-label="Show">
             <button type="button" data-mode="books" class="on" title="One row per book: its versions (EPUB, PDF…) together">Books</button>
             <button type="button" data-mode="files" title="One row per file">Files</button>
@@ -118,7 +118,7 @@
               <button type="button" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic category</button>
             </div>
           </details>
-          <button type="button" class="close-sel" id="bulk-none" title="Clear the selection" aria-label="Clear the selection">×</button>
+          <button type="button" class="icon-btn" id="bulk-none" title="Clear the selection" aria-label="Clear the selection">×</button>
         </div>
       </section>
 
@@ -133,11 +133,11 @@
           <select id="dupe-volume" aria-label="Drive"><option value="">All drives</option></select>
           <details class="more kinds">
             <summary class="button secondary">Match kinds</summary>
-            <div class="menu chips" id="dupe-kinds">
-              <label><input type="checkbox" value="exact" checked> Identical files</label>
-              <label><input type="checkbox" value="isbn" checked> Same ISBN</label>
-              <label><input type="checkbox" value="title" checked> Same title &amp; author</label>
-              <label><input type="checkbox" value="fuzzy" checked> Similar title</label>
+            <div class="menu" id="dupe-kinds">
+              <label class="toggle"><input type="checkbox" value="exact" checked>Identical files</label>
+              <label class="toggle"><input type="checkbox" value="isbn" checked>Same ISBN</label>
+              <label class="toggle"><input type="checkbox" value="title" checked>Same title &amp; author</label>
+              <label class="toggle"><input type="checkbox" value="fuzzy" checked>Similar title</label>
             </div>
           </details>
           <button type="button" class="secondary push" id="dupe-accept-all" hidden></button>
@@ -158,19 +158,22 @@
           <div id="cat-summary"></div>
           <div class="find-row">
             <button id="find-btn" class="job-btn">Find categories</button>
-            <label class="check"><input type="checkbox" id="find-online"> Also ask online <span class="sub" id="find-online-count"></span></label>
+            <label class="toggle"><input type="checkbox" id="find-online">Also ask online <span class="sub" id="find-online-count"></span></label>
             <details class="more find-options">
               <summary class="button secondary">Options</summary>
               <div class="menu menu-body">
-                <label class="check"><input type="checkbox" id="categorize-recompute"> Recalculate automatic categories (after changing the rules)</label>
-                <p class="menu-h">Online, ask about</p>
-                <label class="check"><input type="radio" name="lookup-scope" value="uncategorized" checked> Uncategorized, weak or to review</label>
-                <label class="check"><input type="radio" name="lookup-scope" value="all"> All books</label>
-                <label class="row lookup-again">Already looked up:
+                <label class="toggle"><input type="checkbox" id="categorize-recompute">Recalculate automatic categories (after changing the rules)</label>
+                <label>Ask online about
+                  <select id="lookup-scope">
+                    <option value="uncategorized">Uncategorized, weak or to review</option>
+                    <option value="all">All books</option>
+                  </select>
+                </label>
+                <label>Books already looked up
                   <select id="lookup-again">
-                    <option value="none">skip them</option>
-                    <option value="not_found">ask again if not found</option>
-                    <option value="all">ask again for all</option>
+                    <option value="none">Skip them</option>
+                    <option value="not_found">Ask again if not found</option>
+                    <option value="all">Ask again for all</option>
                   </select>
                 </label>
                 <p class="sub" id="lookup-done"></p>
@@ -196,7 +199,7 @@
               <label class="check"><input type="checkbox" id="review-all"> Select all</label>
               <button type="button" id="review-accept">Accept selected</button>
               <button type="button" class="secondary" id="review-reject">Reject selected</button>
-              <input id="review-category" list="category-names" placeholder="Category for the selected books" autocomplete="off">
+              <input id="review-category" placeholder="Category for the selected books" autocomplete="off">
               <button type="submit" class="secondary">Set</button>
             </form>
             <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th></th><th>Book</th><th>Suggested category</th><th>Why</th><th>Online match</th><th></th></tr></thead><tbody id="review-list"></tbody></table></div>
@@ -245,8 +248,8 @@
             </details>
             <form id="rule-add" class="row">
               <input id="rule-keyword" placeholder="Keyword, e.g. spring boot" autocomplete="off">
-              <input id="rule-category" list="category-names" placeholder="Category, e.g. Development/Java" autocomplete="off">
-              <select id="rule-weight" title="Weight"><option value="1">specific</option><option value="0" selected>normal</option><option value="-1">generic</option></select>
+              <input id="rule-category" placeholder="Category, e.g. Development/Java" autocomplete="off">
+              <select id="rule-weight" title="Weight" aria-label="Weight"><option value="1">Specific</option><option value="0" selected>Normal</option><option value="-1">Generic</option></select>
               <input id="rule-unless" placeholder="Unless (optional), e.g. monet, debussy" autocomplete="off">
               <button type="submit" class="secondary">Add rule</button>
               <input id="rule-filter" type="search" placeholder="Filter rules" autocomplete="off">
@@ -269,12 +272,12 @@
 
       <!-- Lists -->
       <section class="view" id="view-lists" hidden>
-        <p class="hint">Make a list in the <b>Library</b>: tick books and use <b>Add to list</b>, or search and use <b>Save as list…</b>. Then send it to your phone.</p>
+        <p class="hint">Make a list in the <b>Library</b>: tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. Then send the list to your phone.</p>
         <div class="lists-grid">
           <div class="panel">
             <h2>Your lists</h2>
             <form id="list-new" class="row">
-              <input id="list-new-name" placeholder="New empty list, e.g. To read this summer" autocomplete="off" maxlength="80">
+              <input id="list-new-name" placeholder="Name of a new list" aria-label="Name of a new list" autocomplete="off" maxlength="80">
               <button type="submit" class="secondary">Create</button>
             </form>
             <ul class="list-index" id="list-index"></ul>
@@ -345,7 +348,7 @@
           <label class="wiz-field">Books to copy
             <select id="plan-scope"><option value="all">All books</option></select>
           </label>
-          <label class="check"><input type="checkbox" id="plan-skip"> Leave out books in duplicate groups I have not decided</label>
+          <label class="toggle"><input type="checkbox" id="plan-skip">Leave out books in duplicate groups I have not decided</label>
           <p class="hint">Versions you marked to <b>discard</b> in Duplicates are always left out. To copy a hand-picked set, tick books in the Library and use <b>Copy to library…</b>.</p>
           <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next">Next</button></div>
         </div>
@@ -402,8 +405,8 @@
                       <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
                     </span>
                   </label>
-                  <label class="check"><input type="checkbox" id="st-accents"> Remove accents (ç → c)</label>
-                  <label class="check"><input type="checkbox" id="st-folders"> Folders too</label>
+                  <label class="toggle"><input type="checkbox" id="st-accents">Remove accents (ç → c)</label>
+                  <label class="toggle"><input type="checkbox" id="st-folders">Folders too</label>
                 </div>
                 <form id="tpl-form" class="tpl-form">
                   <label>Folder template
@@ -480,8 +483,7 @@
               </span>
             </label>
             <label>Drive name
-              <input id="scan-name" list="volume-names" placeholder="e.g. WD Passport 2TB (needed the first time)" autocomplete="off">
-              <datalist id="volume-names"></datalist>
+              <input id="scan-name" placeholder="e.g. WD Passport 2TB (needed the first time)" autocomplete="off">
             </label>
             <button type="submit" id="scan-btn" class="job-btn">Start scan</button>
           </form>
@@ -495,14 +497,14 @@
 
   <!-- File details -->
   <aside class="drawer" id="drawer" hidden>
-    <button class="close" id="drawer-close" aria-label="Close">×</button>
+    <button class="close icon-btn" id="drawer-close" aria-label="Close">×</button>
     <div id="drawer-body"></div>
   </aside>
 
   <!-- Folder browser -->
   <dialog id="browser">
     <form method="dialog" class="browser">
-      <header><b>Choose a folder</b><button value="cancel" class="close" aria-label="Close">×</button></header>
+      <header><b>Choose a folder</b><button value="cancel" class="close icon-btn" aria-label="Close">×</button></header>
       <div class="roots" id="browser-roots"></div>
       <div class="crumb" id="browser-path"></div>
       <ul id="browser-dirs"></ul>
@@ -526,7 +528,6 @@
     </form>
   </dialog>
 
-  <datalist id="category-names"></datalist>
   <div id="toast" class="toast" hidden></div>
   <script src="/app.js"></script>
 </body>

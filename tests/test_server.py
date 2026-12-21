@@ -124,6 +124,22 @@ def test_browse(server, tmp_path):
     assert {"a", "b"} <= set(d["dirs"])
 
 
+def test_controls_share_one_look():
+    """Corner sizes come from the shape tokens in app.css, and lists to choose from are
+    <select> or combo(), never the browser's own <datalist>."""
+    import re
+    from pathlib import Path
+
+    from shelfwise import server
+
+    web = Path(server.__file__).parent / "web"
+    css = (web / "app.css").read_text(encoding="utf-8")
+    for value in re.findall(r"border-radius:\s*([^;}]+)", css):
+        assert all(p in ("0", "50%") or p.startswith("var(--r") for p in value.split()), value
+    assert "datalist" not in (web / "index.html").read_text(encoding="utf-8")
+    assert "datalist" not in (web / "app.js").read_text(encoding="utf-8")
+
+
 def test_api_level_matches_page():
     import re
     from pathlib import Path
