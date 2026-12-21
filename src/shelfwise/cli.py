@@ -694,6 +694,13 @@ def cmd_consolidate(args, conn) -> int:
             plan = org.build_plan(conn, args.dest, skip_undecided=args.skip_undecided, only=only, scope=scope)
             if scope:
                 print(f"Only {scope}: {len(plan.items)} book(s).")
+            if plan.refreshed:
+                print(f"{len(plan.refreshed)} file(s) changed since the last scan (e.g. opened in Calibre): read again.")
+                try:
+                    from . import lists as rl
+                    rl.ListStore(rl.lists_file(args.db)).replace_shas(plan.refreshed)
+                except (ValueError, OSError):
+                    pass
             if args.action == "preview":
                 _print_plan(plan, args.limit)
                 if args.csv:

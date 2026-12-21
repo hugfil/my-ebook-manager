@@ -619,6 +619,7 @@ class Plan:
     free_bytes: int | None = None
     extras: list[str] = field(default_factory=list)  # in the library but no longer wanted
     scope: str | None = None  # label of the part of the catalog this plan covers (None: everything)
+    refreshed: dict[str, str] = field(default_factory=dict)  # old sha -> new sha of files read again
 
     def count(self, action: str) -> int:
         return sum(1 for i in self.items if i.action == action)
@@ -648,6 +649,7 @@ class Plan:
             "skipped_undecided": self.skipped_undecided,
             "extras": len(self.extras),
             "scope": self.scope,
+            "refreshed": len(self.refreshed),
             "bytes_to_copy": self.bytes_to_copy,
             "free_bytes": self.free_bytes,
             "enough_space": self.free_bytes is None or self.free_bytes > self.bytes_to_copy,
@@ -673,8 +675,14 @@ def build_plan(
     style: NameStyle | None = None,
     only: set[str] | None = None,
     scope: str | None = None,
+    reread: bool = True,
 ) -> Plan:
-    """What a run would do. Reads the catalog and looks at the disks; writes nothing.
+    """What a run would do. Reads the catalog and looks at the disks; copies nothing.
+
+    A book file that changed since the last scan (another program such as
+    Calibre wrote into it) is read again at once, so no drive scan is needed;
+    ``plan.refreshed`` maps its old hash to the new one. ``reread=False`` only
+    reports it.
 
     ``only`` limits the run to these contents (a list, a category, a drive...),
     so a library can be filled a part at a time; books outside it are left as
@@ -715,6 +723,7 @@ def build_plan(
     plan = Plan(str(dest_abs), lib, folder_tpl, name_tpl, [], style=style, free_bytes=_free_space(dest_abs))
     wanted: list[tuple[PlanItem, str]] = []  # item, base target
     other_libraries: dict[str, Path] | None = None  # looked up only when a book needs them
+    changed: list[tuple[sqlite3.Row, Path]] = []  # files that changed on disk since the last scan
     for sha, copies in rows.items():
         if only is not None and sha not in only:
             continue
@@ -730,6 +739,7 @@ def build_plan(
         base = target_path(folder_tpl, name_tpl, values, style)
         # read from a connected copy outside the library, with the expected size
         source = None
+        n_changed = len(changed)
         why_not: list[str] = []  # why each copy cannot be read, shown when none can
         for r in sorted(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"])):
             p = file_path(mounts, r)
@@ -749,6 +759,8 @@ def build_plan(
             if size == r["size"]:
                 source = (r, p)
                 break
+            if reread:
+                changed.append((r, p))
             why_not.append(f"{p} changed since the last scan (size {size} instead of {r['size']}): scan the drive again")
         from_library = None
         if source is None:
@@ -766,10 +778,26 @@ def build_plan(
             undecided=sha in undecided, review=bool(review),
         )
         item.why_not = why_not
+        if len(changed) > n_changed and source is None:
+            continue  # read again below, then planned with its new content
         if from_library:
             item.source = str(from_library)
             item.notes.append(f"read from the copy in your other library: {from_library}")
         wanted.append((item, base))
+
+    if changed:
+        from .scanner import reread_file
+
+        refreshed: dict[str, str] = {}
+        for row, path in changed:
+            res = reread_file(conn, row["id"], path)
+            if res and res[0] != res[1]:
+                refreshed[res[0]] = res[1]
+        if only is not None:
+            only = only | set(refreshed.values())
+        plan = build_plan(conn, dest, folder_template, name_template, skip_undecided, style, only, scope, reread=False)
+        plan.refreshed = {**refreshed, **plan.refreshed}
+        return plan
 
     # Names are given out in a stable order; books already in the library at
     # their name keep it, so a re-run never shuffles the (2), (3) suffixes.

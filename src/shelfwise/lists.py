@@ -125,6 +125,20 @@ class ListStore:
     def remove(self, list_id: str, shas: list[str]) -> dict:
         return self._edit(list_id, lambda x, _: x.update(shas=sorted(set(x["shas"]) - set(shas))))
 
+    def replace_shas(self, mapping: dict[str, str]) -> int:
+        """A book's file changed (new hash): keep it in the lists it was in."""
+        if not mapping:
+            return 0
+
+        def run(lists):
+            n = 0
+            for x in lists:
+                if any(sha in mapping for sha in x["shas"]):
+                    x["shas"] = sorted({mapping.get(sha, sha) for sha in x["shas"]})
+                    n += 1
+            return n
+        return self._change(run)
+
     def delete(self, list_id: str) -> bool:
         def run(lists):
             n = len(lists)

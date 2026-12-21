@@ -162,3 +162,10 @@ def test_downloaded_page_has_no_ebook_links(server):
     _, l = call(base, "/api/lists/create", {"name": "All", "filter": {}}, token=app.token)
     with urllib.request.urlopen(f"{base}/export/list/{l['id']}.html") as r:
         assert '"list":null' in r.read().decode()
+
+
+def test_lists_follow_a_book_whose_file_changed(tmp_path):
+    store = rl.ListStore(tmp_path / "lists.json")
+    item = store.create("To read", ["aaa", "bbb"])
+    assert store.replace_shas({"aaa": "ccc"}) == 1
+    assert store.get(item["id"])["shas"] == ["bbb", "ccc"]

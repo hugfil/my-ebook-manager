@@ -184,11 +184,11 @@ def test_unavailable_says_why(conn, lib):
     (lib / "a" / "neuromancer.epub").rename(lib / "a" / "moved.epub")
     with open(lib / "a" / "dune.epub", "ab") as f:
         f.write(b"more")
-    plan = build_plan(conn, lib / "library")
+    plan = build_plan(conn, lib / "library", reread=False)
     neuro = next(i for i in plan.items if i.title == "Neuromancer")
     assert neuro.action == "unavailable" and "was not found" in neuro.notes[-1]
     conn.execute("UPDATE volumes SET last_mount = ?, volume_uuid = NULL WHERE name = 'B'", (str(lib / "gone"),))
-    plan = build_plan(conn, lib / "library")
+    plan = build_plan(conn, lib / "library", reread=False)
     dune = next(i for i in plan.items if i.sha256 == _sha(conn, "dune.epub"))
     assert dune.action == "unavailable"
     assert any("changed since the last scan" in n for n in dune.notes)
@@ -417,3 +417,40 @@ def test_copy_reads_from_another_library_when_the_drive_copy_is_gone(conn, lib):
     assert any("other library" in n for n in item.notes)
     res = run_plan(conn, plan)
     assert res["failed"] == 0 and res["unavailable"] == 0
+
+
+def test_a_file_changed_by_another_program_is_read_again_not_blocked(conn, tmp_path):
+    """Hugo's case: Calibre opened the EPUB and wrote 42 bytes into it. Copy to
+    library read it again by itself, kept the category and title, and copied it."""
+    from shelfwise import bookinfo
+
+    drive = tmp_path / "E"
+    book = make_epub(drive / "Ebooks" / "goto10.epub", title="Goto 10", authors=["Steven Goodwin"])
+    scan(conn, drive / "Ebooks", name="WD")
+    sha = _sha(conn, "goto10.epub")
+    cats.set_manual(conn, [sha], "Computing/History")
+    bookinfo.set_info(conn, [sha], title="Goto 10 (my title)")
+    with open(book, "ab") as fh:
+        fh.write(b"\0" * 42)  # a reader wrote into it
+
+    plan = build_plan(conn, drive / "Library", only={sha}, scope="selection")
+    [item] = plan.items
+    new_sha = plan.refreshed[sha]
+    assert item.action == "copy" and item.sha256 == new_sha and item.category == "Computing/History"
+    assert item.title == "Goto 10 (my title)" and plan.summary()["refreshed"] == 1
+    res = run_plan(conn, plan)
+    assert (res["copied"], res["failed"], res["unavailable"]) == (1, 0, 0)
+    assert scan(conn, drive / "Ebooks", name="WD").updated == 0  # nothing left for a scan to fix
+
+
+def test_a_book_already_in_the_library_is_not_copied_twice_after_it_changed(conn, tmp_path):
+    drive = tmp_path / "E"
+    book = make_epub(drive / "Ebooks" / "goto10.epub", title="Goto 10", authors=["Steven Goodwin"])
+    scan(conn, drive / "Ebooks", name="WD")
+    dest = drive / "Library"
+    assert run_plan(conn, build_plan(conn, dest))["copied"] == 1
+    with open(book, "ab") as fh:
+        fh.write(b"\0" * 42)  # read in Calibre after it was copied
+    plan = build_plan(conn, dest)
+    assert [i.action for i in plan.items] == ["present"] and plan.refreshed
+    assert len(list(dest.rglob("*.epub"))) == 1

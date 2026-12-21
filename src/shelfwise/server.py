@@ -728,6 +728,12 @@ class App:
                 return shas, "the Library selection"
         raise ApiError(400, "unknown choice of books to copy")
 
+    def _keep_in_lists(self, plan) -> None:
+        try:
+            self.lists.replace_shas(plan.refreshed)
+        except rl.ListError:
+            pass  # the lists file cannot be read: leave it as it is
+
     def _organize_post(self, path: str, body: dict):
         if path == "/api/organize/templates":
             with self.connect() as conn:
@@ -764,11 +770,13 @@ class App:
                 except (org.OrganizeError, ValueError) as exc:
                     raise ApiError(400, str(exc))
                 org.remember_dest(conn, plan)
+            self._keep_in_lists(plan)
             return {"summary": plan.summary(), "items": [i.as_dict() for i in plan.items],
                     "extras": plan.extras[:200]}
         if path == "/api/consolidate":
             def run(conn, progress):
                 plan = org.build_plan(conn, dest, skip_undecided=skip, only=only, scope=scope)
+                self._keep_in_lists(plan)
                 return org.run_plan(conn, plan, progress=progress)
             return self.job.start("consolidate", f"copy {scope or 'all books'} to {dest}", run)
         if path == "/api/consolidate/undo":

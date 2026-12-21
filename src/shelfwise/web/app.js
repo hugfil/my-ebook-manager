@@ -1540,6 +1540,7 @@ function renderPlan() {
   else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or tick “Leave out…”.`]);
   if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review (Categories → To review).`]);
   if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now: the drive is not connected, or the file was moved or changed since the last scan (the reason is in the Not reachable list). Connect the drive or scan it again, then Refresh.`]);
+  if (s.refreshed) notes.push(["", `${plural(s.refreshed, "file")} changed since the last scan (e.g. opened in Calibre) and ${s.refreshed === 1 ? "was" : "were"} read again; category, title and lists were kept.`]);
   if (s.renamed_for_conflict) notes.push(["", `${plural(s.renamed_for_conflict, "name")} got a number because another book or file had the same name.`]);
   if (s.extras) notes.push(["", `${plural(s.extras, "file")} in the library ${s.extras === 1 ? "is" : "are"} no longer wanted (discarded since). ${s.extras === 1 ? "It is" : "They are"} left there.`]);
   put($("#plan-notes"), ...notes.map(([cls, t]) => h("li", { class: cls }, t)));

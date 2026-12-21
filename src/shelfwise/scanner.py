@@ -78,7 +78,8 @@ def carry_over(conn: sqlite3.Connection, replaced: Iterable[tuple[str, str]]) ->
 
     Categories, titles and authors set by hand are stored per content (hash).
     When a file is changed (its hash too), they would stay with the old hash
-    and the book would show up with no category. They move to the new content
+    and the book would show up with no category. Its copies in libraries move
+    too, so Copy to library does not add a second copy of the book. They move to the new content
     when no other file has the old content any more and the new content has
     none of its own.
     """
@@ -102,6 +103,10 @@ def carry_over(conn: sqlite3.Connection, replaced: Iterable[tuple[str, str]]) ->
             conn.execute("INSERT INTO book_edits (sha256, title, authors, updated_at) VALUES (?, ?, ?, ?)",
                          (new_sha, edit["title"], edit["authors"], db.now_iso()))
             n += 1
+        # a copy already in a library stays that book's copy, instead of a second one "(2)" next to it
+        n += conn.execute(
+            "UPDATE library_copies SET sha256 = ? WHERE sha256 = ? AND library NOT IN "
+            "(SELECT library FROM library_copies WHERE sha256 = ?)", (new_sha, old_sha, new_sha)).rowcount
         decision = conn.execute("SELECT * FROM decisions WHERE sha256 = ?", (old_sha,)).fetchone()
         if decision and not conn.execute("SELECT 1 FROM decisions WHERE sha256 = ?", (new_sha,)).fetchone():
             cols = [k for k in decision.keys()]
@@ -109,6 +114,42 @@ def carry_over(conn: sqlite3.Connection, replaced: Iterable[tuple[str, str]]) ->
             conn.execute(f"INSERT INTO decisions ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
             n += 1
     return n
+
+
+def reread_file(conn: sqlite3.Connection, file_id: int, path: Path, pdf_text_pages: int = 3) -> tuple[str, str] | None:
+    """Read one catalogued file again, as a scan would, when it changed on disk.
+
+    Another program (e.g. Calibre opening an EPUB) can write into a book, so its
+    size and hash no longer match the catalog. The file is hashed and its
+    metadata read again; what you set for the book (category, title, author,
+    keep/discard) moves to the new content (see ``carry_over``).
+    Returns (old sha, new sha), or None when the file cannot be read.
+    """
+    old = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+    if old is None:
+        return None
+    try:
+        st = path.stat()
+        digest = sha256_file(path)
+    except OSError:
+        return None
+    meta = extract(path, pdf_text_pages=pdf_text_pages)
+    conn.execute(
+        "UPDATE files SET size = ?, mtime = ?, sha256 = ?, title = ?, authors = ?, isbn = ?, publisher = ?, "
+        "year = ?, language = ?, pages = ?, subjects = ?, meta_version = ?, meta_source = ?, meta_error = ?, "
+        "last_seen = ?, missing = 0 WHERE id = ?",
+        (st.st_size, st.st_mtime, digest, meta.title, "; ".join(meta.authors) or None, meta.isbn, meta.publisher,
+         meta.year, meta.language, meta.pages, "; ".join(meta.subjects) or None, META_VERSION, meta.source,
+         meta.error, db.now_iso(), file_id),
+    )
+    carry_over(conn, [(old["sha256"], digest)])
+    from .bookinfo import apply_edits
+    from .categories import categorize
+
+    apply_edits(conn, shas=[digest])
+    categorize(conn, shas=[digest])
+    conn.commit()
+    return old["sha256"], digest
 
 
 def resolve_volume(

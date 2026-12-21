@@ -31,7 +31,10 @@ Scanning a sub-folder only reconciles that sub-folder. When a file's content
 changed (e.g. a reader wrote into it), the category, title and author you set
 for it move to the new content. A library folder can live on a scanned disk:
 when Shelfwise copies, renames or moves a book there, the catalog follows at
-once, so no rescan is needed.
+once, so no rescan is needed. Copy to library also reads again, by itself, a
+book that another program changed since the last scan (Calibre, for example,
+writes into an EPUB it opens): no drive scan is needed, and the book keeps its
+category, title, lists and its copy in the library.
 
 ## Install
 
