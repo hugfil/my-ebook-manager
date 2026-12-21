@@ -289,7 +289,6 @@ button.kpi:hover { border-color: var(--accent); }
 .cat-tree li.unlisted { font-style: italic; }
 .danger-link { color: var(--discard) !important; }
 .rules-wrap { max-height: 420px; }
-.job-status { margin-top: 0; }
 .panel .check { margin: 4px 0; }
 @media (max-width: 1000px) { .cat-grid { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(2, 1fr); } }
 .cat-tree li.depth-1 { padding-left: 26px; }
