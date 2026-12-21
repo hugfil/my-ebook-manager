@@ -769,9 +769,9 @@ class App:
 
     def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
         if path == "/api/category/set":
-            return {"books": cats.set_manual(conn, _shas(conn, body), body.get("category") or "")}
+            return {"books": cats.set_manual(conn, _book_shas(conn, body), body.get("category") or "")}
         if path == "/api/category/clear":
-            return {"cleared": cats.clear_manual(conn, _shas(conn, body))}
+            return {"cleared": cats.clear_manual(conn, _book_shas(conn, body))}
         if path == "/api/categories/add":
             return {"path": cats.add_category(conn, body.get("path") or "")}
         if path == "/api/categories/rename":
@@ -859,13 +859,13 @@ class App:
                 if path.endswith("use-filename"):
                     return bookinfo.use_filename(conn, shas)
                 if path.endswith("reset"):
-                    return {"changed": bookinfo.reset(conn, shas)}
+                    return {"changed": bookinfo.reset(conn, _book_shas(conn, body, shas))}
                 fields = {k: str(body[k] or "") for k in ("title", "authors") if k in body}
                 if not fields:
                     raise ApiError(400, "give a title or an author")
                 if len(shas) > 1 and "title" in fields and fields["title"].strip():
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
-                return {"changed": bookinfo.set_info(conn, shas, **fields)}
+                return {"changed": bookinfo.set_info(conn, _book_shas(conn, body, shas), **fields)}
         if path == "/api/share/start":
             return self.start_share(str(body.get("id") or ""))
         if path == "/api/share/stop":
@@ -908,6 +908,27 @@ def _shas(conn: sqlite3.Connection, body: dict) -> list[str]:
     if not shas:
         raise ApiError(400, "no books selected")
     return sorted(set(shas))
+
+
+def _book_shas(conn: sqlite3.Connection, body: dict, shas: list[str] | None = None) -> list[str]:
+    """The contents an edit applies to.
+
+    With ``whole_book`` (the book panel), every version of the book is included:
+    the Library shows one row per book, so a title or category set there is the
+    book's. Changing only the version that was open split the book in two (the
+    other version kept the old title or no category, and could become the row
+    shown after the next scan), and the same edit had to be made twice.
+    """
+    shas = _shas(conn, body) if shas is None else shas
+    if not body.get("whole_book"):
+        return shas
+    key_of, by_key = book_groups(conn)
+    out = set(shas)
+    for sha in shas:
+        g = by_key.get(key_of.get(sha, ""))
+        if g:
+            out.update(c.sha256 for c in g.contents)
+    return sorted(out)
 
 
 def _int(value) -> int:

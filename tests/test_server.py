@@ -484,3 +484,29 @@ def test_books_show_the_kept_version(server):
         call(base, "/api/keep", {"shas": [sha]}, token=app.token)
         [book] = call(base, "/api/books")[1]["items"]
         assert book["id"] == fid and book["versions"] == 2
+
+
+def test_edits_from_the_book_panel_apply_to_every_version(server):
+    """Setting a category or title on a book changed only the version that was
+    open: the book split, and the same edit had to be made twice."""
+    base, app, dbp = server
+    [dune] = call(base, "/api/books")[1]["items"]
+    assert dune["versions"] == 2
+    fid = dune["file_ids"][0]
+    sha = call(base, f"/api/files/{fid}")[1]["sha256"]
+    status, r = call(base, "/api/category/set", {"shas": [sha], "whole_book": True, "category": "New one"},
+                     token=app.token)
+    assert status == 200 and r["books"] == 2
+    status, _ = call(base, "/api/book/info", {"shas": [sha], "whole_book": True, "title": "Dune (my edition)"},
+                     token=app.token)
+    [book] = call(base, "/api/books")[1]["items"]
+    assert book["versions"] == 2 and book["title"] == "Dune (my edition)" and book["category"] == "New one"
+    conn = db.connect(dbp)
+    assert {r[0] for r in conn.execute("SELECT category FROM book_categories")} == {"New one"}
+    assert conn.execute("SELECT COUNT(*) FROM book_edits").fetchone()[0] == 2
+    conn.close()
+    # without whole_book only that content changes, as before
+    call(base, "/api/category/set", {"shas": [sha], "category": "Only one"}, token=app.token)
+    conn = db.connect(dbp)
+    assert sorted(r[0] for r in conn.execute("SELECT category FROM book_categories")) == ["New one", "Only one"]
+    conn.close()

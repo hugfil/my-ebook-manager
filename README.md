@@ -26,7 +26,11 @@ online service is used unless you run the optional online lookup.
 Rescans are incremental: unchanged files are skipped, changed files are
 re-read, moved/renamed files are recognised by their hash, and files that
 disappeared are flagged as *missing* (never silently deleted from the catalog).
-Scanning a sub-folder only reconciles that sub-folder.
+Scanning a sub-folder only reconciles that sub-folder. When a file's content
+changed (e.g. a reader wrote into it), the category, title and author you set
+for it move to the new content. A library folder can live on a scanned disk:
+when Shelfwise copies, renames or moves a book there, the catalog follows at
+once, so no rescan is needed.
 
 ## Install
 
@@ -97,6 +101,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   add it to a list. **Edit title & author** fixes a wrong title or author by
   hand (or with **Use file name**). What you set is kept after rescans and is
   used everywhere: duplicates, categories, online lookup and consolidation.
+  A title, author or category set in a book's panel applies to every version
+  of that book (e.g. its EPUB and PDF), so the book stays one row.
 - **Duplicates**: one book at a time, its versions side by side, with the
   values that differ highlighted. **Keep this one** (or the keys `1`–`9`) keeps
   a version and marks the others *discard*; **Keep all** keeps every version.
