@@ -392,7 +392,7 @@ deleted**.
    category of books that are already in the library folder used last, and that
    gives them another name or folder, the app offers **Update library copy**. It
    moves or renames the files that are there, with the templates they were copied
-   with, and never copies anything. The library's drive must be connected.
+   with (but the First author / All authors choice in use now), and never copies anything. The library's drive must be connected.
 6. **Undo.** Every copy, move and rename is logged. Undoing a run (newest first)
    removes the copies it made, only if they are unchanged, and gives renamed
    books their previous names. Only files inside the library are touched.
@@ -490,6 +490,7 @@ Titles and authors can also be set by hand; they always win and survive rescans:
 
 ```bash
 shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"
+shelfwise book set 14 --authors "Brian Kernighan & Dennis Ritchie"
 shelfwise book from-filename 12 57     # each book takes its own file name
 shelfwise book reset 12                # back to what the file says
 ```

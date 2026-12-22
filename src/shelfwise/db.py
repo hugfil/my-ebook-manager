@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS volumes (
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS files (
     ctime         REAL,
     sha256        TEXT NOT NULL,
     title         TEXT,
-    authors       TEXT,                      -- '; ' separated
+    authors       TEXT,                      -- ' & ' separated (normalize.join_authors)
     isbn          TEXT,                      -- normalised ISBN-13 when one was found
     publisher     TEXT,
     year          INTEGER,
@@ -202,6 +202,8 @@ def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
             f"Catalog {db_path} was created by a newer version (schema {version})."
         )
     if version < SCHEMA_VERSION:  # new tables/columns are created above
+        if 0 < version < 8:
+            _join_authors(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
     if get_setting(conn, "categories_seeded") is None:
@@ -257,6 +259,15 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and col not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
+def _join_authors(conn: sqlite3.Connection) -> None:
+    """Before schema 8 several authors were kept as "A; B", or as the file had them."""
+    from .normalize import join_authors
+
+    conn.create_function("join_authors", 1, join_authors, deterministic=True)
+    for table in ("files", "book_edits"):
+        conn.execute(f"UPDATE {table} SET authors = join_authors(authors) WHERE authors IS NOT join_authors(authors)")
 
 
 def get_setting(conn: sqlite3.Connection, key: str) -> str | None:

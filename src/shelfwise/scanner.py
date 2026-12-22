@@ -22,6 +22,7 @@ from typing import Callable, Iterable
 
 from . import db
 from .metadata import DEFAULT_EXTENSIONS, FORMATS, META_VERSION, extract
+from .normalize import join_authors
 from .volume import mount_point, relative_to_mount, volume_id
 
 SKIP_DIRS = {
@@ -138,7 +139,7 @@ def reread_file(conn: sqlite3.Connection, file_id: int, path: Path, pdf_text_pag
         "UPDATE files SET size = ?, mtime = ?, sha256 = ?, title = ?, authors = ?, isbn = ?, publisher = ?, "
         "year = ?, language = ?, pages = ?, subjects = ?, meta_version = ?, meta_source = ?, meta_error = ?, "
         "last_seen = ?, missing = 0 WHERE id = ?",
-        (st.st_size, st.st_mtime, digest, meta.title, "; ".join(meta.authors) or None, meta.isbn, meta.publisher,
+        (st.st_size, st.st_mtime, digest, meta.title, join_authors(meta.authors), meta.isbn, meta.publisher,
          meta.year, meta.language, meta.pages, "; ".join(meta.subjects) or None, META_VERSION, meta.source,
          meta.error, db.now_iso(), file_id),
     )
@@ -242,7 +243,7 @@ def scan(
                     "UPDATE files SET title = ?, authors = ?, isbn = ?, publisher = ?, year = ?, "
                     "language = ?, pages = ?, subjects = ?, meta_source = ?, meta_error = ?, "
                     "meta_version = ?, last_seen = ? WHERE id = ?",
-                    (meta.title, "; ".join(meta.authors) or None, meta.isbn, meta.publisher,
+                    (meta.title, join_authors(meta.authors), meta.isbn, meta.publisher,
                      meta.year, meta.language, meta.pages, "; ".join(meta.subjects) or None,
                      meta.source, meta.error, META_VERSION, now, old["id"]),
                 )
@@ -262,7 +263,7 @@ def scan(
                     ctime=getattr(st, "st_birthtime", st.st_ctime),
                     sha256=digest,
                     title=meta.title,
-                    authors="; ".join(meta.authors) or None,
+                    authors=join_authors(meta.authors),
                     isbn=meta.isbn,
                     publisher=meta.publisher,
                     year=meta.year,
