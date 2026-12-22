@@ -220,9 +220,9 @@ table.grid { width: 100%; border-collapse: collapse; }
 #lib-table.mode-books .c-category { width: 20%; }
 #lib-table.mode-books .c-formats { width: 128px; }
 #lib-table.mode-books .c-drive { width: 18%; }
-#lib-table.mode-files .c-title { width: 30%; }
-#lib-table.mode-files .c-authors { width: 18%; }
-#lib-table.mode-files .c-category { width: 18%; }
+#lib-table.mode-files .c-title { width: 34%; }
+#lib-table.mode-files .c-authors { width: 16%; }
+#lib-table.mode-files .c-category { width: 16%; }
 #lib-table.mode-files .c-format { width: 76px; }
 #lib-table.mode-files .c-size { width: 96px; }
 #lib-table.mode-files .c-drive { width: 14%; }
@@ -334,8 +334,9 @@ button.kpi:hover { border-color: var(--accent); background: var(--accent-soft); 
 .cat.review { font-style: italic; }
 .cat.review::after { content: " ?"; color: var(--warn); font-style: normal; font-weight: 600; }
 .review-badge { margin-left: 6px; background: var(--warn-soft); color: var(--warn); }
-.review-wrap { max-height: 520px; }
-.review-actions button + button { margin-left: 6px; }
+.review-wrap { max-height: 640px; }
+.review-actions button { display: block; width: 100%; }
+.review-actions button + button { margin-top: 6px; }
 .mismatch { text-decoration: line-through; }
 .grid td button:not(.link), .grid td select, .drive .roots button { min-height: var(--h-s); height: var(--h-s); padding-top: 0; padding-bottom: 0; }
 .grid td select { line-height: calc(var(--h-s) - 2px); }
@@ -625,7 +626,7 @@ details.help.advanced .style-row, details.help.advanced .tpl-form { margin-top: 
 .picked-head .row { margin: 0; gap: 14px; }
 .picked-head h3, .tree-head h3 { margin: 0; font-size: 15px; }
 .picked-head p, .tree-head p { margin: 2px 0 0; font-size: 13px; }
-.picked-wrap { max-height: 420px; box-shadow: none; }
+.picked-wrap { max-height: 600px; box-shadow: none; }
 .picked-wrap table { table-layout: fixed; min-width: 720px; }
 .picked-wrap thead th { z-index: 1; }
 .picked-wrap tbody tr { cursor: default; }
@@ -673,3 +674,21 @@ button.twist.open { transform: none; }
 #tree-note:empty { display: none; }
 @media (max-width: 800px) { .picked-head, .tree-head { flex-wrap: wrap; } }
 .plan-wrap td.why { white-space: normal; min-width: 320px; color: var(--warn); }
+.author-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.author-pick .sub { font-size: 13px; }
+
+/* ---------------------------------------------------------------- covers (0.13) */
+.cover { position: relative; flex: none; display: grid; place-items: center; overflow: hidden; width: 60px; height: 88px; border-radius: var(--r-xs); background: var(--line-soft); color: var(--muted); font-size: 26px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--panel); }
+.cover.medium { width: 116px; height: 172px; font-size: 44px; border-radius: var(--r-xs); }
+.cover.large { width: 144px; height: 214px; font-size: 54px; border-radius: var(--r-s); }
+/* at these sizes the whole cover is shown, whatever its shape */
+.cover.medium img, .cover.large img { object-fit: contain; background: var(--line-soft); }
+.with-cover { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.with-cover .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mode-files .cover, #list-books .cover { width: 48px; height: 70px; font-size: 22px; }
+#lib-table.mode-files td { padding-top: 5px; padding-bottom: 5px; }
+.review-wrap .cover { width: 40px; height: 59px; font-size: 18px; }
+.review-wrap .with-cover .txt { min-width: 90px; }
+.drawer-top { display: flex; gap: 16px; margin-bottom: 12px; }
+.drawer-top > div { min-width: 0; overflow-wrap: anywhere; }

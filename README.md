@@ -58,7 +58,7 @@ the catalog's format, a copy of the old one is kept next to it first
 
 To publish a new installer: bump `__version__` in `src/shelfwise/__init__.py`
 and the version in `pyproject.toml`, merge, then create a release with the tag
-`v<version>` (e.g. `v0.6.0`). GitHub Actions builds the installer and attaches
+`v<version>` (e.g. `v0.6.0`; without the `v` the build stops and says so). GitHub Actions builds the installer and attaches
 it to that release (`.github/workflows/release.yml`, `packaging/windows/`).
 
 ### From source (any system)
@@ -109,6 +109,7 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   add it to a list. **Edit title & author** fixes a wrong title or author by
   hand (or with **Use file name**). What you set is kept after rescans and is
   used everywhere: duplicates, categories, online lookup and consolidation.
+  Covers are shown beside the titles; turn them off under **Columns**.
   A title, author or category set in a book's panel applies to every version
   of that book (e.g. its EPUB and PDF), so the book stays one row.
 - **Duplicates**: one book at a time, its versions side by side, with the
@@ -132,7 +133,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   folder), **which books** (all, a list, a category, a drive or a Library
   selection; the books are listed, and a selected one can be taken out with ×),
   **names and folders** (start from a preset, pick how folders are made, remove
-  or add parts of the file name, and see the whole library as a folder tree:
+  or add parts of the file name, choose **First author** or **All authors** for
+  books with several, and see the whole library as a folder tree:
   the folders that get books are highlighted, those the copy creates are marked
   *New*, and each book is shown beside its current name; letters, separators
   and the raw templates are under *Advanced*) and **preview and copy**. **History** shows which files elsewhere
@@ -156,6 +158,18 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 
 Options: `--port 8765` (default; the next free port is used if busy) and
 `--no-browser`.
+
+### Covers
+
+The Library, a book's panel, Duplicates, Lists, the categories to review and
+*Copy to library* show each book's cover. It comes from the file itself: the
+cover inside an EPUB, MOBI/AZW3 or FB2, the first page of a PDF or CBZ.
+Nothing is downloaded. Books without one show the first letter of the title.
+
+A cover is made the first time its book is shown, so its drive has to be
+connected then. After that it is kept as a small image in the `covers` folder
+beside the catalog and is shown even without the drive. That folder can be
+deleted at any time; the covers are made again when needed.
 
 ### Lists for your phone
 
@@ -323,7 +337,8 @@ deleted**.
 1. **Templates.** The folder template (default `{category}`) and the file name
    template (default `{author} - {title}[ ({year})]`) build each book's path;
    the extension is added. Fields: `{author}`, `{author_sort}` (Saramago,
-   José), `{surname}`, `{authors}` (up to three), `{title}`, `{short_title}`
+   José), `{surname}`, `{all_authors}` (Brian Kernighan & Dennis Ritchie),
+   `{all_authors_sort}` (surname first), `{authors}` (surnames only), `{title}`, `{short_title}`
    (without subtitle), `{year}`, `{publisher}`, `{isbn}`, `{language}`,
    `{format}`, `{category}` (each level becomes a folder), `{category_top}`,
    `{category_last}`. Text in `[ ]` is left out when a field inside it is
@@ -333,6 +348,11 @@ deleted**.
    the title, so the author and the other parts are kept) and books that would get the same name are
    numbered `(2)`, `(3)`. A missing author becomes *Unknown Author*, a missing
    title the file name, a missing category *Uncategorized*.
+
+   The author fields for several people write up to three names, then *et al.*
+   In the UI, **First author / All authors** swaps the fields of the file name for
+   you; folders keep going by the first author. After changing it, the next run
+   renames the books already in the library, as with any template change.
 
    **Style** reshapes what the templates produce: letters as written,
    lowercase or UPPERCASE; what replaces spaces (`-`, `_`, `.`, nothing or any
@@ -485,7 +505,7 @@ shelfwise book reset 12                # back to what the file says
   lookup, with manual and bulk editing.
 - [x] **Lists** of books for the phone: offline HTML page, shared on the home
   network with a QR code.
-- [ ] Later: cover thumbnails.
+- [x] **Covers** from the files themselves, beside every title.
 
 ## Development
 

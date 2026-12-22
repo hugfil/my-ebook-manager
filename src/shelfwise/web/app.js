@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 14;
+const API_LEVEL = 15;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -307,6 +307,53 @@ function categoryCell(f) {
     title: f.category + (why ? "\n" + why : "") }, f.category);
 }
 
+// ------------------------------------------------------------------ covers
+// A cover is asked for only when its place comes into view, a few at a time: the server may
+// have to read it from a slow disk, and the browser must keep connections free for the rest.
+// Until then, and for books without one, a plain cover shows the first letter of the title.
+
+const COVERS_AT_ONCE = 3;
+const coverQueue = [], coversSeen = new Set();
+let coversLoading = 0;
+const coverWatch = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    const at = coverQueue.indexOf(target);
+    if (isIntersecting && at < 0) coverQueue.push(target);
+    else if (!isIntersecting && at >= 0) coverQueue.splice(at, 1);
+  }
+  nextCovers();
+}, { rootMargin: "200px" });
+function nextCovers() {
+  while (coversLoading < COVERS_AT_ONCE && coverQueue.length) {
+    const el = coverQueue.shift();
+    coverWatch.unobserve(el);
+    if (!el.isConnected) continue;
+    coversLoading++;
+    const done = ok => {
+      coversLoading--;
+      if (ok) coversSeen.add(el.dataset.sha);
+      nextCovers();
+    };
+    showCover(el, done);
+  }
+}
+function showCover(el, done = () => {}) {
+  const img = h("img", { alt: "" });
+  img.addEventListener("load", () => { el.append(img); done(true); });
+  img.addEventListener("error", () => done(false));
+  img.src = `/cover/${el.dataset.sha}`;
+  if (img.complete && img.naturalWidth) el.append(img);  // still in memory: no flicker
+}
+function coverOf(sha, title, cls = "") {
+  const letter = (title || "").match(/[\p{L}\p{N}]/u);
+  const el = h("span", { class: "cover " + cls, "aria-hidden": "true", dataset: { sha } }, letter ? letter[0].toUpperCase() : "");
+  if (coversSeen.has(sha)) showCover(el);
+  else coverWatch.observe(el);
+  return el;
+}
+// a table cell's content: small cover, then the text
+const withCover = (sha, title, ...text) => h("div", { class: "with-cover" }, coverOf(sha, title), h("div", { class: "txt" }, ...text));
+
 // ------------------------------------------------------------------ library
 // "Books" shows one row per book (the versions of a duplicate group together);
 // "Files" shows one row per file. A selection is kept as the file ids behind each row.
@@ -344,6 +391,12 @@ try {
 } catch (e) { /* storage off or unreadable: default columns */ }
 function saveColumns() {
   try { localStorage.setItem("shelfwise-lib-columns", JSON.stringify(colPrefs)); } catch (e) { /* storage off */ }
+}
+let libCovers = true;
+try { libCovers = localStorage.getItem("shelfwise-lib-covers") !== "off"; } catch (e) { /* storage off */ }
+function setLibCovers(on) {
+  libCovers = on;
+  try { localStorage.setItem("shelfwise-lib-covers", on ? "on" : "off"); } catch (e) { /* storage off */ }
 }
 const colShown = col => !colPrefs[lib.mode].hidden.includes(colKey(col));
 const clampCol = w => Math.round(Math.max(COL_MIN, Math.min(COL_MAX, w)));
@@ -408,7 +461,10 @@ function columnEdge(key) {
 }
 function renderColumnMenu() {
   const prefs = colPrefs[lib.mode];
+  const covers = h("input", { type: "checkbox", checked: libCovers });
+  covers.addEventListener("change", () => { setLibCovers(covers.checked); loadLibrary(); });
   put($("#lib-columns .menu"),
+    h("label", { class: "toggle" }, covers, "Covers"),
     ...LIB_COLS[lib.mode].filter(col => colKey(col) !== "title").map(col => {
       const key = colKey(col), box = h("input", { type: "checkbox", checked: colShown(col) });
       box.addEventListener("change", () => {
@@ -420,9 +476,10 @@ function renderColumnMenu() {
       });
       return h("label", { class: "toggle" }, box, col[1]);
     }),
-    h("button", { type: "button", class: "reset", title: "Show every column, with the original widths", onclick: () => {
+    h("button", { type: "button", class: "reset", title: "Show the covers and every column, with the original widths", onclick: () => {
       colPrefs[lib.mode] = { hidden: [], widths: null };
       saveColumns();
+      setLibCovers(true);
       loadLibrary();
     } }, "Reset columns"));
 }
@@ -482,10 +539,10 @@ async function loadLibrary() {
       box.addEventListener("change", () => { box.checked ? lib.sel.set(key, ids) : lib.sel.delete(key); tr.classList.toggle("selected", box.checked); renderBulk(); });
       // the full text of what a narrow column cuts, plus the file name
       const tip = [f.title, f.authors, f.filename, copiedText(f.in_library)].filter(Boolean).join("\n");
+      const name = f.title || f.filename, titled = (...text) => libCovers ? withCover(f.sha256, name, ...text) : text;
       const cells = (books ? [
         h("td", { class: "c-title", title: tip },
-          h("div", { class: "t1" }, f.title || f.filename),
-          h("div", { class: "t2" }, f.authors || "—")),
+          titled(h("div", { class: "t1" }, name), h("div", { class: "t2" }, f.authors || "—"))),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
         h("td", {}, h("span", { class: "fmts" }, f.formats.map(fmtBadge)),
@@ -493,7 +550,7 @@ async function loadLibrary() {
         h("td", { class: "sub", title: f.volumes.join(", ") }, f.volumes.join(" · ")),
         h("td", { title: copiedText(f.in_library) }, f.in_library ? h("span", { class: "pill keep" }, "copied") : h("span", { class: "sub" }, "—")),
       ] : [
-        h("td", { title: tip }, f.title || f.filename),
+        h("td", { title: tip }, titled(name)),
         h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
@@ -704,7 +761,7 @@ async function loadList() {
   $("#list-count").textContent = plural(l.books, "book");
   $("#list-download").href = `/export/list/${encodeURIComponent(l.id)}.html`;
   put($("#list-books"), l.items.length ? l.items.map(b => h("tr", {},
-      h("td", { title: b.title }, b.title),
+      h("td", { title: b.title }, withCover(b.sha256, b.title, b.title)),
       h("td", { title: b.authors }, b.authors || h("span", { class: "sub" }, "—")),
       h("td", {}, b.category || h("span", { class: "sub" }, "—")),
       h("td", { class: "num" }, b.year || ""),
@@ -842,8 +899,11 @@ async function openDrawer(id) {
     h("span", { class: "path", title: x.rel_path }, x.rel_path));
   const nFiles = 1 + f.copies.length + f.versions.reduce((n, v) => n + v.files.length, 0);
   put($("#drawer-body"),
-    h("h2", {}, f.title || f.filename),
-    h("div", { class: "sub drawer-who" }, [f.authors, f.year].filter(Boolean).join(" · ") || "No author"),
+    h("div", { class: "drawer-top" },
+      coverOf(f.sha256, f.title || f.filename, "large"),
+      h("div", {},
+        h("h2", {}, f.title || f.filename),
+        h("div", { class: "sub drawer-who" }, [f.authors, f.year].filter(Boolean).join(" · ") || "No author"))),
     bookInfoBox(f, refresh),
     h("div", { class: "actions" },
       h("button", { onclick: () => openFile(f.id, false) }, "Open"),
@@ -991,6 +1051,7 @@ function renderCompare(g, single) {
     const box = h("input", { type: "checkbox", checked: v.decision === "keep", "aria-label": "Keep this version" });
     boxes.push([box, v.sha256]);
     grid.append(h("div", { class: "vhead " + cls(v) },
+      coverOf(v.sha256, v.best.title || v.best.filename, "medium"),
       h("div", { class: "top" },
         h("span", { class: "badge" }, v.best.format),
         pending && v.sha256 === g.suggested ? h("span", { class: "pill keep" }, "Suggested") : null,
@@ -1215,8 +1276,9 @@ async function loadReview() {
     return h("tr", {},
       h("td", {}, h("input", { type: "checkbox", checked: reviewSel.has(i.sha256),
         onchange: e => { e.target.checked ? reviewSel.add(i.sha256) : reviewSel.delete(i.sha256); $("#review-all").checked = reviewSel.size === REVIEW.length; } })),
-      h("td", {}, h("button", { class: "link", onclick: () => openDrawer(i.id) }, i.title || i.filename),
-        i.authors ? h("div", { class: "sub" }, i.authors) : null),
+      h("td", {}, withCover(i.sha256, i.title || i.filename,
+        h("button", { class: "link", onclick: () => openDrawer(i.id) }, i.title || i.filename),
+        i.authors ? h("div", { class: "sub" }, i.authors) : null)),
       h("td", {}, h("span", { class: "cat" }, i.category)),
       h("td", { class: "sub" }, `${SOURCE_LABEL[i.source] || i.source}${i.detail ? ": " + i.detail : ""}`),
       h("td", { class: "sub" }, i.online ? onlineMatchText(i.online) : "—"),
@@ -1531,7 +1593,7 @@ async function loadPicked() {
       h("tbody", {}, ...d.books.map(b => {
         const st = BOOK_STATE[b.state];
         return h("tr", { class: b.state === "copy" ? "" : "off" },
-          h("td", { class: "ttl", title: [b.title, b.authors, b.current].filter(Boolean).join("\n") }, h("div", { class: "t1" }, b.title), h("div", { class: "t2" }, b.authors || "—")),
+          h("td", { class: "ttl", title: [b.title, b.authors, b.current].filter(Boolean).join("\n") }, withCover(b.sha256, b.title, h("div", { class: "t1" }, b.title), h("div", { class: "t2" }, b.authors || "—"))),
           h("td", {}, fmtBadge(b.format)),
           h("td", { class: "num" }, size(b.size)),
           h("td", { class: "sub", title: b.category }, b.category || "No category"),
@@ -1560,6 +1622,7 @@ async function loadConsolidate() {
     setStyle(d.style);
     con.defaults = d.defaults;
     con.plainStyle = d.plain_style;
+    con.allAuthors = d.all_authors;
     renderPresets(d.presets);
     if (d.dest && !$("#plan-dest").value) $("#plan-dest").value = d.dest;
     con.dest = d.dest;
@@ -1661,9 +1724,39 @@ $("#tpl-preset").addEventListener("change", () => {
   if (!p) return;
   applyPreset(p);
 });
+// "First author" or "All authors" in file names: the author fields of the template are
+// swapped, e.g. {author} and {all_authors}. A built-in preset takes the choice in use; one
+// you saved says which it wants. Folders always go by the first author, so that the books
+// of one author stay together.
+function authorMode(t) {
+  const has = names => names.some(k => t.includes(`{${k}}`));
+  return has(Object.values(con.allAuthors)) ? "all" : has(Object.keys(con.allAuthors)) ? "first" : null;
+}
+function withAuthors(t, mode) {
+  for (const [first, all] of Object.entries(con.allAuthors))
+    t = mode === "all" ? t.replaceAll(`{${first}}`, `{${all}}`) : t.replaceAll(`{${all}}`, `{${first}}`);
+  return t;
+}
+const presetName = p => p.builtin && con.authors ? withAuthors(p.name_template, con.authors) : p.name_template;
+function markAuthors() {
+  const mode = authorMode($("#tpl-name").value), before = con.authors;
+  con.authors = mode || con.authors || "first";
+  for (const b of $$("#name-authors button")) {
+    b.disabled = !mode;
+    b.classList.toggle("on", !!mode && b.dataset.authors === mode);
+  }
+  $("#name-authors-note").textContent = mode ? "“All authors” writes up to three, then “et al.”. Folders use the first author."
+    : "The file name has no author part.";
+  if (before && before !== con.authors && con.step === 3) renderPresetCards();  // their examples change too
+}
+$$("#name-authors button").forEach(b => b.addEventListener("click", () => {
+  $("#tpl-name").value = withAuthors($("#tpl-name").value, b.dataset.authors);
+  previewTemplates();
+}));
+
 function applyPreset(p) {
   $("#tpl-folder").value = p.folder;
-  $("#tpl-name").value = p.name_template;
+  $("#tpl-name").value = presetName(p);
   setStyle(p.style);
   previewTemplates();
 }
@@ -1687,7 +1780,7 @@ async function renderPresetCards() {
   const scope = planScope();
   if (scope.file_ids) scope.file_ids = scope.file_ids.slice(0, 50);  // one example is enough
   await Promise.all(cards.map(async ([, ex, p]) => {
-    const q = new URLSearchParams({ folder: p.folder, name: p.name_template, limit: 1, style: JSON.stringify(p.style) });
+    const q = new URLSearchParams({ folder: p.folder, name: presetName(p), limit: 1, style: JSON.stringify(p.style) });
     if (scope.kind !== "all") q.set("scope", JSON.stringify(scope));
     try {
       const d = await api("/api/organize/preview?" + q);
@@ -1699,7 +1792,7 @@ function markPreset() {
   const style = JSON.stringify(getStyle());
   for (const c of $$("#preset-cards .preset-card")) {
     const p = c.preset;
-    c.classList.toggle("on", p.folder === $("#tpl-folder").value && p.name_template === $("#tpl-name").value && JSON.stringify(p.style) === style);
+    c.classList.toggle("on", p.folder === $("#tpl-folder").value && presetName(p) === $("#tpl-name").value && JSON.stringify(p.style) === style);
   }
   for (const b of $$("#folder-pick button")) b.classList.toggle("on", b.dataset.folder === $("#tpl-folder").value.trim());
 }
@@ -1710,7 +1803,8 @@ $$("#folder-pick button").forEach(b => b.addEventListener("click", () => {
 
 // the file name template as pieces with friendly names
 const FIELD_LABEL = {
-  author: "Author", author_sort: "Surname, First", surname: "Surname", authors: "Authors", title: "Title",
+  author: "Author", author_sort: "Surname, First", surname: "Surname", authors: "All surnames",
+  all_authors: "All authors", all_authors_sort: "All authors, surname first", title: "Title",
   short_title: "Short title", year: "Year", publisher: "Publisher", isbn: "ISBN", language: "Language",
   format: "Format", category: "Category", category_top: "Top category", category_last: "Last category",
 };
@@ -1840,6 +1934,7 @@ $("#preset-delete").addEventListener("click", async () => {
 let namesCall = 0;
 async function previewTemplates() {
   renderPieces();
+  markAuthors();
   markPreset();
   if (con.step !== 3 || noSelection()) return;
   const call = ++namesCall, dest = $("#plan-dest").value.trim(), first = !con.folders;

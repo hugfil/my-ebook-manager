@@ -4,12 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shelfwise"
-version = "0.12.0"
+version = "0.13.0"
 description = "Local-only catalog of ebooks spread across disks and devices, with duplicate detection."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "pypdf>=4.0",
+    "pillow>=10.1",  # covers: reads the images inside ebooks and makes them small
+    "pypdfium2>=4.30",  # covers: draws the first page of a PDF (PDFium; no dependencies)
     "rapidfuzz>=3.0",
     "segno>=1.5",  # QR codes (pure Python, no dependencies)
     "truststore>=0.9",  # HTTPS certificates checked by the OS (pure Python, no dependencies)

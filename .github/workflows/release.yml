@@ -7,7 +7,7 @@ name: windows installer
 # - Pull requests that change the packaging build it too, to catch problems early.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]   # a version without the "v" is stopped by the "tag" job
   release:
     types: [published]
   pull_request:
@@ -25,7 +25,27 @@ permissions:
   contents: write   # attach the installer to the release
 
 jobs:
+  # The installer is only attached to a tag like v0.13.0. Without this check, a release
+  # tagged 0.13.0 ended with a green run and no installer.
+  tag:
+    name: tag starts with v
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          case "$TAG" in
+            ""|v[0-9]*) exit 0 ;;
+          esac
+          want="v<version>, for example v0.13.0"
+          case "$TAG" in [0-9]*) want="v$TAG" ;; esac
+          echo "::error title=Wrong release tag: $TAG::The tag must be $want, so no installer was built. On GitHub open the release, press Edit, choose the tag $want (create it on main), and save."
+          printf '## No installer was built\n\nThe tag is `%s` but it must be `%s`.\n\nOpen the release on GitHub, press **Edit**, choose the tag `%s` (create it on `main`) and save. The installer is then built and attached by itself. The tag `%s` can be deleted.\n' "$TAG" "$want" "$want" "$TAG" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   installer:
+    needs: tag
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -61,6 +81,9 @@ jobs:
           & "$dir\shelfwise.exe" stats
           if ($LASTEXITCODE -ne 0) { throw "shelfwise.exe stats failed" }
           if (-not (Test-Path "$dir\ShelfwiseApp.exe")) { throw "ShelfwiseApp.exe missing" }
+          foreach ($lib in "pdfium.dll", "_imaging*.pyd") {  # covers need these
+            if (-not (Get-ChildItem $dir -Recurse -Filter $lib)) { throw "$lib missing: covers would not work" }
+          }
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
           if (-not (Test-Path $env:SHELFWISE_DB)) { throw "uninstalling removed the catalog" }
       - uses: actions/upload-artifact@v4

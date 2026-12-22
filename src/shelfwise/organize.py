@@ -52,7 +52,9 @@ FIELDS = {
     "author": "first author, e.g. José Saramago",
     "author_sort": "first author, surname first, e.g. Saramago, José",
     "surname": "first author's surname, e.g. Saramago",
-    "authors": "up to three authors, e.g. Kernighan, Ritchie",
+    "authors": "surnames of up to three authors, e.g. Kernighan, Ritchie",
+    "all_authors": "up to three authors, e.g. Brian Kernighan & Dennis Ritchie",
+    "all_authors_sort": "up to three authors, surname first, e.g. Kernighan, Brian & Ritchie, Dennis",
     "title": "full title (a colon becomes ' - ')",
     "short_title": "title without its subtitle",
     "year": "publication year",
@@ -64,6 +66,11 @@ FIELDS = {
     "category_top": "first level of the category, e.g. Literature",
     "category_last": "last level of the category, e.g. Science Fiction",
 }
+# "First author / All authors" in Names and folders swaps one for the other. " & " is
+# also what Calibre reads as a separator between authors in a file name.
+ALL_AUTHORS = {"author": "all_authors", "author_sort": "all_authors_sort", "surname": "authors"}
+AUTHOR_SEP = " & "
+MAX_AUTHORS = 3  # more than these become "et al."
 UNKNOWN_AUTHOR = "Unknown Author"
 UNCATEGORIZED = "Uncategorized"
 META_DIR = ".shelfwise"
@@ -358,23 +365,22 @@ def _author_parts(name: str) -> tuple[str, str]:
 def book_fields(row, category: str | None) -> dict[str, str]:
     """Template values for a book (a files row plus its category)."""
     authors = split_authors(row["authors"])
-    if authors:
-        first, last = _author_parts(authors[0])
-        author = f"{first} {last}".strip()
-        author_sort = f"{last}, {first}" if first else last
-    else:
-        author, author_sort, last = UNKNOWN_AUTHOR, UNKNOWN_AUTHOR, UNKNOWN_AUTHOR
-    names = [" ".join(_author_parts(a)[1:]) or a for a in authors]
-    authors_txt = ", ".join(names[:3]) + (" et al." if len(names) > 3 else "") if names else UNKNOWN_AUTHOR
+    parts = [_author_parts(a) for a in authors] or [("", UNKNOWN_AUTHOR)]
+    names = [f"{first} {last}".strip() for first, last in parts]
+    sort_names = [f"{last}, {first}" if first else last for first, last in parts]
+    surnames = [last or a for (_, last), a in zip(parts, authors or [UNKNOWN_AUTHOR])]
+    et_al = " et al." if len(parts) > MAX_AUTHORS else ""
     title = (row["title"] or "").strip() or Path(row["filename"]).stem
     short = re.split(r"\s*[:;]\s+|\s+-\s+", title, maxsplit=1)[0].strip() or title
     cat = category or UNCATEGORIZED
     levels = [p for p in cat.split("/") if p.strip()]
     return {
-        "author": author,
-        "author_sort": author_sort,
-        "surname": last,
-        "authors": authors_txt,
+        "author": names[0],
+        "author_sort": sort_names[0],
+        "surname": parts[0][1],
+        "authors": ", ".join(surnames[:MAX_AUTHORS]) + et_al,
+        "all_authors": AUTHOR_SEP.join(names[:MAX_AUTHORS]) + et_al,
+        "all_authors_sort": AUTHOR_SEP.join(sort_names[:MAX_AUTHORS]) + et_al,
         "title": title,
         "short_title": short,
         "year": str(row["year"]) if row["year"] else "",
@@ -396,6 +402,8 @@ def render(tpl: str, values: dict[str, str], folder: bool, style: NameStyle | No
         v = values.get(name, "")
         if folder and name == "category":
             return _SEP.join(style.field(p.replace("\\", "-")) for p in v.split("/"))
+        if name in ALL_AUTHORS.values() and style.spaces != " ":
+            v = v.replace(AUTHOR_SEP, " ")  # brian-kernighan-dennis-ritchie, not -&-
         return style.field(v.replace("/", "-").replace("\\", "-"))
 
     def literal(text: str) -> str:

@@ -8,6 +8,7 @@ from shelfwise import categories as cats
 from shelfwise import db
 from shelfwise.duplicates import keep_versions
 from shelfwise.organize import (
+    NameStyle,
     OrganizeError,
     book_fields,
     build_plan,
@@ -43,6 +44,23 @@ def test_fields_and_optional_parts():
     assert render(tpl, v, folder=False) == "José Saramago - Dune (1965)"
     v["year"] = ""
     assert render(tpl, v, folder=False) == "José Saramago - Dune"
+
+
+def test_all_authors_fields():
+    v = book_fields(_row(title="The C Language", authors="Kernighan, Brian; Dennis Ritchie"), None)
+    assert v["author"] == "Brian Kernighan"
+    assert v["all_authors"] == "Brian Kernighan & Dennis Ritchie"
+    assert v["all_authors_sort"] == "Kernighan, Brian & Ritchie, Dennis"
+    assert target_path("", "{title} - {all_authors}", v) == "The C Language - Brian Kernighan & Dennis Ritchie.epub"
+    style = NameStyle(case="lower", spaces="-", separator="_", strip_accents=True)
+    assert target_path("", "{all_authors} - {title}", v, style) == "brian-kernighan-dennis-ritchie_the-c-language.epub"
+    one = book_fields(_row(), None)
+    assert one["all_authors"] == one["author"] == "Frank Herbert"
+    many = book_fields(_row(authors="A One; B Two; C Three; D Four"), None)
+    assert many["all_authors"] == "A One & B Two & C Three et al." and many["authors"] == "One, Two, Three et al."
+    assert book_fields(_row(authors=None), None)["all_authors"] == "Unknown Author"
+    # a title with "&" keeps it, also in a style without spaces
+    assert render("{title}", {"title": "R & D"}, folder=False, style=NameStyle(spaces="-")) == "R-&-D"
 
 
 def test_missing_metadata_defaults():
