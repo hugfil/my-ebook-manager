@@ -231,16 +231,18 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings };
-const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings" };
+const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp };
+const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help" };
 let VIEW = null;
 function show(view) {
   if (!VIEWS[view]) view = "home";
+  if (VIEW !== view) scrollTo(0, 0);  // a long page must not open the next one halfway down
   VIEW = view;
   for (const t of $$(".tab")) t.classList.toggle("on", t.dataset.view === view);
   for (const s of $$(".view")) s.hidden = s.id !== "view-" + view;
   $("#page-title").textContent = TITLES[view];
   $("#page-sub").textContent = "";
+  $("#page-help").hidden = !$(`.topic[data-page="${view}"]`);
   document.title = `${TITLES[view]} · Shelfwise`;
   if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   VIEWS[view]();
@@ -355,11 +357,13 @@ function coverOf(sha, title, cls = "") {
 const withCover = (sha, title, ...text) => h("div", { class: "with-cover" }, coverOf(sha, title), h("div", { class: "txt" }, ...text));
 
 // ------------------------------------------------------------------ library
-// "Books" shows one row per book (the versions of a duplicate group together);
-// "Files" shows one row per file. A selection is kept as the file ids behind each row.
+// "Books" shows one entry per book (the versions of a duplicate group together);
+// "Files" shows one per file. Both can be seen as a list (a table) or as large covers.
+// A selection is kept as the file ids behind each entry.
 
-const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, mode: "books", sel: new Map(), rep: new Map(), page: [] };
+const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, mode: "books", look: "list", sel: new Map(), rep: new Map(), page: [] };
 try { lib.mode = localStorage.getItem("shelfwise-lib-mode") === "files" ? "files" : "books"; } catch (e) { /* storage off */ }
+try { lib.look = localStorage.getItem("shelfwise-lib-look") === "grid" ? "grid" : "list"; } catch (e) { /* storage off */ }
 const selIds = () => [...new Set([...lib.sel.values()].flat())];
 const clearSel = () => lib.sel.clear();
 // one file per selected row: the version shown for a book (lists hold books, not every version)
@@ -398,6 +402,7 @@ function setLibCovers(on) {
   libCovers = on;
   try { localStorage.setItem("shelfwise-lib-covers", on ? "on" : "off"); } catch (e) { /* storage off */ }
 }
+const mark = (b, on) => { b.classList.toggle("on", on); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); };
 const colShown = col => !colPrefs[lib.mode].hidden.includes(colKey(col));
 const clampCol = w => Math.round(Math.max(COL_MIN, Math.min(COL_MAX, w)));
 
@@ -484,12 +489,52 @@ function renderColumnMenu() {
     } }, "Reset columns"));
 }
 
-function libHead() {
+function selectAllBox() {
   const all = h("input", { type: "checkbox", id: "lib-all", "aria-label": "Select all on this page" });
   all.addEventListener("change", () => {
     for (const r of lib.page) all.checked ? lib.sel.set(r.key, r.ids) : lib.sel.delete(r.key);
     loadLibrary();
   });
+  return all;
+}
+const markAll = () => { $("#lib-all").checked = lib.page.length > 0 && lib.page.every(r => lib.sel.has(r.key)); };
+// the tick box of one entry; el() is its row or card
+function selectBox({ key, ids }, el) {
+  const box = h("input", { type: "checkbox", checked: lib.sel.has(key), "aria-label": "Select" });
+  box.addEventListener("click", e => e.stopPropagation());
+  box.addEventListener("change", () => {
+    box.checked ? lib.sel.set(key, ids) : lib.sel.delete(key);
+    el().classList.toggle("selected", box.checked);
+    markAll();
+    renderBulk();
+  });
+  return box;
+}
+
+// Covers have no headings to click, so the order is chosen from a list there.
+const SORT_LABEL = {
+  title: ["Title, A to Z", "Title, Z to A"], authors: ["Author, A to Z", "Author, Z to A"],
+  year: ["Year, oldest first", "Year, newest first"], size: ["Size, smallest first", "Size, largest first"],
+  category: ["Category, A to Z", "Category, Z to A"], format: ["Format, A to Z", "Format, Z to A"], volume: ["Drive, A to Z", "Drive, Z to A"],
+};
+function renderSort() {
+  const keys = Object.keys(SORT_LABEL).filter(k => lib.mode === "files" || BOOK_SORTABLE.includes(k));
+  put($("#lib-sort"), ...keys.flatMap(k => ["asc", "desc"].map((dir, i) => h("option", { value: `${k}:${dir}` }, SORT_LABEL[k][i]))));
+  $("#lib-sort").value = `${lib.sort}:${lib.dir}`;
+}
+$("#lib-sort").addEventListener("change", e => {
+  [lib.sort, lib.dir] = e.target.value.split(":");
+  reloadLibrary();
+});
+function setLibLook(look) {
+  lib.look = look;
+  try { localStorage.setItem("shelfwise-lib-look", look); } catch (e) { /* storage off */ }
+  loadLibrary();
+}
+$$("#lib-look button").forEach(b => b.addEventListener("click", () => setLibLook(b.dataset.look)));
+
+function libHead() {
+  const all = selectAllBox();
   put($("#lib-table thead"), h("tr", {}, h("th", { class: "pick" }, all),
     ...LIB_COLS[lib.mode].filter(colShown).map(col => {
       const [sort, label, cls] = col;
@@ -505,11 +550,23 @@ function libHead() {
   $("#lib-table").className = "grid mode-" + lib.mode;
   applyWidths();
   renderColumnMenu();
-  return all;
 }
 
 const copiedText = when => when ? "Already copied to the library folder (" + new Date(when).toLocaleString() + ")" : "";
 const fmtBadge = f => h("span", { class: "badge fmt-" + f }, f);
+
+// one book (or file) as a large cover with its title underneath
+function libCard(f, entry) {
+  const books = lib.mode === "books", name = f.title || f.filename;
+  const card = h("li", { class: "card" + (f.in_library ? " copied" : "") + (lib.sel.has(entry.key) ? " selected" : "") },
+    coverOf(f.sha256, name),
+    h("div", { class: "txt" },
+      h("div", { class: "ttl" }, h("button", { type: "button", class: "link t1", title: [name, f.authors, f.category, f.filename].filter(Boolean).join("\n"), onclick: () => openDrawer(f.id) }, name)),
+      h("div", { class: "t2" }, [f.authors, f.year].filter(Boolean).join(" · ") || "—")),
+    h("div", { class: "tags" }, h("label", { class: "pick" }, selectBox(entry, () => card)), books ? f.formats.map(fmtBadge) : fmtBadge(f.format),
+      f.in_library ? h("span", { class: "pill keep", title: copiedText(f.in_library) }, "copied") : null));
+  return card;
+}
 
 async function loadLibrary() {
   if (!CATS.length) await loadCategoryList();
@@ -519,24 +576,35 @@ async function loadLibrary() {
   const books = lib.mode === "books";
   const data = await api((books ? "/api/books?" : "/api/files?") + params);
   if (VIEW === "library") $("#page-sub").textContent = books ? `${plural(data.total, "book")} · ${plural(data.files, "file")}` : plural(data.total, "file");
-  const all = libHead();
+  const grid = lib.look === "grid";
+  $$("#lib-mode button").forEach(b => mark(b, b.dataset.mode === lib.mode));
+  $$("#lib-look button").forEach(b => mark(b, b.dataset.look === lib.look));
+  $("#lib-list").hidden = $("#lib-columns").hidden = grid;
+  $("#lib-grid").hidden = $("#lib-sort").hidden = !grid;
   const tbody = $("#lib-table tbody");
   lib.page = data.items.map(f => ({ key: books ? "b:" + f.key : "f:" + f.id, ids: books ? f.file_ids : [f.id] }));
   data.items.forEach((f, i) => lib.rep.set(lib.page[i].key, f.id));
   lib.total = books ? data.files : data.total;
   $("#lib-missing-note").hidden = !missing || !data.items.length;
   $("#missing-forget-all").textContent = lib.total === 1 ? "Remove it from catalog…" : `Remove all ${lib.total} from catalog…`;
+  // only the view in use is drawn; the other is emptied, so there is one "select all" box
+  put($("#lib-table thead"));
+  put(tbody);
+  put($("#lib-grid"));
+  if (grid) renderSort(); else libHead();
   if (!data.items.length) {
     const msg = SUMMARY && SUMMARY.files === 0
       ? "The catalog is empty. Go to “Drives & scan” to scan your first folder."
       : `No ${selWord()}s match.`;
-    put(tbody, h("tr", {}, h("td", { colspan: 10, class: "empty" }, msg)));
+    if (grid) put($("#lib-grid"), h("div", { class: "empty cards-empty" }, msg));
+    else put(tbody, h("tr", {}, h("td", { colspan: 10, class: "empty" }, msg)));
+  } else if (grid) {
+    put($("#lib-grid"),
+      h("div", { class: "grid-head" }, h("label", { class: "check" }, selectAllBox(), "Select all on this page")),
+      h("ul", { class: "cards" }, data.items.map((f, i) => libCard(f, lib.page[i]))));
   } else {
     put(tbody, ...data.items.map((f, i) => {
-      const { key, ids } = lib.page[i];
-      const box = h("input", { type: "checkbox", checked: lib.sel.has(key), "aria-label": "Select" });
-      box.addEventListener("click", e => e.stopPropagation());
-      box.addEventListener("change", () => { box.checked ? lib.sel.set(key, ids) : lib.sel.delete(key); tr.classList.toggle("selected", box.checked); renderBulk(); });
+      const { key } = lib.page[i], box = selectBox(lib.page[i], () => tr);
       // the full text of what a narrow column cuts, plus the file name
       const tip = [f.title, f.authors, f.filename, copiedText(f.in_library)].filter(Boolean).join("\n");
       const name = f.title || f.filename, titled = (...text) => libCovers ? withCover(f.sha256, name, ...text) : text;
@@ -564,7 +632,7 @@ async function loadLibrary() {
       return tr;
     }));
   }
-  all.checked = lib.page.length > 0 && lib.page.every(r => lib.sel.has(r.key));
+  if ($("#lib-all")) markAll();
   const pager = $("#lib-pager");
   const end = Math.min(data.offset + data.items.length, data.total);
   put(pager,
@@ -660,7 +728,11 @@ async function forgetMissing(n, body) {
 $("#bulk-forget").addEventListener("click", () => forgetMissing(selIds().length, { file_ids: selIds() }));
 $("#missing-forget-all").addEventListener("click", () => forgetMissing(lib.total, { filter: libraryFilter() }));
 
-const libTop = () => { $("#lib-table").parentElement.scrollTop = 0; };
+// back to the first row: inside the list, and on the page when its top has scrolled away
+const libTop = () => {
+  $("#lib-list").scrollTop = 0;
+  if ($(".lib-main").getBoundingClientRect().top < 0) scrollTo(0, 0);
+};
 const reloadLibrary = () => { lib.offset = 0; libTop(); loadLibrary(); };
 $("#lib-missing").addEventListener("change", clearSel);  // what was ticked is not in the other list
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
@@ -668,14 +740,12 @@ for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing"]) 
 function setLibMode(mode) {
   lib.mode = mode;
   try { localStorage.setItem("shelfwise-lib-mode", mode); } catch (e) { /* storage off */ }
-  $$("#lib-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
   if (mode === "books" && !BOOK_SORTABLE.includes(lib.sort)) { lib.sort = "title"; lib.dir = "asc"; }
   clearSel();
   reloadLibrary();
 }
-const BOOK_SORTABLE = ["title", "category", "year", "format", "volume"];
+const BOOK_SORTABLE = ["title", "authors", "category", "year", "format", "volume"];
 $$("#lib-mode button").forEach(b => b.addEventListener("click", () => setLibMode(b.dataset.mode)));
-$$("#lib-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === lib.mode));
 function showCategoryInLibrary(path) {
   $("#lib-q").value = "";
   $("#lib-category").value = path;
@@ -2341,6 +2411,71 @@ async function loadSettings() {
     h("dt", {}, "Contents"), h("dd", {}, `${plural(SUMMARY.books, "book")} · ${plural(SUMMARY.files, "file")} on ${plural(SUMMARY.volumes.length, "drive")}`),
     h("dt", {}, "Version"), h("dd", {}, "Shelfwise " + $(".version").textContent.replace(/^v/, "")));
 }
+
+// ------------------------------------------------------------------ help
+// The text is in index.html. Here: the list of topics, the search, and the way from a page
+// to its topic and back.
+
+const topics = $$("#help-body .topic").map(el => ({
+  el, title: $("h2", el).textContent, about: plain($$(":scope > h2, :scope > p", el).map(x => x.textContent).join(" ")),
+  entries: $$("dl > div", el).map(row => ({ row, text: plain(row.textContent) })),
+}));
+for (const { el } of topics) {
+  const { page } = el.dataset, title = $("h2", el);
+  const head = h("div", { class: "topic-head" });
+  title.replaceWith(head);
+  put(head, title, page ? h("button", { type: "button", class: "link", onclick: () => show(page) }, `Open ${TITLES[page]}`) : null);
+}
+function openTopic(el) {
+  for (const b of $$("#help-topics .facet")) b.classList.toggle("on", b.topic === el);
+  el.scrollIntoView({ block: "start" });
+}
+function loadHelp() {
+  const words = plain($("#help-q").value).split(/\s+/).filter(Boolean);
+  const has = text => words.every(w => text.includes(w));
+  let found = 0;
+  for (const t of topics) {
+    // entries that match; all of them when it is the topic itself that matches
+    const hits = t.entries.filter(e => has(e.text)), whole = !hits.length && has(t.about);
+    for (const e of t.entries) e.row.hidden = !(whole || hits.includes(e));
+    t.n = whole ? t.entries.length : hits.length;
+    t.el.hidden = !t.n;
+    found += t.n;
+  }
+  $("#help-none").hidden = found > 0;
+  $("#help-found").textContent = words.length ? plural(found, "result") : "";
+  put($("#help-topics"), h("div", { class: "facet-head" }, "Topics"), ...topics.filter(t => t.n).map(t => {
+    const b = h("button", { type: "button", class: "facet", onclick: () => openTopic(t.el) },
+      h("span", { class: "name" }, t.title), words.length ? h("span", { class: "n" }, t.n) : null);
+    b.topic = t.el;
+    return b;
+  }));
+  highlightHelp(words);
+}
+// marks the words found, where the browser can do it without changing the page
+function highlightHelp(words) {
+  if (!window.Highlight || !CSS.highlights) return;
+  CSS.highlights.delete("help");
+  if (!words.length) return;
+  const ranges = [], walk = document.createTreeWalker($("#help-body"), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, text = node.data.toLowerCase();
+    for (const w of words) for (let at = text.indexOf(w); at >= 0; at = text.indexOf(w, at + w.length)) {
+      const r = new Range();
+      r.setStart(node, at);
+      r.setEnd(node, at + w.length);
+      ranges.push(r);
+    }
+  }
+  CSS.highlights.set("help", new Highlight(...ranges));
+}
+$("#help-q").addEventListener("input", debounce(() => { scrollTo(0, 0); loadHelp(); }, 120));
+$("#page-help").addEventListener("click", () => {
+  const topic = $(`.topic[data-page="${VIEW}"]`);
+  $("#help-q").value = "";
+  show("help");
+  openTopic(topic);
+});
 
 // ------------------------------------------------------------------ start
 
