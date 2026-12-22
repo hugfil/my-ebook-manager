@@ -88,6 +88,18 @@ def normalize_title(title: str | None) -> str:
     return " ".join(words)
 
 
+AUTHOR_SEP = " & "  # between the authors of a book, in the catalog and in file names
+
+
+def join_authors(authors: str | list[str] | None) -> str | None:
+    """One way to write several authors: "Ann One; Bob Two" -> "Ann One & Bob Two"."""
+    if not authors:
+        return None
+    text = authors if isinstance(authors, str) else ";".join(authors)
+    parts = (" ".join(p.split()) for p in re.split(r";|\s&\s", text.replace("&amp;", "&")))
+    return AUTHOR_SEP.join(p for p in parts if p) or None
+
+
 def split_authors(authors: str | None) -> list[str]:
     if not authors:
         return []

@@ -611,3 +611,18 @@ def test_update_works_when_the_original_is_gone_or_was_changed(conn, filled, lib
     cats.set_manual(conn, [new], "Classics")
     assert update_library(conn, [new])["renamed"] == 1
     assert "Classics/William Gibson - Neuromancer (1984).epub" in _in_library(filled)
+
+
+def test_update_follows_the_first_or_all_authors_choice_in_use(conn, filled):
+    sha = _sha(conn, "neuromancer.epub")
+    bookinfo.set_info(conn, [sha], authors="William Gibson; Someone Else")
+    assert library_updates(conn).items == []  # copied with the first author, which is still the choice
+    save_templates(conn, "", "{title} - {all_authors}")
+    assert update_library(conn, [sha])["renamed"] == 1  # the rest of the name stays as it was copied
+    assert "Uncategorized/William Gibson & Someone Else - Neuromancer (1984).epub" in _in_library(filled)
+    assert library_updates(conn).items == []
+    save_templates(conn, "", "{title}")  # no author in it: no choice to follow
+    assert library_updates(conn).items == []
+    save_templates(conn, "", "{author_sort} - {title}")
+    [(item, _)] = library_updates(conn).items
+    assert item.target == "Uncategorized/William Gibson - Neuromancer (1984).epub"

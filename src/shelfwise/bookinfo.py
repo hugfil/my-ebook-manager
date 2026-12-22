@@ -14,6 +14,7 @@ from typing import Iterable
 
 from . import db
 from .metadata import clean, extract, guess_from_name, junk_author
+from .normalize import AUTHOR_SEP, join_authors
 from .volume import file_path, volume_mounts
 
 UNSET = object()
@@ -37,14 +38,6 @@ def apply_edits(conn: sqlite3.Connection, shas: Iterable[str] | None = None) -> 
     return n
 
 
-def _clean_authors(value: str | None) -> str | None:
-    value = clean(value)
-    if not value:
-        return None
-    parts = [clean(p) for p in value.split(";")]
-    return "; ".join(p for p in parts if p) or None
-
-
 def set_info(conn: sqlite3.Connection, shas: Iterable[str], title=UNSET, authors=UNSET) -> int:
     """Set the title and/or authors of these contents by hand.
 
@@ -66,9 +59,9 @@ def set_info(conn: sqlite3.Connection, shas: Iterable[str], title=UNSET, authors
                 forget.setdefault(sha, []).append("title")
             new_title = clean(title)
         if authors is not UNSET:
-            if _clean_authors(authors) is None and new_authors is not None:
+            if join_authors(clean(authors)) is None and new_authors is not None:
                 forget.setdefault(sha, []).append("authors")
-            new_authors = _clean_authors(authors)
+            new_authors = join_authors(clean(authors))
         if new_title is None and new_authors is None:
             conn.execute("DELETE FROM book_edits WHERE sha256 = ?", (sha,))
         else:
@@ -123,11 +116,10 @@ def use_filename(conn: sqlite3.Connection, shas: Iterable[str]) -> dict:
             set_info(conn, [sha], title=guess["title"], authors=guess["authors"])
         else:
             set_info(conn, [sha], title=guess["title"])
-            current = row["authors"] or ""
-            names = [a for a in current.split(";") if a.strip() and not junk_author(a)]
-            if "; ".join(n.strip() for n in names) != current.strip():
-                conn.execute("UPDATE files SET authors = ? WHERE sha256 = ?",
-                             ("; ".join(n.strip() for n in names) or None, sha))
+            current = join_authors(row["authors"]) or ""
+            names = join_authors([a for a in current.split(AUTHOR_SEP) if not junk_author(a)])
+            if names != (row["authors"] or None):
+                conn.execute("UPDATE files SET authors = ? WHERE sha256 = ?", (names, sha))
                 conn.commit()
         changed += 1
     return {"changed": changed, "skipped": skipped}
@@ -145,7 +137,7 @@ def _reread(conn: sqlite3.Connection, sha: str) -> None:
             meta = extract(path)
             conn.execute(
                 "UPDATE files SET title = ?, authors = ?, meta_source = ? WHERE sha256 = ?",
-                (meta.title, "; ".join(meta.authors) or None, meta.source, sha),
+                (meta.title, join_authors(meta.authors), meta.source, sha),
             )
             return
     # No copy reachable now: use the file name meanwhile, and read the file at the next scan.
@@ -153,7 +145,7 @@ def _reread(conn: sqlite3.Connection, sha: str) -> None:
         g = filename_guess(r["rel_path"])
         conn.execute(
             "UPDATE files SET title = ?, authors = ?, meta_source = ?, meta_version = 0 WHERE id = ?",
-            (g["title"], g["authors"], "filename" if g["title"] else None, r["id"]),
+            (g["title"], join_authors(g["authors"]), "filename" if g["title"] else None, r["id"]),
         )
 
 

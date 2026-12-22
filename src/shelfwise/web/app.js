@@ -779,7 +779,7 @@ $("#bulk-filename").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 $("#bulk-author").addEventListener("click", async () => {
-  const a = await promptBox("Several authors: separate them with ;. Leave empty to forget authors you set before.", "",
+  const a = await promptBox("Several authors: Author 1 & Author 2. Leave empty to forget authors you set before.", "",
     { title: `Author for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Isaac Asimov", ok: "Set author" });
   if (a === null) return;
   bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
@@ -989,7 +989,7 @@ const META_SHORT = { embedded: "embedded", filename: "from file name", mixed: "p
 
 function bookInfoBox(f, refresh) {
   const title = h("input", { value: f.title || "", placeholder: "Title", "aria-label": "Title" });
-  const authors = h("input", { value: f.authors || "", placeholder: "Authors (several: separate with ;)", "aria-label": "Authors" });
+  const authors = h("input", { value: f.authors || "", placeholder: "Several: Author 1 & Author 2", "aria-label": "Authors" });
   const g = f.filename_guess || {};
   const save = async (path, body, msg) => {
     try { recheckNotice(await api(path, { shas: [f.sha256], whole_book: true, ...body })); toast(msg); refresh(); }

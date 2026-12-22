@@ -833,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
     b = bsub.add_parser("set", help='e.g. shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"; "" forgets a value')
     b.add_argument("file_ids", type=int, nargs="+")
     b.add_argument("--title")
-    b.add_argument("--authors", help='several authors separated by ";"')
+    b.add_argument("--authors", help='several authors separated by " & "')
     b = bsub.add_parser("from-filename", help="use each book's own file name as its title (and author)")
     b.add_argument("file_ids", type=int, nargs="+")
     b = bsub.add_parser("reset", help="forget manual title/author: back to the file's metadata")

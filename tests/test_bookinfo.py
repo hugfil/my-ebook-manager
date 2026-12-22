@@ -2,7 +2,7 @@ import os
 
 from builders import make_epub, make_pdf
 
-from shelfwise import bookinfo
+from shelfwise import bookinfo, db
 from shelfwise.cli import main
 from shelfwise.metadata import extract, junk_author, junk_title
 from shelfwise.normalize import parse_filename
@@ -63,7 +63,7 @@ def test_manual_values_survive_rescans_and_reset(conn, tmp_path):
 
     bookinfo.set_info(conn, [sha], title="Right Title", authors="Jane Doe; John Roe")
     r = _one(conn)
-    assert (r["title"], r["authors"], r["meta_source"]) == ("Right Title", "Jane Doe; John Roe", "manual")
+    assert (r["title"], r["authors"], r["meta_source"]) == ("Right Title", "Jane Doe & John Roe", "manual")
 
     # changed file content keeps a different hash; same content rescanned with a newer extractor:
     conn.execute("UPDATE files SET meta_version = 0")
@@ -125,3 +125,30 @@ def test_cli_book(conn, tmp_path, capsys):
     assert main(["--db", db_path, "book", "from-filename", fid]) == 0
     assert _one(conn)["title"] == "Real Title"
     assert os.path.exists(lib / "Real Title.epub")
+
+
+def test_several_authors_are_written_one_way(tmp_path):
+    lib = tmp_path / "lib"
+    make_epub(lib / "a.epub", title="Dune Tales", authors=["Ann One", "Bob Two"])
+    make_epub(lib / "b.epub", title="Python Tales", authors=["Ann One & Bob Two"], body="2")
+    make_epub(lib / "c.epub", title="Java Tales", authors=["Ann One"], body="3")
+    path = tmp_path / "catalog.sqlite"
+    conn = db.connect(path)
+    scan(conn, lib, name="A")
+    sha = conn.execute("SELECT sha256 FROM files WHERE filename = 'c.epub'").fetchone()[0]
+
+    def written():
+        return {r[0] for r in conn.execute("SELECT authors FROM files UNION SELECT authors FROM book_edits")}
+
+    for typed in ("Ann One; Bob Two", "Ann One & Bob Two", " Ann One ;Bob  Two; "):
+        bookinfo.set_info(conn, [sha], authors=typed)
+        assert written() == {"Ann One & Bob Two"}
+    # a catalog of an older version is brought over when it is opened
+    conn.execute("UPDATE files SET authors = 'Ann One; Bob Two'")
+    conn.execute("UPDATE book_edits SET authors = 'Ann One; Bob Two'")
+    conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+    conn.close()
+    conn = db.connect(path)
+    assert written() == {"Ann One & Bob Two"}
+    conn.close()

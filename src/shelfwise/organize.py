@@ -46,7 +46,7 @@ from typing import Callable, Iterable
 
 from . import db
 from .metadata import DEFAULT_EXTENSIONS
-from .normalize import split_authors
+from .normalize import AUTHOR_SEP, split_authors
 from .volume import drive_roots, file_path, volume_mounts
 
 DEFAULT_FOLDER_TEMPLATE = "{category}"
@@ -72,7 +72,6 @@ FIELDS = {
 # "First author / All authors" in Names and folders swaps one for the other. " & " is
 # also what Calibre reads as a separator between authors in a file name.
 ALL_AUTHORS = {"author": "all_authors", "author_sort": "all_authors_sort", "surname": "authors"}
-AUTHOR_SEP = " & "
 MAX_AUTHORS = 3  # more than these become "et al."
 UNKNOWN_AUTHOR = "Unknown Author"
 UNCATEGORIZED = "Uncategorized"
@@ -332,6 +331,17 @@ def save_templates(conn: sqlite3.Connection, folder: str | None, name: str | Non
     db.set_setting(conn, "folder_template", folder)
     db.set_setting(conn, "name_template", name)
     return folder, name
+
+
+def follow_authors(name_template: str, chosen: str) -> str:
+    """``name_template`` with the choice of ``chosen`` between first author and all authors."""
+    if any(f"{{{f}}}" in chosen for f in ALL_AUTHORS.values()):
+        swap = ALL_AUTHORS
+    elif any(f"{{{f}}}" in chosen for f in ALL_AUTHORS):
+        swap = {every: first for first, every in ALL_AUTHORS.items()}
+    else:
+        return name_template
+    return _TOKEN_RE.sub(lambda m: f"{{{swap.get(m[1], m[1])}}}", name_template)
 
 
 def validate_template(tpl: str, folder: bool) -> None:
@@ -1395,7 +1405,9 @@ def library_updates(conn: sqlite3.Connection, shas: Iterable[str] | None = None)
 
     Each copy is compared with the name that the templates it was copied with
     give it now. So only a change to the book's details counts: templates chosen
-    since are applied by the next copy, as before. The disk is only looked at
+    since are applied by the next copy, as before. The one exception is First
+    author / All authors, where the choice in use now counts: otherwise a second
+    author added to a book copied with First author would never show. The disk is only looked at
     when there is something to update; a copy that is gone from it is left out.
     """
     last = conn.execute(
@@ -1427,6 +1439,7 @@ def library_updates(conn: sqlite3.Connection, shas: Iterable[str] | None = None)
         f"WHERE 1 {only and only % 'f'} ORDER BY f.missing, f.meta_source IS NOT 'embedded', f.id", params):
         if r["sha256"] in recorded:
             meta.setdefault(r["sha256"], r)
+    chosen_name = templates(conn)[1]
     styles: dict[str, NameStyle] = {}
     for sha, rel in recorded.items():
         row = meta.get(sha)
@@ -1445,6 +1458,8 @@ def library_updates(conn: sqlite3.Connection, shas: Iterable[str] | None = None)
         if not row["title"] and row["filename"] == rel.rpartition("/")[2]:
             continue  # known only by the name it has in the library: nothing to correct
         folder_tpl, name_tpl, raw = layout
+        name_tpl = follow_authors(name_tpl, chosen_name)
+        layout = (folder_tpl, name_tpl, raw)
         if raw not in styles:
             styles[raw] = _layout_style(raw)
         values = book_fields(row, row["category"])
