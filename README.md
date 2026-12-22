@@ -119,9 +119,11 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   under *Decided*. Nothing is moved or deleted.
 - **Categories**: the books **to review** first (accept, reject or set another
   category), the category tree beside them, and one **Find categories** button
-  (tick **Also ask online** to look the books up online right after). In the
+  (turn on **Also ask online** to look the books up online right after). In the
   Library, pick a category on the left, tick books and set a category for all
-  of them at once, or change one book's category in its details panel.
+  of them at once, or change one book's category in its details panel. A
+  category field opens the whole list with the current one marked; type to
+  filter it, or type a new name to create it.
 - **Copy to library** (consolidate), in four steps: **where** (the library
   folder), **which books** (all, a list, a category, a drive or a Library
   selection), **names and folders** (start from a preset, pick how folders are
