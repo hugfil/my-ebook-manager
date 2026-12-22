@@ -171,6 +171,13 @@ kbd { font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line
 
 .stale { background: var(--warn-soft); color: var(--warn); padding: 10px 28px; border-bottom: 1px solid var(--line); font-weight: 500; }
 .stale code { font-weight: 600; }
+/* library copies that an edit left with the old name or folder */
+.lib-notice { position: sticky; top: 0; z-index: 7; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; background: var(--info-soft); padding: 10px 28px; border-bottom: 1px solid var(--line); }
+.lib-notice .row { margin: 0; flex: none; }
+.update-box { padding: 10px 12px; border-radius: var(--r); background: var(--info-soft); margin-bottom: 14px; }
+.update-box .from-to { display: grid; gap: 2px; margin: 6px 0; font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.update-box .from-to span:first-child { color: var(--muted); }
+.update-box .row { margin: 8px 0 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .toolbar input[type=search] { flex: 1; min-width: 220px; }
 .toolbar select { width: 150px; }

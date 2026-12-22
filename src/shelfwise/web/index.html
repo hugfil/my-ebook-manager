@@ -69,6 +69,7 @@
       Shelfwise was updated while this server was running. Click <b>Quit</b> (bottom left) and open
       Shelfwise again (or run <code>shelfwise ui</code>) to use the new version.
     </div>
+    <div id="lib-notice" class="lib-notice" role="status" hidden></div>
     <main>
       <!-- Home -->
       <section class="view" id="view-home" hidden>
@@ -352,7 +353,7 @@
           </ol>
           <button type="button" class="secondary" id="wiz-history" hidden>History</button>
         </div>
-        <p class="hint">Copies <b>one copy of every book</b> (or a part) into a library folder, renamed and organized. Your original files are <b>never</b> moved, renamed or deleted, and every run can be undone.</p>
+        <p class="hint">Copies <b>one copy of every book</b> (or a part) into a library folder, renamed and organized. Books already there are not copied again. Your original files are <b>never</b> moved, renamed or deleted, and every run can be undone.</p>
 
         <div class="panel wiz-step" data-step="1">
           <h2>Where is your library?</h2>
@@ -488,7 +489,7 @@
             </div>
             <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
           </div>
-          <div class="job-status scan-status" data-kinds="consolidate,undo" hidden></div>
+          <div class="job-status scan-status" data-kinds="consolidate,undo,update" hidden></div>
           <div class="plan-done" id="plan-done" hidden>
             <p>The copied books are no longer selected, so the next copy starts clean.</p>
             <button type="button" id="plan-more">Choose more books</button>
@@ -502,7 +503,7 @@
           <div class="row"><button class="secondary" id="report-csv">Download list (.csv)</button> <span class="sub" id="report-rest"></span></div>
           <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Drive</th><th>Path</th><th class="num">Size</th><th>Why</th><th>Copy in the library</th></tr></thead><tbody id="report-list"></tbody></table></div>
           <h2>Runs</h2>
-          <div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>Started</th><th>Templates</th><th class="num">Copied</th><th class="num">Renamed</th><th class="num">Failed</th><th></th></tr></thead><tbody id="run-list"></tbody></table></div>
+          <div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>Started</th><th>Templates</th><th class="num">Copied</th><th class="num">Moved or renamed</th><th class="num">Failed</th><th></th></tr></thead><tbody id="run-list"></tbody></table></div>
         </div>
       </section>
 
@@ -572,6 +573,7 @@
                 <div><dt>Original missing</dt><dd>Shows only the files that the last scan did not find: they were deleted, or moved out of the scanned folder. <b>Remove from catalog…</b> forgets their records. It never deletes files.</dd></div>
                 <div><dt>Selecting books</dt><dd>Tick books to open the bar at the bottom, which acts on all of them: <b>Set category…</b>, <b>Add to list</b> and <b>Copy to library…</b>. The × clears the selection.</dd></div>
                 <div><dt>More (for selected books)</dt><dd><b>Look up online</b> asks for their details again. <b>Title from file name</b> replaces wrong titles with the file's name. <b>Set author…</b> gives them all the same author. <b>Use automatic category</b> forgets the category you set.</dd></div>
+                <div><dt>Changing books already in the library</dt><dd>When a change to several books gives their library copies another name or folder, a notice at the top offers <b>Update library copies</b>. <b>Not now</b> leaves them as they are; the next copy that includes those books updates them too.</dd></div>
                 <div><dt>Save as list…</dt><dd>Puts every book that matches the search and filters into a new list.</dd></div>
               </dl>
             </article>
@@ -584,6 +586,7 @@
                 <div><dt>Edit title &amp; author</dt><dd>Corrects a wrong title or author. <b>Use file name</b> fills them in from the file's name, and <b>Undo my changes</b> goes back to what the file says. The file itself is not changed.</dd></div>
                 <div><dt>Category</dt><dd>Open the field to see all categories, type to filter them, or type a new one. Use / for a sub-category, as in Development/Java. <b>Use automatic</b> goes back to the suggestion.</dd></div>
                 <div><dt>Changes apply to the whole book</dt><dd>A title, author or category you set here applies to every version of the book, and stays after new scans.</dd></div>
+                <div><dt>Update library copy</dt><dd>Appears when the book is already in the library folder and your change gives it another name or folder. It moves or renames the file that is there, and never makes a second copy. The library's drive must be connected. You can undo it in Copy to library, <b>History</b>.</dd></div>
                 <div><dt>Files and versions</dt><dd>Every place where the book is. The dot is green when that drive is connected. With several versions, you also see which one is kept.</dd></div>
                 <div><dt>Technical details</dt><dd>The full path, where the title came from, when the file was first and last seen, and its SHA-256.</dd></div>
               </dl>
@@ -652,8 +655,8 @@
                 <div><dt>Advanced</dt><dd>Lowercase or uppercase letters, what replaces spaces, removing accents, and the templates themselves. <b>Save as preset…</b> keeps your choices under a name.</dd></div>
                 <div><dt>4. Preview and copy</dt><dd>What will happen to each book, before anything is written. Each copy is compared with its original (by SHA-256) before it gets its final name. An existing file is never overwritten.</dd></div>
                 <div><dt>Stopping and going on</dt><dd>You can stop a copy at any time. Start it again and the books already copied are skipped.</dd></div>
-                <div><dt>Changing the names later</dt><dd>If you change the names or folders, the next copy renames the books it covers that are already in the library, instead of copying them again.</dd></div>
-                <div><dt>History</dt><dd>The past copies, each of which can be undone, newest first. <b>Undo</b> removes the copies that run made, if they have not changed, and gives renamed books their old names.</dd></div>
+                <div><dt>Books already in the library</dt><dd>They are never copied twice. If you changed a book's title, author or category, or chose other names and folders, the preview shows <b>Update</b>: its file is moved or renamed. To correct a few books you do not need this page: use <b>Update library copy</b> in the book's details.</dd></div>
+                <div><dt>History</dt><dd>The past copies and library updates, each of which can be undone, newest first. <b>Undo</b> removes the copies that run made, if they have not changed, and puts books it moved or renamed back as they were.</dd></div>
                 <div><dt>Could be deleted elsewhere</dt><dd>In History: files on your other drives that now have a verified copy in the library, or whose kept version is there. Shelfwise does not delete them; download the list and decide yourself.</dd></div>
               </dl>
             </article>
@@ -688,7 +691,7 @@
             <article class="panel topic" id="help-safety">
               <h2>Your files and your data</h2>
               <dl>
-                <div><dt>What happens to your ebooks</dt><dd>Your original files are only read. The only place where Shelfwise writes, renames or removes book files is the library folder, and only through Copy to library and Undo.</dd></div>
+                <div><dt>What happens to your ebooks</dt><dd>Your original files are only read. The only place where Shelfwise writes, renames or removes book files is the library folder, and only through Copy to library, Update library copy and Undo.</dd></div>
                 <div><dt>Where the data is kept</dt><dd>In the catalog file on this computer (its place is in Settings), with your lists and covers beside it. Updating or uninstalling Shelfwise does not remove it. To make a backup, quit Shelfwise and copy that folder.</dd></div>
                 <div><dt>What goes to the internet</dt><dd>Nothing, unless you use the online lookup. Then only the ISBN, or the title and first author, is sent.</dd></div>
                 <div><dt>Closing the page</dt><dd>Closing the browser tab does not stop Shelfwise. Use <b>Quit</b> at the bottom of the sidebar, and open it again from its shortcut.</dd></div>
@@ -743,15 +746,15 @@
                 <div><dt>Online lookup</dt><dd>Asking Open Library or Google Books about a book. It only happens when you ask for it.</dd></div>
                 <div><dt>Original missing</dt><dd>The last scan did not find the file where it was. A copy of the book may still be in the library folder.</dd></div>
                 <div><dt>Preset</dt><dd>A way of naming files and folders, saved under a name.</dd></div>
-                <div><dt>Rename</dt><dd>In the copy preview: the book is already in the library folder and only its name or folder there changes.</dd></div>
                 <div><dt>Rule</dt><dd>A keyword that suggests a category.</dd></div>
-                <div><dt>Run</dt><dd>One copy to the library, from start to end. History lists the runs.</dd></div>
+                <div><dt>Run</dt><dd>One copy to the library, or one update of it, from start to end. History lists the runs.</dd></div>
                 <div><dt>Scan</dt><dd>Reading a folder to add its books to the catalog, or to update them.</dd></div>
                 <div><dt>SHA-256</dt><dd>A fingerprint of a file's content. Two files with the same one are identical.</dd></div>
                 <div><dt>Suggested</dt><dd>What Shelfwise proposes, a version or a category, until you decide.</dd></div>
                 <div><dt>Template</dt><dd>The pattern behind the names, such as <code>{author} - {title}</code>. Each field in braces is replaced by the book's own details, and a part in square brackets is left out when it is empty.</dd></div>
                 <div><dt>To review</dt><dd>A suggested category that is not certain and waits for your yes or no.</dd></div>
                 <div><dt>Undecided</dt><dd>A book in Duplicates with no choice yet. If you copy it anyway, every version is copied.</dd></div>
+                <div><dt>Update</dt><dd>In the copy preview: the book is already in the library folder. Its file there is moved or renamed, and no new copy is made.</dd></div>
                 <div><dt>Version</dt><dd>One of the different files of the same book, for example its EPUB and its PDF, or two editions. Identical copies are the same version.</dd></div>
               </dl>
             </article>

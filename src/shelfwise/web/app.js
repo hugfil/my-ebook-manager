@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 15;
+const API_LEVEL = 16;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -307,6 +307,79 @@ function categoryCell(f) {
   const why = f.category_review ? `To review: ${from}` : from;
   return h("span", { class: "cat src-" + f.category_source + (f.category_review ? " review" : ""),
     title: f.category + (why ? "\n" + why : "") }, f.category);
+}
+
+// ------------------------------------------------------------------ library copies after an edit
+// An edit changes the catalog only. When it gives a book that is already in the library
+// folder another name or folder, the page offers to move or rename that copy.
+
+// Edits of several books: a notice at the top of the page, for the books edited since it opened.
+const stale = { shas: new Set(), info: null };
+function offerUpdate(r) {
+  const u = r.library_update;
+  if (!u) return;
+  u.edited.forEach(s => stale.shas.delete(s));  // an edit can also bring back the name the copy has
+  u.shas.forEach(s => stale.shas.add(s));
+  stale.info = u;
+  renderNotice();
+}
+// an edit in the book panel: the panel makes the offer, the notice only drops what is right again
+function recheckNotice(r) {
+  const u = r.library_update;
+  if (!u) return;
+  u.edited.forEach(s => { if (!u.shas.includes(s)) stale.shas.delete(s); });
+  renderNotice();
+}
+function renderNotice() {
+  const n = stale.shas.size, box = $("#lib-notice");
+  box.hidden = !n;
+  if (!n) return;
+  put(box,
+    h("span", {}, h("b", {}, n === 1 ? "1 copy in the library still has its old name or folder. " : `${n} copies in the library still have their old name or folder. `),
+      stale.info.reachable ? "Updating moves or renames them, with no new copies."
+        : `The library folder (${stale.info.dest}) is not connected. Connect its drive, then update.`),
+    h("span", { class: "row" },
+      h("button", { type: "button", class: "job-btn", onclick: () => updateLibrary([...stale.shas]) }, n === 1 ? "Update library copy" : "Update library copies"),
+      h("button", { type: "button", class: "secondary", title: "The next Copy to library that includes these books updates them too", onclick: () => { stale.shas.clear(); renderNotice(); } }, "Not now")));
+}
+
+// The same offer in a book's panel, for that book.
+function updateBox(u, id) {
+  if (!u || !u.count) return null;
+  const cut = p => p.lastIndexOf("/");
+  const what = u.items.some(i => i.from.slice(0, Math.max(cut(i.from), 0)) !== i.to.slice(0, Math.max(cut(i.to), 0)));
+  const name = u.items.some(i => i.from.slice(cut(i.from) + 1) !== i.to.slice(cut(i.to) + 1));
+  const old = what && name ? "name and folder" : what ? "folder" : "name";
+  return h("div", { class: "update-box" },
+    h("b", {}, u.count === 1 ? `The library copy still has the old ${old}` : `${u.count} library copies still have the old ${old}`),
+    ...u.items.map(i => h("div", { class: "from-to" }, h("span", {}, i.from), h("span", {}, "→ ", i.to))),
+    u.reachable ? h("div", { class: "row" },
+      h("button", { type: "button", class: "job-btn", onclick: () => updateLibrary(u.items.map(i => i.sha256), id) }, u.count === 1 ? "Update library copy" : "Update library copies"),
+      h("span", { class: "sub" }, "Moves or renames it. No new copy."))
+      : h("div", { class: "sub" }, `The library folder (${u.dest}) is not connected. Connect its drive and open this book again to update it.`));
+}
+
+const UPDATING = { shas: [], drawer: null };
+function updateLibrary(shas, drawer = null) {
+  Object.assign(UPDATING, { shas, drawer });
+  return startJob("/api/library/update", { shas });
+}
+function finishUpdate(st) {
+  const { shas, drawer } = UPDATING, r = st.result;
+  UPDATING.shas = [];
+  UPDATING.drawer = null;
+  if (st.error) return toast(st.error, true);
+  if (r.failed) toast(`${plural(r.failed, "file")} could not be updated: ${r.errors[0][1]}`, true);
+  else {
+    toast(!r.renamed ? "The library is up to date." : (r.renamed === 1 ? `Library copy updated: ${r.moved_to[0]}.` : `${r.renamed} library copies updated.`) + " You can undo it in Copy to library, History.");
+    shas.forEach(s => stale.shas.delete(s));
+    renderNotice();
+  }
+  dropPlan();
+  con.folders = null;  // the folder tree of step 3 is read again
+  if (drawer && !$("#drawer").hidden) openDrawer(drawer);
+  if (VIEW === "library") loadLibrary();
+  if (VIEW === "consolidate") loadConsolidate();
 }
 
 // ------------------------------------------------------------------ covers
@@ -679,7 +752,7 @@ function renderBulk() {
 }
 async function bulk(path, body, msg) {
   try {
-    await api(path, { file_ids: selIds(), ...body });
+    offerUpdate(await api(path, { file_ids: selIds(), ...body }));
     toast(msg);
     clearSel();
     await loadCategoryList();
@@ -700,6 +773,7 @@ $("#bulk-filename").addEventListener("click", async () => {
     { title: `Use the file name as the title of ${plural(n, selWord())}?`, ok: "Use file names" })) return;
   try {
     const r = await api("/api/book/use-filename", { file_ids: selIds() });
+    offerUpdate(r);
     toast(`${plural(r.changed, "file")} now use their file name` + (r.skipped ? `; ${r.skipped} skipped (no usable name).` : "."));
     clearSel(); loadLibrary();
   } catch (e) { toast(e.message, true); }
@@ -918,7 +992,7 @@ function bookInfoBox(f, refresh) {
   const authors = h("input", { value: f.authors || "", placeholder: "Authors (several: separate with ;)", "aria-label": "Authors" });
   const g = f.filename_guess || {};
   const save = async (path, body, msg) => {
-    try { await api(path, { shas: [f.sha256], whole_book: true, ...body }); toast(msg); refresh(); }
+    try { recheckNotice(await api(path, { shas: [f.sha256], whole_book: true, ...body })); toast(msg); refresh(); }
     catch (e) { toast(e.message, true); }
   };
   const form = h("form", { class: "info-edit", hidden: true, onsubmit: e => {
@@ -954,7 +1028,7 @@ async function openDrawer(id) {
   const catField = combo(catInput, categoryItems).el;
   const refresh = () => { openDrawer(id); if (VIEW === "library") loadLibrary(); };
   const saveCat = async (path, body, msg) => {
-    try { await api(path, { shas: [f.sha256], whole_book: true, ...body }); toast(msg); await loadCategoryList(); refresh(); }
+    try { recheckNotice(await api(path, { shas: [f.sha256], whole_book: true, ...body })); toast(msg); await loadCategoryList(); refresh(); }
     catch (e) { toast(e.message, true); }
   };
   // add to a list straight from the panel
@@ -974,6 +1048,7 @@ async function openDrawer(id) {
       h("div", {},
         h("h2", {}, f.title || f.filename),
         h("div", { class: "sub drawer-who" }, [f.authors, f.year].filter(Boolean).join(" · ") || "No author"))),
+    updateBox(f.library_update, id),
     bookInfoBox(f, refresh),
     h("div", { class: "actions" },
       h("button", { onclick: () => openFile(f.id, false) }, "Open"),
@@ -1360,7 +1435,7 @@ async function loadReview() {
 async function reviewAction(path, shas, msg, extra = {}) {
   if (!shas.length) return toast("Select at least one book.", true);
   try {
-    await api(path, { shas, ...extra });
+    offerUpdate(await api(path, { shas, ...extra }));
     shas.forEach(s => reviewSel.delete(s));
     toast(msg); CATS = []; loadCategories();
   } catch (e) { toast(e.message, true); }
@@ -1385,7 +1460,7 @@ function kpi(n, label, onclick) {
 }
 
 async function catAction(path, body, msg) {
-  try { await api(path, body); toast(msg); CATS = []; VIEW === "settings" ? loadRules() : loadCategories(); }
+  try { offerUpdate(await api(path, body)); toast(msg); CATS = []; VIEW === "settings" ? loadRules() : loadCategories(); }
   catch (e) { toast(e.message, true); }
 }
 async function renameCategory(path) {
@@ -1543,7 +1618,7 @@ async function removeDrive(v) {
 
 // ------------------------------------------------------------------ consolidate (rename + copy to the library)
 
-const ACTION_LABEL = { copy: "Copy", rename: "Rename", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
+const ACTION_LABEL = { copy: "Copy", rename: "Update", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
 const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null, step: 1, history: false,
   dropped: new Set(), picked: null, folders: null, open: new Map(), run: null };
 
@@ -1624,7 +1699,7 @@ function dropFromCopy(ids) {
 }
 
 const BOOK_STATE = {
-  there: ["keep", "in the library", "Already copied to this library: it is not copied again"],
+  there: ["keep", "in the library", "Already in this library: it is not copied again. If you changed its details, its file there is moved or renamed"],
   discarded: ["discard", "left out", "You marked this version to discard in Duplicates"],
   undecided: ["", "left out", "In a duplicate group you have not decided"],
 };
@@ -1648,7 +1723,7 @@ async function loadPicked() {
   const s = d.states, books = mine ? lib.sel.size : d.total;
   const facts = [
     mine && lib.mode === "books" && d.total > books ? `${plural(d.total, "version")} (each one is a file of its own)` : null,
-    s.there ? `${s.there} already in the library` : null,
+    s.there ? `${s.there} already in the library (not copied again)` : null,
     s.discarded ? `${s.discarded} marked to discard` : null,
     s.undecided ? `${s.undecided} not decided` : null,
     s.copy ? `${s.copy} to copy, ${size(d.bytes)}` : "nothing new to copy"].filter(Boolean);
@@ -1963,7 +2038,7 @@ function renderTree(keepScroll = true) {
       const cut = f.current.lastIndexOf("/"), name = f.new.split("/").pop();
       row(depth + 1, "file", null,
         h("span", { class: "nm" }, h("span", { class: "twist" }), icon(true), h("span", { class: "txt", title: name }, name),
-          f.rename ? h("span", { class: "pill", title: "Already in the library: only its name or folder there changes" }, name === f.current.slice(cut + 1) ? "moved" : "renamed") : null),
+          f.rename ? h("span", { class: "pill", title: "Already in the library: its file is moved or renamed, no new copy" }, name === f.current.slice(cut + 1) ? "moved" : "renamed") : null),
         h("span", { class: "now", title: f.current }, h("b", {}, f.current.slice(cut + 1)), " ", f.current.slice(0, Math.max(cut, 0))));
     }
     if (n.to > n.files.length) row(depth + 1, "file more", null,
@@ -2021,9 +2096,9 @@ async function previewTemplates() {
     const n = names.folders.length;
     $("#tpl-examples-head").textContent = [
       names.copying ? `${plural(names.copying, "book")} to copy` : null,
-      names.renaming ? `${names.renaming} to rename in the library` : null,
-      names.copying || names.renaming ? `into ${plural(n, "folder")}` : "Nothing to copy or rename",
-      names.staying ? `${names.staying} already in the library` : null].filter(Boolean).join(" · ");
+      names.renaming ? `${names.renaming} already in the library to move or rename` : null,
+      names.copying || names.renaming ? `into ${plural(n, "folder")}` : "Nothing to copy or update",
+      names.staying ? `${names.staying} already there` : null].filter(Boolean).join(" · ");
     renderTree(!first);
   } catch (e) {
     if (call !== namesCall) return;
@@ -2074,19 +2149,27 @@ async function makePlan() {
   finally { btn.disabled = false; btn.textContent = "Refresh"; }
 }
 
+// what happens to a book that is in the library already: "moved", "renamed" or both
+function moveWord(i) {
+  const split = p => [p.slice(0, Math.max(p.lastIndexOf("/"), 0)), p.slice(p.lastIndexOf("/") + 1)];
+  const [fromDir, fromName] = split(i.current), [toDir, toName] = split(i.target);
+  return fromDir === toDir ? "renamed" : fromName === toName ? "moved" : "moved and renamed";
+}
+
 function renderPlan() {
   const { summary: s, items } = con.plan;
   $("#plan-out").hidden = false;
   const todo = s.copy + s.rename + s.adopt;
   const kpi = (n, label, cls) => h("div", { class: "kpi" + (cls ? " " + cls : "") }, h("b", {}, n), h("span", {}, label));
   put($("#plan-kpis"),
-    kpi(s.books, s.scope ? `books in ${s.scope}` : "books in the library"),
+    kpi(s.books, s.scope ? `books in ${s.scope}` : "books in total"),
     kpi(s.copy + s.adopt, "to copy"),
-    s.rename ? kpi(s.rename, "to rename in the library") : null,
+    s.rename ? kpi(s.rename, "already in the library, to update") : null,
     s.unavailable ? kpi(s.unavailable, "not reachable now", "bad") : null,
     kpi(size(s.bytes_to_copy), "size to copy"),
     kpi(s.free_bytes == null ? "?" : size(s.free_bytes), "free on the disk", s.enough_space ? "" : "bad"));
   const notes = [];
+  if (s.rename) notes.push(["", `${plural(s.rename, "book")} ${s.rename === 1 ? "is" : "are"} already in the library under another name or folder: ${s.rename === 1 ? "its file is" : "their files are"} moved or renamed there. No new copy is made.`]);
   if (s.present) notes.push(["", `${plural(s.present, "book")} ${s.present === 1 ? "is" : "are"} in the library already and ${s.present === 1 ? "stays" : "stay"} as ${s.present === 1 ? "it is" : "they are"}.`]);
   if (!s.library) notes.push(["", "This folder is not a library yet: it is created on the first run."]);
   if (!s.enough_space) notes.push(["bad", "Not enough free space for this run."]);
@@ -2101,7 +2184,7 @@ function renderPlan() {
   put($("#plan-notes"), ...notes.map(([cls, t]) => h("li", { class: cls }, t)));
 
   const counts = { todo, copy: s.copy + s.adopt, rename: s.rename, unavailable: s.unavailable, present: s.present, all: items.length };
-  const labels = { todo: "To do", copy: "Copy", rename: "Rename", unavailable: "Not reachable", present: "Already there", all: "All" };
+  const labels = { todo: "To do", copy: "Copy", rename: "Update", unavailable: "Not reachable", present: "Already there", all: "All" };
   if (!counts[con.filter] && con.filter !== "todo") con.filter = "todo";
   put($("#plan-filter"), ...Object.keys(labels).filter(k => k === "todo" || k === "all" || counts[k]).map(k =>
     h("button", { class: con.filter === k ? "on" : "", onclick: () => { con.filter = k; renderPlan(); } }, `${labels[k]} (${counts[k]})`)));
@@ -2115,19 +2198,23 @@ function renderPlan() {
   put($("#plan-list"), ...rows.slice(0, LIMIT).map(i => h("tr", {},
     h("td", {}, h("span", { class: "badge " + i.action }, ACTION_LABEL[i.action])),
     h("td", { class: "path sub", title: i.action === "rename" ? i.current : (i.source_path || i.source) }, i.action === "rename" ? i.current : i.source),
-    h("td", { class: "path", title: i.target }, i.target),
+    h("td", { class: "path", title: i.target }, i.target,
+      i.action === "rename" ? h("div", { class: "sub" }, `Already in the library: will be ${moveWord(i)}, no new copy`) : null),
     h("td", { class: "num" }, size(i.size)),
     h("td", { class: "sub" + (i.action === "unavailable" ? " why" : ""), title: i.notes.join("; ") }, [
       i.undecided ? "undecided duplicate" : null, i.review ? "category to review" : null, ...i.notes].filter(Boolean).join("; ")))));
   if (!rows.length) put($("#plan-list"), h("tr", {}, h("td", { colspan: 5, class: "sub" }, todo ? "Nothing here." : "Nothing to do: the library is up to date.")));
   $("#plan-run").disabled = !todo || !s.enough_space;
-  $("#plan-run").textContent = todo ? `Start copying (${todo})` : "Nothing to do";
+  $("#plan-run").textContent = !todo ? "Nothing to do" : todo === s.rename ? `Update library (${todo})` : `Start copying (${todo})`;
 }
 
 $("#plan-run").addEventListener("click", async () => {
   const s = con.plan.summary;
-  const title = `Copy ${plural(s.copy + s.adopt, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") + "?";
-  if (await confirmBox(`Into ${s.dest}.\n\nYour original files are not touched. You can stop at any time and run again to resume.`, { title, ok: "Start copying" })) {
+  const n = s.copy + s.adopt, only = !n && s.rename;  // only: nothing new, just books that are there already
+  const title = only ? `Update ${plural(s.rename, "book")} already in the library?`
+    : `Copy ${plural(n, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and update ${s.rename} already in the library` : "") + "?";
+  const moved = s.rename ? `${only ? "Their files are" : "The files of those already there are"} moved or renamed, with no new copy.\n\n` : "";
+  if (await confirmBox(`Into ${s.dest}.\n\n${moved}Your original files are not touched. You can stop at any time and run again to resume.`, { title, ok: only ? "Update library" : "Start copying" })) {
     con.run = { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope };
     startJob("/api/consolidate", con.run);
   }
@@ -2138,6 +2225,8 @@ $("#plan-run").addEventListener("click", async () => {
 async function finishCopy(st) {
   const run = con.run;
   con.run = null;
+  stale.shas.clear();  // the copy updated the books it covered; the panel still tells for the others
+  renderNotice();
   const here = () => VIEW === "consolidate" && con.step === 4;
   if (run.scope.kind !== "selection") { if (here()) makePlan(); return; }
   let left = [];
@@ -2238,9 +2327,14 @@ function jobLines(st) {
       ...(r.review ? [`${r.review} of them are guesses waiting in “To review”.`] : [])];
   }
   if (st.kind === "consolidate") {
-    if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · renamed ${c.renamed || 0} · already there ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
-    return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · renamed ${r.renamed} · already there ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
+    if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · moved or renamed ${c.renamed || 0} · already there ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
+    return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · moved or renamed ${r.renamed} · already there ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
       `${plural(r.deletable, "file")} on other drives (${size(r.deletable_bytes)}) now ${r.deletable === 1 ? "has" : "have"} a verified copy in the library: see History (also saved as ${r.report_file}).`,
+      ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
+  }
+  if (st.kind === "update") {
+    if (st.running) return [`Updating the library … ${st.processed} books`];
+    return [r.renamed ? `${r.renamed === 1 ? "1 library copy" : `${r.renamed} library copies`} updated.` : "Nothing to update in the library.", `moved or renamed ${r.renamed} · failed ${r.failed}`,
       ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
   }
   if (st.kind === "undo") {
@@ -2288,7 +2382,7 @@ function renderJob(st) {
 }
 
 // The pill at the top shows a running job on every page; click it to go to its page.
-const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate" };
+const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate" };
 let pillTimer = null;
 let JOB_SEEN = false;  // a job ran while this page was open (old results are not shown at load)
 function renderPill(st) {
@@ -2326,6 +2420,7 @@ async function pollJob() {
   const st = await api("/api/job");
   renderJob(st);
   if (!st.running && st.kind === "consolidate" && con.run) await finishCopy(st);
+  if (!st.running && st.kind === "update" && UPDATING.shas.length) finishUpdate(st);
   if (st.running) polling = setTimeout(pollJob, 700);
   else if (st.result) {
     await loadSummary();

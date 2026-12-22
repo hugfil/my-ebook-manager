@@ -381,14 +381,19 @@ deleted**.
    file gets its name. A file that already exists is never overwritten. The run
    can be stopped and started again: books already in the library are skipped,
    and after you connect another drive only its books are copied. If you change
-   the templates, the next run **renames the books inside the library** instead
-   of copying them again.
+   the templates, or a book's title, authors or category, the next run **moves or
+   renames the books inside the library** instead of copying them again.
 4. **Report.** Files on your other drives that now have a verified identical
    copy in the library, or whose kept version is there, are listed as files you
    *could* delete. The list is shown in the UI, saved as a CSV in the library's
    `.shelfwise` folder after each run, and can be downloaded. Shelfwise does
    not delete them.
-5. **Undo.** Every copy and rename is logged. Undoing a run (newest first)
+5. **Update after an edit.** In the UI, when you change the title, authors or
+   category of books that are already in the library folder used last, and that
+   gives them another name or folder, the app offers **Update library copy**. It
+   moves or renames the files that are there, with the templates they were copied
+   with, and never copies anything. The library's drive must be connected.
+6. **Undo.** Every copy, move and rename is logged. Undoing a run (newest first)
    removes the copies it made, only if they are unchanged, and gives renamed
    books their previous names. Only files inside the library are touched.
 

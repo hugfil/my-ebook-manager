@@ -480,7 +480,7 @@ def test_book_info_endpoints(server):
     status, r = call(base, "/api/book/info", {"file_ids": ids, "authors": "F. Herbert"}, token=app.token)
     assert r["changed"] == 2
     status, r = call(base, "/api/book/use-filename", {"file_ids": ids}, token=app.token)
-    assert r == {"changed": 2, "skipped": 0}
+    assert (r["changed"], r["skipped"]) == (2, 0)
     status, _ = call(base, "/api/book/reset", {"file_ids": ids}, token=app.token)
     status, d = call(base, f"/api/files/{fid}")
     assert (d["title"], d["edited"]) == ("Dune", None)
@@ -613,3 +613,27 @@ def test_copy_wizard_lists_books_and_folders(server, tmp_path):
     assert d["states"]["there"] == 1 and d["books"][0]["state"] == "there"
     _, f = call(base, "/api/organize/folders?dest=" + urllib.parse.quote(dest))
     assert f["exists"] and sum(x["books"] for x in f["folders"]) == 1
+
+
+def test_edits_offer_to_update_the_library_copies(server, tmp_path):
+    base, app, _ = server
+    post = lambda path, body: call(base, path, body, token=app.token)[1]
+    [dune] = call(base, "/api/books")[1]["items"]
+    fid, dest = dune["file_ids"][0], tmp_path / "lib"
+    assert post("/api/category/set", {"file_ids": [fid], "category": "Old"})["library_update"]["count"] == 0
+    post("/api/category/set", {"file_ids": dune["file_ids"], "category": "Old"})
+    post("/api/consolidate", {"dest": str(dest)})
+    _wait_job(base)
+    # an edit in the panel covers both versions, and so does the offer
+    u = post("/api/category/set", {"shas": [dune["sha256"]], "whole_book": True, "category": "New"})["library_update"]
+    assert u["count"] == 2 and u["reachable"] and sorted(u["shas"]) == sorted(u["edited"])
+    d = call(base, f"/api/files/{fid}")[1]["library_update"]
+    assert d["count"] == 2 and all(i["from"].startswith("Old/") and i["to"].startswith("New/") for i in d["items"])
+    st = post("/api/library/update", {"shas": u["shas"]})
+    assert st["kind"] == "update" and not st["running"] and st["result"]["renamed"] == 2
+    assert len(list((dest / "New").glob("*.epub"))) == 2 and not (dest / "Old").exists()
+    assert call(base, f"/api/files/{fid}")[1]["library_update"]["count"] == 0
+    # renaming and removing a category count too
+    assert post("/api/categories/rename", {"old": "New", "new": "Newer"})["library_update"]["count"] == 2
+    assert post("/api/categories/remove", {"path": "Newer"})["library_update"]["count"] == 2
+    assert call(base, "/api/library/update", {"shas": u["shas"]})[0] == 403  # token required

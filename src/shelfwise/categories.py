@@ -269,6 +269,13 @@ def add_category(conn: sqlite3.Connection, path: str) -> str:
     return path
 
 
+def books_in(conn: sqlite3.Connection, path: str) -> list[str]:
+    """The contents in a category or one of its sub-categories."""
+    return [r[0] for r in conn.execute(
+        "SELECT sha256 FROM book_categories WHERE category = ? OR category LIKE ? ESCAPE '\\'",
+        (path, _like_prefix(path)))]
+
+
 def rename_category(conn: sqlite3.Connection, old: str, new: str) -> int:
     """Rename a category and its sub-categories everywhere. Returns books moved."""
     new = clean_category(new)
