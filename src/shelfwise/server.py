@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, bookinfo, db
+from . import __version__, bookinfo, covers, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
@@ -37,7 +37,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 14
+API_LEVEL = 15
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -676,7 +676,7 @@ class App:
             return {
                 "folder_template": folder, "name_template": name,
                 "defaults": {"folder_template": org.DEFAULT_FOLDER_TEMPLATE, "name_template": org.DEFAULT_NAME_TEMPLATE},
-                "fields": org.FIELDS, "dest": org.remembered_dest(conn),
+                "fields": org.FIELDS, "all_authors": org.ALL_AUTHORS, "dest": org.remembered_dest(conn),
                 "style": org.name_style(conn).as_dict(), "plain_style": org.PLAIN.as_dict(),
                 "presets": org.presets(conn),
             }
@@ -993,13 +993,14 @@ def make_handler(app: App):
         def log_message(self, fmt, *args):  # keep the terminal quiet
             pass
 
-        def _send(self, status: int, body: bytes, ctype: str, filename: str | None = None) -> None:
+        def _send(self, status: int, body: bytes, ctype: str, filename: str | None = None,
+                  cache: str = "no-store") -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             if filename:
                 self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header(
@@ -1026,6 +1027,8 @@ def make_handler(app: App):
             if url.path in STATIC:
                 name, ctype = STATIC[url.path]
                 return self._send(200, (WEB_DIR / name).read_bytes(), ctype)
+            if url.path.startswith("/cover/"):
+                return self._cover(url.path[len("/cover/"):])
             if url.path.startswith("/export/list/") and url.path.endswith(".html"):
                 try:
                     page, filename = app.export_list(url.path[len("/export/list/"):-5])
@@ -1036,6 +1039,17 @@ def make_handler(app: App):
                 q = {k: v[-1] for k, v in parse_qs(url.query).items()}
                 return self._handle(lambda: app.get(url.path, q))
             self._send(404, b"not found", "text/plain")
+
+        def _cover(self, sha: str) -> None:
+            """A cover as JPEG, or 204 when there is none (now): the page keeps its placeholder."""
+            try:
+                data = covers.cover(app.db_path, sha)
+            except (covers.NotNow, sqlite3.Error):
+                data = None
+            if data is None:
+                return self._send(HTTPStatus.NO_CONTENT, b"", "image/jpeg")
+            # the address is the content's hash, so the browser may keep it
+            self._send(200, data, "image/jpeg", cache="private, max-age=604800")
 
         def do_POST(self):
             try:

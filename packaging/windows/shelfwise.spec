@@ -14,7 +14,9 @@ excludes = ["tkinter", "unittest", "pydoc_data", "test", "numpy"]
 
 def analysis(script):
     return Analysis([str(HERE / script)], pathex=[str(SRC)], datas=datas, excludes=excludes,
-                    hiddenimports=["shelfwise.launcher", "shelfwise.cli", "truststore"])
+                    hiddenimports=["shelfwise.launcher", "shelfwise.cli", "truststore",
+                                   "pypdfium2", "PIL.JpegImagePlugin", "PIL.PngImagePlugin",
+                                   "PIL.GifImagePlugin", "PIL.WebPImagePlugin", "PIL.BmpImagePlugin"])
 
 
 app = analysis("app_entry.py")

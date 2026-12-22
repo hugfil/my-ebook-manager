@@ -90,7 +90,7 @@
             <button type="button" data-mode="files" title="One row per file">Files</button>
           </div>
           <details class="more right" id="lib-columns">
-            <summary class="button secondary" title="Choose which columns to show">Columns</summary>
+            <summary class="button secondary" title="Choose which columns to show, and the covers">Columns</summary>
             <div class="menu"></div>
           </details>
           <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters into a list">Save as list…</button>
@@ -379,6 +379,14 @@
             </div>
             <p class="wiz-label">File name <span class="sub">click a part to remove it</span></p>
             <div class="pieces" id="name-pieces"></div>
+            <p class="wiz-label">Books with several authors</p>
+            <div class="author-pick">
+              <div class="segmented" id="name-authors">
+                <button type="button" data-authors="first">First author</button>
+                <button type="button" data-authors="all">All authors</button>
+              </div>
+              <span class="sub" id="name-authors-note"></span>
+            </div>
             <details class="help advanced">
               <summary>Advanced: letters, separators, templates and presets</summary>
               <div class="style-row" id="tpl-style">
