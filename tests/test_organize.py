@@ -5,7 +5,7 @@ import pytest
 from builders import make_epub
 
 from shelfwise import categories as cats
-from shelfwise import db
+from shelfwise import bookinfo, db
 from shelfwise.duplicates import keep_versions
 from shelfwise.organize import (
     NameStyle,
@@ -16,12 +16,14 @@ from shelfwise.organize import (
     deletable,
     history,
     library_id,
+    library_updates,
     preview_names,
     render,
     run_plan,
     save_templates,
     target_path,
     undo_run,
+    update_library,
     validate_template,
 )
 from shelfwise.scanner import scan
@@ -509,3 +511,103 @@ def test_library_folders(tmp_path):
     assert d["reachable"] and not d["truncated"]
     assert {f["path"]: f["books"] for f in d["folders"]} == {"": 0, "Dev": 0, "Dev/Python": 1}
     assert org.library_folders(root, limit=1)["truncated"]
+
+
+def _in_library(dest):
+    return sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*.epub"))
+
+
+@pytest.fixture
+def filled(conn, lib):
+    keep_versions(conn, [_sha(conn, "dune.epub")])
+    run_plan(conn, build_plan(conn, lib / "library"))
+    return lib / "library"
+
+
+def test_update_moves_the_library_copy_after_an_edit_and_can_be_undone(conn, filled):
+    sha = _sha(conn, "neuromancer.epub")
+    before = _in_library(filled)
+    assert library_updates(conn).items == []
+    cats.set_manual(conn, [sha], "Novels")
+    bookinfo.set_info(conn, [sha], authors="W. Gibson")
+    [(item, _)] = library_updates(conn, [sha]).items
+    assert (item.current, item.target) == ("Uncategorized/William Gibson - Neuromancer (1984).epub",
+                                           "Novels/W. Gibson - Neuromancer (1984).epub")
+    res = update_library(conn, [sha])
+    assert (res["renamed"], res["failed"]) == (1, 0)
+    assert _in_library(filled) == ["Novels/W. Gibson - Neuromancer (1984).epub",
+                                   "Uncategorized/Frank Herbert - Dune (1965).epub"]
+    assert library_updates(conn).items == []
+    assert build_plan(conn, filled).summary()["present"] == 2  # the wizard agrees: nothing left to do
+    assert update_library(conn, [sha])["renamed"] == 0
+    assert undo_run(conn, filled)["restored"] == 1
+    assert _in_library(filled) == before
+    assert len(library_updates(conn).items) == 1  # the edit itself stays, so it is offered again
+
+
+def test_update_never_adds_books_and_ignores_edits_that_do_not_show(conn, filled):
+    neuro, other = _sha(conn, "neuromancer.epub"), _sha(conn, "dune-v2.epub")
+    bookinfo.set_info(conn, [neuro], authors="William Gibson; Someone Else")  # the name has the first author only
+    cats.set_manual(conn, [other], "Novels")  # discarded, so not in the library
+    assert library_updates(conn, [neuro, other]).items == []
+    before = _in_library(filled)
+    assert update_library(conn, [neuro, other])["renamed"] == 0
+    assert _in_library(filled) == before and len(history(conn, filled)) == 1
+
+
+def test_update_keeps_the_templates_the_copy_was_made_with(conn, filled):
+    sha = _sha(conn, "neuromancer.epub")
+    save_templates(conn, "", "{title}")  # chosen, but no copy made with it yet
+    assert library_updates(conn).items == []
+    cats.set_manual(conn, [sha], "Novels")
+    update_library(conn, [sha])
+    assert "Novels/William Gibson - Neuromancer (1984).epub" in _in_library(filled)
+
+
+def test_update_numbers_a_taken_name_and_swaps_names(conn, filled):
+    dune, neuro = _sha(conn, "dune.epub"), _sha(conn, "neuromancer.epub")
+    contents = {p.name: p.read_bytes() for p in filled.rglob("*.epub")}
+    bookinfo.set_info(conn, [dune], title="Neuromancer", authors="William Gibson")
+    conn.execute("UPDATE files SET year = 1984 WHERE sha256 = ?", (dune,))
+    update_library(conn, [dune])
+    assert _in_library(filled) == ["Uncategorized/William Gibson - Neuromancer (1984) (2).epub",
+                                   "Uncategorized/William Gibson - Neuromancer (1984).epub"]
+    assert library_updates(conn).items == []  # the number is not a difference
+    undo_run(conn, filled)
+    bookinfo.set_info(conn, [neuro], title="Dune", authors="Frank Herbert")
+    conn.execute("UPDATE files SET year = 1965 WHERE sha256 = ?", (neuro,))
+    assert update_library(conn, [dune, neuro])["renamed"] == 2
+    folder = filled / "Uncategorized"
+    assert (folder / "Frank Herbert - Dune (1965).epub").read_bytes() == contents["William Gibson - Neuromancer (1984).epub"]
+    assert (folder / "William Gibson - Neuromancer (1984).epub").read_bytes() == contents["Frank Herbert - Dune (1965).epub"]
+
+
+def test_update_when_the_library_is_not_connected_or_the_copy_is_gone(conn, filled):
+    sha = _sha(conn, "neuromancer.epub")
+    cats.set_manual(conn, [sha], "Novels")
+    away = filled.with_name("unplugged")
+    filled.rename(away)
+    todo = library_updates(conn, [sha])
+    assert not todo.reachable and len(todo.items) == 1
+    with pytest.raises(OrganizeError, match="connect its drive"):
+        update_library(conn, [sha])
+    assert not filled.exists()  # nothing is created in its place
+    away.rename(filled)
+    (filled / "Uncategorized/William Gibson - Neuromancer (1984).epub").unlink()
+    assert library_updates(conn, [sha]).items == []
+
+
+def test_update_works_when_the_original_is_gone_or_was_changed(conn, filled, lib):
+    sha = _sha(conn, "neuromancer.epub")
+    make_epub(lib / "a" / "neuromancer.epub", title="Neuromancer", authors=["William Gibson"], year="1984",
+              body="annotated by another program")
+    scan(conn, lib / "a", name="A")
+    new = _sha(conn, "neuromancer.epub")
+    assert new != sha
+    cats.set_manual(conn, [new], "Novels")
+    assert update_library(conn, [new])["renamed"] == 1
+    (lib / "a" / "neuromancer.epub").unlink()
+    scan(conn, lib / "a", name="A")
+    cats.set_manual(conn, [new], "Classics")
+    assert update_library(conn, [new])["renamed"] == 1
+    assert "Classics/William Gibson - Neuromancer (1984).epub" in _in_library(filled)

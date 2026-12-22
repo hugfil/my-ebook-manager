@@ -16,6 +16,9 @@ folder (e.g. on an external disk), named and organized by templates.
   catalog, and records it. It is resumable: books already in the library are
   not copied again, and a changed template renames them inside the library.
   Every copy and rename goes to a log so a run can be undone.
+* **An update** gives books already in the library the name and folder that
+  follow from an edit (title, authors, category), without a new run over the
+  whole collection. It only moves files inside the library, never copies.
 * **The report** lists the files elsewhere that are now safe to delete because
   the library holds a verified copy (or the version you kept). Nothing outside
   the library is ever moved, renamed or deleted.
@@ -39,7 +42,7 @@ import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from . import db
 from .metadata import DEFAULT_EXTENSIONS
@@ -1223,8 +1226,12 @@ def run_plan(
     conn: sqlite3.Connection,
     plan: Plan,
     progress: Callable[[str, str], None] | None = None,
+    report: bool = True,
 ) -> dict:
-    """Carry out a plan: renames inside the library first, then copies."""
+    """Carry out a plan: renames inside the library first, then copies.
+
+    ``report=False`` skips the list of files that could be deleted elsewhere,
+    which only changes when something was copied."""
     progress = progress or (lambda e, i: None)
     dest = Path(plan.dest)
     if not plan.summary()["enough_space"]:
@@ -1336,13 +1343,12 @@ def run_plan(
         (db.now_iso(), counts["copied"] + counts["adopted"], counts["renamed"], counts["failed"], run_id),
     )
     conn.commit()
-    report = deletable(conn, dest)
-    report_file = write_report(report, dest)
-    return {
-        "run_id": run_id, "dest": str(dest), **counts, "errors": errors[:100],
-        "deletable": report["count"], "deletable_bytes": report["bytes"],
-        "report_file": str(report_file),
-    }
+    result = {"run_id": run_id, "dest": str(dest), **counts, "errors": errors[:100]}
+    if report:
+        rep = deletable(conn, dest)
+        result.update(deletable=rep["count"], deletable_bytes=rep["bytes"],
+                      report_file=str(write_report(rep, dest)))
+    return result
 
 
 def _remove_empty_dirs(folder: Path, root: Path) -> None:
@@ -1354,6 +1360,150 @@ def _remove_empty_dirs(folder: Path, root: Path) -> None:
         except OSError:
             return
         folder = folder.parent
+
+
+# ------------------------------------------------------------------ update after an edit
+
+Layout = tuple[str, str, str]  # folder template, name template, JSON of the style ("" = as written)
+
+
+def _layout_style(raw: str) -> NameStyle:
+    try:
+        return NameStyle.from_dict(json.loads(raw)) if raw else PLAIN
+    except (ValueError, TypeError):
+        return PLAIN
+
+
+@dataclass
+class LibraryUpdates:
+    """Copies in the library whose name or folder no longer follows from the book's details."""
+
+    dest: str = ""
+    library: str | None = None
+    reachable: bool = True          # False: the library's drive is not connected
+    items: list[tuple[PlanItem, Layout]] = field(default_factory=list)
+
+    def as_dict(self, limit: int = 20) -> dict:
+        return {"dest": self.dest, "reachable": self.reachable, "count": len(self.items),
+                "items": [{"sha256": i.sha256, "title": i.title, "from": i.current, "to": i.target}
+                          for i, _ in self.items[:limit]]}
+
+
+def library_updates(conn: sqlite3.Connection, shas: Iterable[str] | None = None) -> LibraryUpdates:
+    """Which of these books (default: all) an edit left with an old name or folder
+    in the library folder copied to last.
+
+    Each copy is compared with the name that the templates it was copied with
+    give it now. So only a change to the book's details counts: templates chosen
+    since are applied by the next copy, as before. The disk is only looked at
+    when there is something to update; a copy that is gone from it is left out.
+    """
+    last = conn.execute(
+        "SELECT library, dest FROM organize_runs r WHERE EXISTS "
+        "(SELECT 1 FROM library_copies c WHERE c.library = r.library) ORDER BY id DESC LIMIT 1").fetchone()
+    if last is None:
+        return LibraryUpdates()
+    out = LibraryUpdates(dest=last["dest"], library=last["library"])
+    wanted = None if shas is None else set(shas)
+    recorded = {r["sha256"]: r["rel_path"] for r in conn.execute(
+        "SELECT sha256, rel_path FROM library_copies WHERE library = ?", (out.library,))
+        if wanted is None or r["sha256"] in wanted}
+    if not recorded:
+        return out
+    if len(recorded) <= 500:
+        only, params = f"AND %s.sha256 IN ({','.join('?' * len(recorded))})", list(recorded)
+    else:
+        only, params = "", []
+    layouts: dict[str, Layout] = {}
+    for r in conn.execute(
+        "SELECT l.sha256, r.folder_template, r.name_template, r.name_style FROM organize_log l "
+        "JOIN organize_runs r ON r.id = l.run_id WHERE r.library = ? AND r.undone_at IS NULL "
+        f"{only and only % 'l'} ORDER BY l.id", (out.library, *params)):
+        layouts[r["sha256"]] = (r["folder_template"], r["name_template"], r["name_style"] or "")
+    # the same file gives the details as in build_plan; a book whose original is gone still has its record
+    meta: dict[str, sqlite3.Row] = {}
+    for r in conn.execute(
+        "SELECT f.*, bc.category FROM files f LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 "
+        f"WHERE 1 {only and only % 'f'} ORDER BY f.missing, f.meta_source IS NOT 'embedded', f.id", params):
+        if r["sha256"] in recorded:
+            meta.setdefault(r["sha256"], r)
+    styles: dict[str, NameStyle] = {}
+    for sha, rel in recorded.items():
+        row = meta.get(sha)
+        if row is None:
+            continue
+        layout = layouts.get(sha)
+        if layout is None:  # another program changed the original since, so its hash is new: go by the path
+            run = conn.execute(
+                "SELECT r.folder_template, r.name_template, r.name_style FROM organize_runs r "
+                "LEFT JOIN organize_log l ON l.run_id = r.id AND l.dst = ? "
+                "WHERE r.library = ? AND r.undone_at IS NULL ORDER BY l.id IS NULL, r.id DESC LIMIT 1",
+                (rel, out.library)).fetchone()
+            if run is None:
+                continue
+            layout = (run[0], run[1], run[2] or "")
+        if not row["title"] and row["filename"] == rel.rpartition("/")[2]:
+            continue  # known only by the name it has in the library: nothing to correct
+        folder_tpl, name_tpl, raw = layout
+        if raw not in styles:
+            styles[raw] = _layout_style(raw)
+        values = book_fields(row, row["category"])
+        target = target_path(folder_tpl, name_tpl, values, styles[raw])
+        if target in (rel, _NUMBERED_RE.sub("", rel)):
+            continue
+        out.items.append((PlanItem(
+            sha256=sha, size=row["size"], title=values["title"], authors=row["authors"] or "",
+            category=row["category"] or "", target=target, action="rename", current=rel), layout))
+    if out.items:
+        out.dest = locate_library(conn, out.dest, out.library)
+        out.reachable = library_id(Path(out.dest)) == out.library
+        if out.reachable:
+            dest = Path(out.dest)
+            out.items = [x for x in out.items if (dest / Path(*x[0].current.split("/"))).is_file()]
+    out.items.sort(key=lambda x: x[0].target.casefold())
+    return out
+
+
+def update_library(conn: sqlite3.Connection, shas: Iterable[str],
+                   progress: Callable[[str, str], None] | None = None) -> dict:
+    """Move or rename the library copies of these books to follow their details.
+
+    Nothing is copied or added. It is a run like any other, so History can undo
+    it; copies made with different templates keep theirs, in a run for each.
+    """
+    todo = library_updates(conn, shas)
+    counts = {"dest": todo.dest, "renamed": 0, "failed": 0, "errors": [], "moved_to": []}
+    if not todo.items:
+        return counts
+    if not todo.reachable:
+        raise OrganizeError(f"the library folder {todo.dest} cannot be reached now: connect its drive")
+    dest = Path(todo.dest)
+    by_layout: dict[Layout, list[PlanItem]] = defaultdict(list)
+    for item, layout in todo.items:
+        by_layout[layout].append(item)
+    sizes = {r["sha256"]: r["size"] for r in conn.execute(
+        "SELECT sha256, size FROM library_copies WHERE library = ?", (todo.library,))}
+    for (folder_tpl, name_tpl, raw), items in by_layout.items():
+        # two books may swap names: run_plan sets all of a run's files aside first
+        leaving = {i.current.casefold() for i in items}
+        taken: set[str] = set()
+        for item in items:
+            n, base = 1, item.target
+            while item.target.casefold() in taken or (
+                    item.target.casefold() not in leaving and (dest / Path(*item.target.split("/"))).exists()):
+                n += 1
+                item.target = with_suffix_number(base, n)
+            taken.add(item.target.casefold())
+            item.size = sizes[item.sha256]
+        res = run_plan(conn, Plan(str(dest), todo.library, folder_tpl, name_tpl, items, _layout_style(raw)),
+                       progress=progress, report=False)
+        failed = {path for path, _ in res["errors"]}
+        counts["renamed"] += res["renamed"]
+        counts["failed"] += res["failed"]
+        counts["errors"] += res["errors"]
+        counts["moved_to"] += [i.target for i in items if i.current not in failed]
+    counts["moved_to"] = counts["moved_to"][:20]
+    return counts
 
 
 # ------------------------------------------------------------------ history and undo

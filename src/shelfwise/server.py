@@ -37,7 +37,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 15
+API_LEVEL = 16
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -356,7 +356,16 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
                 "title": c.best["title"] or c.best["filename"], "size": c.best["size"],
                 "files": [{"id": f["id"], "volume": f["volume"], "rel_path": f["rel_path"]} for f in c.files],
             })
+    d["library_update"] = org.library_updates(
+        conn, [r["sha256"], *(v["sha256"] for v in d["versions"])]).as_dict()
     return d
+
+
+def _with_library(conn: sqlite3.Connection, shas: list[str], result: dict) -> dict:
+    """The answer to an edit, plus the books whose copy in the library still has the old name or folder."""
+    todo = org.library_updates(conn, shas)
+    result["library_update"] = {**todo.as_dict(limit=0), "shas": [i.sha256 for i, _ in todo.items], "edited": shas}
+    return result
 
 
 def category_summary(conn: sqlite3.Connection) -> dict:
@@ -805,19 +814,26 @@ class App:
 
     def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
         if path == "/api/category/set":
-            return {"books": cats.set_manual(conn, _book_shas(conn, body), body.get("category") or "")}
+            shas = _book_shas(conn, body)
+            return _with_library(conn, shas, {"books": cats.set_manual(conn, shas, body.get("category") or "")})
         if path == "/api/category/clear":
-            return {"cleared": cats.clear_manual(conn, _book_shas(conn, body))}
+            shas = _book_shas(conn, body)
+            return _with_library(conn, shas, {"cleared": cats.clear_manual(conn, shas)})
         if path == "/api/categories/add":
             return {"path": cats.add_category(conn, body.get("path") or "")}
         if path == "/api/categories/rename":
-            return {"moved": cats.rename_category(conn, body.get("old") or "", body.get("new") or "")}
+            old = body.get("old") or ""
+            shas = cats.books_in(conn, old)
+            return _with_library(conn, shas, {"moved": cats.rename_category(conn, old, body.get("new") or "")})
         if path == "/api/categories/remove":
-            return {"uncategorized": cats.remove_category(conn, body.get("path") or "")}
+            old = body.get("path") or ""
+            shas = cats.books_in(conn, old)
+            return _with_library(conn, shas, {"uncategorized": cats.remove_category(conn, old)})
         if path == "/api/review/accept":
             return {"accepted": cats.accept_suggestions(conn, _shas(conn, body))}
         if path == "/api/review/reject":
-            return {"rejected": cats.reject_suggestions(conn, _shas(conn, body))}
+            shas = _shas(conn, body)
+            return _with_library(conn, shas, {"rejected": cats.reject_suggestions(conn, shas)})
         if path == "/api/rules/add":
             cats.add_rule(conn, body.get("keyword") or "", body.get("category") or "",
                           _int(body.get("priority", 0)), body.get("unless"))
@@ -873,6 +889,13 @@ class App:
             label = f"online lookup of {len(shas)} book(s)" if shas is not None else "online lookup"
             return self.job.start("lookup", label, lambda conn, progress: run_lookup(
                 conn, scope=scope, again=again, shas=shas, progress=progress))
+        if path == "/api/library/update":
+            with self.connect() as conn:
+                shas = _book_shas(conn, body)
+            self.job.start("update", f"update of {len(shas)} library cop{'y' if len(shas) == 1 else 'ies'}",
+                           lambda conn, progress: org.update_library(conn, shas, progress=progress))
+            self.job.done.wait(3)  # a few renames are done at once: the page then needs no second look
+            return self.job.status()
         if path.startswith(("/api/organize/", "/api/consolidate")):
             return self._organize_post(path, body)
         if path in ("/api/volumes/rename", "/api/volumes/remove"):
@@ -905,15 +928,17 @@ class App:
             with self.connect() as conn:
                 shas = _shas(conn, body)
                 if path.endswith("use-filename"):
-                    return bookinfo.use_filename(conn, shas)
+                    return _with_library(conn, shas, bookinfo.use_filename(conn, shas))
                 if path.endswith("reset"):
-                    return {"changed": bookinfo.reset(conn, _book_shas(conn, body, shas))}
+                    shas = _book_shas(conn, body, shas)
+                    return _with_library(conn, shas, {"changed": bookinfo.reset(conn, shas)})
                 fields = {k: str(body[k] or "") for k in ("title", "authors") if k in body}
                 if not fields:
                     raise ApiError(400, "give a title or an author")
                 if len(shas) > 1 and "title" in fields and fields["title"].strip():
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
-                return {"changed": bookinfo.set_info(conn, _book_shas(conn, body, shas), **fields)}
+                shas = _book_shas(conn, body, shas)
+                return _with_library(conn, shas, {"changed": bookinfo.set_info(conn, shas, **fields)})
         if path == "/api/share/start":
             return self.start_share(str(body.get("id") or ""))
         if path == "/api/share/stop":
