@@ -454,3 +454,40 @@ def test_a_book_already_in_the_library_is_not_copied_twice_after_it_changed(conn
     plan = build_plan(conn, dest)
     assert [i.action for i in plan.items] == ["present"] and plan.refreshed
     assert len(list(dest.rglob("*.epub"))) == 1
+
+
+def test_scope_books_and_preview_targets(conn, lib, tmp_path):
+    dest = tmp_path / "wizard-lib"
+    plain = org.PLAIN
+    books = org.scope_books(conn, dest)
+    assert books and {b["state"] for b in books} == {"copy"}
+    before = org.preview_targets(books, "{category}", "{title}", plain)
+    assert before["copying"] == len(books) == sum(f["books"] for f in before["folders"])
+
+    first = books[0]
+    org.save_templates(conn, "{category}", "{title}")
+    org.run_plan(conn, org.build_plan(conn, dest, only={first["sha256"]}))
+    now = {b["sha256"]: b for b in org.scope_books(conn, dest)}
+    assert now[first["sha256"]]["state"] == "there"
+    same = org.preview_targets(list(now.values()), "{category}", "{title}", plain)
+    assert (same["staying"], same["renaming"]) == (1, 0)
+    other = org.preview_targets(list(now.values()), "", "{title} x", plain)
+    assert (other["staying"], other["renaming"]) == (0, 1)
+    assert [f["current"] for f in other["files"] if f["rename"]] == [now[first["sha256"]]["library_path"]]
+
+    # deleted from the library by hand: it is copied again
+    (dest / now[first["sha256"]]["library_path"]).unlink()
+    assert org.scope_books(conn, dest, {first["sha256"]})[0]["state"] == "copy"
+
+
+def test_library_folders(tmp_path):
+    root = tmp_path / "L"
+    assert org.library_folders(root)["exists"] is False
+    (root / ".shelfwise").mkdir(parents=True)
+    (root / "Dev" / "Python").mkdir(parents=True)
+    (root / "Dev" / "Python" / "a.epub").write_bytes(b"x")
+    (root / "Dev" / "Python" / "cover.jpg").write_bytes(b"x")
+    d = org.library_folders(root)
+    assert d["reachable"] and not d["truncated"]
+    assert {f["path"]: f["books"] for f in d["folders"]} == {"": 0, "Dev": 0, "Dev/Python": 1}
+    assert org.library_folders(root, limit=1)["truncated"]

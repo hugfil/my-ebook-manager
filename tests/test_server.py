@@ -563,3 +563,27 @@ def test_forget_every_missing_file_shown(server, tmp_path):
     assert call(base, forget, {"filter": {"volume": "A"}}, token=app.token) == (200, {"removed": 1})
     assert [f["volume"] for f in call(base, "/api/files?missing=1")[1]["items"]] == ["B"]
     assert call(base, "/api/files")[1]["total"] == 2
+
+
+def test_copy_wizard_lists_books_and_folders(server, tmp_path):
+    base, app, _ = server
+    dest = str(tmp_path / "lib")
+    _, files = call(base, "/api/files?volume=B")
+    fid = files["items"][0]["id"]
+    body = {"dest": dest, "scope": {"kind": "selection", "file_ids": [fid]}}
+    assert call(base, "/api/organize/books", body)[0] == 403  # token required
+    _, d = call(base, "/api/organize/books", body, token=app.token)
+    assert d["total"] == 1 and d["states"]["copy"] == 1 and d["books"][0]["file_ids"] == [fid]
+    _, all_ = call(base, "/api/organize/books", {"dest": dest, "skip_undecided": True}, token=app.token)
+    assert all_["states"]["undecided"] == 2 and all_["bytes"] == 0
+    names = {**body, "folder": "Sci-Fi", "name": "{title}"}
+    _, n = call(base, "/api/organize/names", names, token=app.token)
+    assert n["folders"] == [{"path": "Sci-Fi", "books": 1}] and n["files"][0]["new"] == "Sci-Fi/Dune.epub"
+    assert call(base, "/api/organize/names", {**names, "name": "{autor}"}, token=app.token)[0] == 400
+
+    call(base, "/api/consolidate", body, token=app.token)
+    assert _wait_job(base)["result"]["copied"] == 1
+    _, d = call(base, "/api/organize/books", body, token=app.token)
+    assert d["states"]["there"] == 1 and d["books"][0]["state"] == "there"
+    _, f = call(base, "/api/organize/folders?dest=" + urllib.parse.quote(dest))
+    assert f["exists"] and sum(x["books"] for x in f["folders"]) == 1

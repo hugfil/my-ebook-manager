@@ -359,97 +359,97 @@
             <select id="plan-scope"><option value="all">All books</option></select>
           </label>
           <label class="toggle"><input type="checkbox" id="plan-skip">Leave out books in duplicate groups I have not decided</label>
+          <div id="picked"></div>
           <p class="hint">Versions you marked to <b>discard</b> in Duplicates are always left out. To copy a hand-picked set, tick books in the Library and use <b>Copy to library…</b>.</p>
-          <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next">Next</button></div>
+          <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next" id="step2-next">Next</button></div>
         </div>
 
         <div class="panel wiz-step" data-step="3" hidden>
           <h2>Names and folders</h2>
-          <div class="wiz-cols">
-            <div>
-              <p class="wiz-label">Start from</p>
-              <div class="preset-cards" id="preset-cards"></div>
-              <p class="wiz-label">Folders</p>
-              <div class="segmented folder-pick" id="folder-pick">
-                <button type="button" data-folder="{category}">Category</button>
-                <button type="button" data-folder="{category_top}">Top category</button>
-                <button type="button" data-folder="{author_sort}">Author</button>
-                <button type="button" data-folder="{category}/{author_sort}">Category, then author</button>
-                <button type="button" data-folder="">None</button>
-              </div>
-              <p class="wiz-label">File name <span class="sub">click a part to remove it</span></p>
-              <div class="pieces" id="name-pieces"></div>
-              <details class="help advanced">
-                <summary>Advanced: letters, separators, templates and presets</summary>
-                <div class="style-row" id="tpl-style">
-                  <label>Letters
-                    <select id="st-case">
-                      <option value="as-is">As written</option>
-                      <option value="lower">lowercase</option>
-                      <option value="upper">UPPERCASE</option>
+          <div>
+            <p class="wiz-label">Start from</p>
+            <div class="preset-cards" id="preset-cards"></div>
+            <p class="wiz-label">Folders</p>
+            <div class="segmented folder-pick" id="folder-pick">
+              <button type="button" data-folder="{category}">Category</button>
+              <button type="button" data-folder="{category_top}">Top category</button>
+              <button type="button" data-folder="{author_sort}">Author</button>
+              <button type="button" data-folder="{category}/{author_sort}">Category, then author</button>
+              <button type="button" data-folder="">None</button>
+            </div>
+            <p class="wiz-label">File name <span class="sub">click a part to remove it</span></p>
+            <div class="pieces" id="name-pieces"></div>
+            <details class="help advanced">
+              <summary>Advanced: letters, separators, templates and presets</summary>
+              <div class="style-row" id="tpl-style">
+                <label>Letters
+                  <select id="st-case">
+                    <option value="as-is">As written</option>
+                    <option value="lower">lowercase</option>
+                    <option value="upper">UPPERCASE</option>
+                  </select>
+                </label>
+                <label title="What replaces spaces, e.g. Rui Sousa -> Rui-Sousa">Spaces
+                  <span class="row">
+                    <select id="st-spaces">
+                      <option value=" ">Keep spaces</option>
+                      <option value="-">- (dash)</option>
+                      <option value="_">_ (underscore)</option>
+                      <option value=".">. (dot)</option>
+                      <option value="">Remove</option>
+                      <option value="other">Other…</option>
                     </select>
-                  </label>
-                  <label title="What replaces spaces, e.g. Rui Sousa -> Rui-Sousa">Spaces
-                    <span class="row">
-                      <select id="st-spaces">
-                        <option value=" ">Keep spaces</option>
-                        <option value="-">- (dash)</option>
-                        <option value="_">_ (underscore)</option>
-                        <option value=".">. (dot)</option>
-                        <option value="">Remove</option>
-                        <option value="other">Other…</option>
-                      </select>
-                      <input id="st-spaces-other" class="char" maxlength="3" hidden aria-label="Character for spaces">
-                    </span>
-                  </label>
-                  <label title="Replaces the text between fields when it is only spaces and punctuation, such as ' - ' or ', '">Between parts
-                    <span class="row">
-                      <select id="st-sep">
-                        <option value="keep">As in the template</option>
-                        <option value="_">_ (underscore)</option>
-                        <option value="-">- (dash)</option>
-                        <option value=".">. (dot)</option>
-                        <option value=" - ">" - "</option>
-                        <option value="other">Other…</option>
-                      </select>
-                      <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
-                    </span>
-                  </label>
-                  <label class="toggle"><input type="checkbox" id="st-accents">Remove accents (ç → c)</label>
-                  <label class="toggle"><input type="checkbox" id="st-folders">Folders too</label>
+                    <input id="st-spaces-other" class="char" maxlength="3" hidden aria-label="Character for spaces">
+                  </span>
+                </label>
+                <label title="Replaces the text between fields when it is only spaces and punctuation, such as ' - ' or ', '">Between parts
+                  <span class="row">
+                    <select id="st-sep">
+                      <option value="keep">As in the template</option>
+                      <option value="_">_ (underscore)</option>
+                      <option value="-">- (dash)</option>
+                      <option value=".">. (dot)</option>
+                      <option value=" - ">" - "</option>
+                      <option value="other">Other…</option>
+                    </select>
+                    <input id="st-sep-other" class="char" maxlength="3" hidden aria-label="Separator">
+                  </span>
+                </label>
+                <label class="toggle"><input type="checkbox" id="st-accents">Remove accents (ç → c)</label>
+                <label class="toggle"><input type="checkbox" id="st-folders">Folders too</label>
+              </div>
+              <form id="tpl-form" class="tpl-form">
+                <label>Folder template
+                  <input id="tpl-folder" autocomplete="off" spellcheck="false" placeholder="empty: everything in the library folder">
+                </label>
+                <label title="The extension (.epub, .pdf…) is added">File name template
+                  <input id="tpl-name" autocomplete="off" spellcheck="false" required>
+                </label>
+                <div class="tpl-actions">
+                  <button type="submit" class="secondary">Save</button>
+                  <button type="button" class="link" id="tpl-reset">Defaults</button>
                 </div>
-                <form id="tpl-form" class="tpl-form">
-                  <label>Folder template
-                    <input id="tpl-folder" autocomplete="off" spellcheck="false" placeholder="empty: everything in the library folder">
-                  </label>
-                  <label title="The extension (.epub, .pdf…) is added">File name template
-                    <input id="tpl-name" autocomplete="off" spellcheck="false" required>
-                  </label>
-                  <div class="tpl-actions">
-                    <button type="submit" class="secondary">Save</button>
-                    <button type="button" class="link" id="tpl-reset">Defaults</button>
-                  </div>
-                </form>
-                <div class="chips field-chips" id="tpl-fields"></div>
-                <div class="preset-row">
-                  <label>Preset
-                    <select id="tpl-preset"></select>
-                  </label>
-                  <button type="button" class="secondary" id="preset-save">Save as preset…</button>
-                  <button type="button" class="link danger-link" id="preset-delete" hidden>Delete preset</button>
-                </div>
-                <p class="sub">Click a field to insert it in the template. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. Characters Windows does not accept are removed, a colon becomes “ - ”, books that would get the same name are numbered “(2)”, and a name longer than 120 characters loses words from the end of the <b>title</b>.</p>
-              </details>
-              <div id="tpl-error" class="tpl-error" hidden></div>
+              </form>
+              <div class="chips field-chips" id="tpl-fields"></div>
+              <div class="preset-row">
+                <label>Preset
+                  <select id="tpl-preset"></select>
+                </label>
+                <button type="button" class="secondary" id="preset-save">Save as preset…</button>
+                <button type="button" class="link danger-link" id="preset-delete" hidden>Delete preset</button>
+              </div>
+              <p class="sub">Click a field to insert it in the template. Text in <code>[ ]</code> is left out when a field inside is empty, e.g. <code>[ ({year})]</code>. Characters Windows does not accept are removed, a colon becomes “ - ”, books that would get the same name are numbered “(2)”, and a name longer than 120 characters loses words from the end of the <b>title</b>.</p>
+            </details>
+            <div id="tpl-error" class="tpl-error" hidden></div>
+          </div>
+          <div class="tree-panel">
+            <div class="tree-head">
+              <div><h3>Where the books go</h3><p class="sub" id="tpl-examples-head"></p></div>
+              <label class="toggle" title="Off: only the folders that get books"><input type="checkbox" id="tree-all" checked>Show the whole library</label>
             </div>
-            <div>
-              <p class="wiz-label" id="tpl-examples-head">Examples</p>
-              <ul class="tree" id="tpl-tree"></ul>
-              <details class="help">
-                <summary>As a list, with the current names</summary>
-                <div class="table-wrap"><table class="grid examples"><thead><tr><th>Now</th><th>In the library</th></tr></thead><tbody id="tpl-examples"></tbody></table></div>
-              </details>
-            </div>
+            <div class="tree-cols"><span>In the library</span><span>Current name</span></div>
+            <div class="tree" id="tpl-tree"></div>
+            <p class="sub" id="tree-note"></p>
           </div>
           <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next">Next: preview</button></div>
         </div>
@@ -468,6 +468,10 @@
             <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
           </div>
           <div class="job-status scan-status" data-kinds="consolidate,undo" hidden></div>
+          <div class="plan-done" id="plan-done" hidden>
+            <p>The copied books are no longer selected, so the next copy starts clean.</p>
+            <button type="button" id="plan-more">Choose more books</button>
+          </div>
           <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><span></span></div>
         </div>
 

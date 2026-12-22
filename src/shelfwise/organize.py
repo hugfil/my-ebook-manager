@@ -33,14 +33,16 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import unicodedata
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from . import db
+from .metadata import DEFAULT_EXTENSIONS
 from .normalize import split_authors
 from .volume import drive_roots, file_path, volume_mounts
 
@@ -867,6 +869,131 @@ def build_plan(
     plan.scope = scope
     plan.items.sort(key=lambda i: i.target.casefold())
     return plan
+
+
+def scope_books(conn: sqlite3.Connection, dest: str | os.PathLike, only: set[str] | None = None,
+                skip_undecided: bool = False) -> list[dict]:
+    """The books a run covers, from the catalog alone, before names are chosen.
+
+    One entry per content, by title. ``state`` says what a run does with it:
+    ``copy``, ``there`` (already in this library, at ``library_path``),
+    ``discarded`` or ``undecided`` (left out by those choices). Whether the
+    source can be read now is only checked by :func:`build_plan`.
+    """
+    dest_abs = Path(dest).expanduser().absolute()
+    rows: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for r in conn.execute(
+        "SELECT f.*, v.name AS volume, bc.category FROM files f JOIN volumes v ON v.id = f.volume_id "
+        "LEFT JOIN book_categories bc ON bc.sha256 = f.sha256 WHERE f.missing = 0 ORDER BY f.id"
+    ):
+        if only is None or r["sha256"] in only:
+            rows[r["sha256"]].append(r)
+    decisions = db.decisions(conn)
+    undecided: set[str] = set()
+    if skip_undecided:
+        from .duplicates import find_duplicates
+
+        undecided = {c.sha256 for g in find_duplicates(conn) if g.status == "pending" for c in g.contents}
+    lib = library_id(dest_abs)
+    recorded = {r["sha256"]: r for r in conn.execute(
+        "SELECT * FROM library_copies WHERE library = ?", (lib,))} if lib else {}
+    out = []
+    for sha, copies in rows.items():
+        meta = min(copies, key=lambda r: (r["meta_source"] != "embedded", r["id"]))
+        state, library_path = "copy", None
+        rec = recorded.get(sha)
+        if decisions.get(sha) == "discard":
+            state = "discarded"
+        elif sha in undecided:
+            state = "undecided"
+        elif rec:
+            try:
+                if (dest_abs / Path(*rec["rel_path"].split("/"))).stat().st_size == rec["size"]:
+                    state, library_path = "there", rec["rel_path"]
+            except OSError:
+                pass  # deleted from the library since: it is copied again
+        out.append({
+            "sha256": sha, "title": meta["title"] or meta["filename"], "authors": meta["authors"] or "",
+            "format": meta["format"], "size": meta["size"], "category": meta["category"] or "",
+            "volumes": sorted({r["volume"] for r in copies}, key=str.casefold),
+            "file_ids": [r["id"] for r in copies], "state": state, "library_path": library_path,
+            "current": f"{meta['volume']}:/{meta['rel_path']}", "row": meta,
+        })
+    out.sort(key=lambda b: (b["title"].casefold(), b["sha256"]))
+    return out
+
+
+_NUMBERED_RE = re.compile(r" \(\d+\)(?=(\.[^./]*)?$)")
+
+
+def preview_targets(books: list[dict], folder_tpl: str, name_tpl: str, style: NameStyle,
+                    per_folder: int = 20, limit: int = 400) -> dict:
+    """Where the templates put these books (from :func:`scope_books`), for the folder tree.
+
+    ``folders`` has every destination folder with the number of books that go
+    there; ``files`` only the first ones of each. Books that are in the library
+    under the same name already are only counted (``staying``). Names that would
+    need a number, e.g. "(2)", are settled by :func:`build_plan`.
+    """
+    validate_template(folder_tpl, folder=True)
+    validate_template(name_tpl, folder=False)
+    style.validate()
+    folders: dict[str, int] = {}
+    files: list[dict] = []
+    copying = renaming = staying = 0
+    for b in books:
+        if b["state"] not in ("copy", "there"):
+            continue
+        new = target_path(folder_tpl, name_tpl, book_fields(b["row"], b["category"] or None), style)
+        now = b["library_path"]
+        if now is not None and new in (now, _NUMBERED_RE.sub("", now)):
+            staying += 1
+            continue
+        copying += now is None
+        renaming += now is not None
+        folder = new.rpartition("/")[0]
+        folders[folder] = folders.get(folder, 0) + 1
+        if folders[folder] <= per_folder and len(files) < limit:
+            files.append({"new": new, "current": now or b["current"], "rename": now is not None})
+    return {"copying": copying, "renaming": renaming, "staying": staying, "files": files,
+            "folders": [{"path": p, "books": n} for p, n in folders.items()]}
+
+
+def library_folders(dest: str | os.PathLike, limit: int = 20000, seconds: float = 8.0) -> dict:
+    """The folders a library has now, with the number of books directly in each.
+
+    ``reachable`` is False when its drive is not connected. A very large or slow
+    library is read only in part (``truncated``), upper levels first.
+    """
+    root = Path(dest).expanduser().absolute()
+    out = {"exists": root.is_dir(), "reachable": not root.anchor or os.path.isdir(root.anchor),
+           "folders": [], "truncated": False}
+    if not out["exists"]:
+        return out
+    extensions = {"." + e.lower().lstrip(".") for e in DEFAULT_EXTENSIONS}
+    stop_at = time.monotonic() + seconds
+    todo = deque([("", root)])
+    while todo:
+        if len(out["folders"]) >= limit or time.monotonic() > stop_at:
+            out["truncated"] = True
+            break
+        rel, folder = todo.popleft()
+        books, subfolders = 0, []
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    if e.name.startswith("."):
+                        continue  # .shelfwise and other hidden folders
+                    if e.is_dir(follow_symlinks=False):
+                        subfolders.append(e.name)
+                    elif os.path.splitext(e.name)[1].lower() in extensions:
+                        books += 1
+        except OSError:
+            pass  # e.g. System Volume Information: shown, but not opened
+        out["folders"].append({"path": rel, "books": books})
+        for name in sorted(subfolders, key=str.casefold):
+            todo.append((f"{rel}/{name}" if rel else name, folder / name))
+    return out
 
 
 def _other_libraries(conn: sqlite3.Connection, lib: str | None, dest_abs: Path) -> dict[str, Path]:

@@ -37,7 +37,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 13
+API_LEVEL = 14
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -693,6 +693,8 @@ class App:
         if not dest:
             raise ApiError(400, "choose the library folder")
         dest = org.reachable_dest(conn, dest)
+        if path == "/api/organize/folders":
+            return org.library_folders(dest)
         if path == "/api/consolidate/report":
             rep = org.deletable(conn, dest)
             rep["history"] = org.history(conn, dest)
@@ -763,6 +765,22 @@ class App:
             dest = org.reachable_dest(conn, dest)
         skip = bool(body.get("skip_undecided"))
         only, scope = self._scope(body.get("scope"))
+        if path in ("/api/organize/books", "/api/organize/names"):
+            with self.connect() as conn:
+                books = org.scope_books(conn, dest, only, skip)
+                if path.endswith("/names"):
+                    try:
+                        style = org.NameStyle.from_dict(body["style"]) if body.get("style") else org.name_style(conn)
+                        return org.preview_targets(books, str(body.get("folder") or ""), str(body.get("name") or ""), style)
+                    except (ValueError, TypeError, AttributeError) as exc:
+                        raise ApiError(400, str(exc))
+            limit = max(0, _int(body.get("limit", 300)))
+            states = [b["state"] for b in books]
+            return {
+                "total": len(books), "bytes": sum(b["size"] for b in books if b["state"] == "copy"),
+                "states": {s: states.count(s) for s in ("copy", "there", "discarded", "undecided")},
+                "books": [{k: v for k, v in b.items() if k != "row"} for b in books[:limit]],
+            }
         if path == "/api/organize/plan":
             with self.connect() as conn:
                 try:

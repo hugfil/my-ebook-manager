@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 13;
+const API_LEVEL = 14;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -1412,7 +1412,8 @@ async function removeDrive(v) {
 // ------------------------------------------------------------------ consolidate (rename + copy to the library)
 
 const ACTION_LABEL = { copy: "Copy", rename: "Rename", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
-const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null, step: 1, history: false };
+const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null, step: 1, history: false,
+  dropped: new Set(), picked: null, folders: null, open: new Map(), run: null };
 
 // the copy is set up in four steps: where, which books, names and folders, preview and copy
 function wizGo(n) {
@@ -1421,20 +1422,25 @@ function wizGo(n) {
     $("#plan-dest").focus();
     toast("Choose the library folder first.", true);
   }
+  if (n > 2 && noSelection()) {  // never fall back to copying everything
+    n = 2;
+    toast("No books selected. Tick books in the Library, or choose other books here.", true);
+  }
   con.step = n;
   for (const p of $$(".wiz-step")) p.hidden = +p.dataset.step !== n;
   for (const b of $$("#wiz-steps button")) {
     b.classList.toggle("on", +b.dataset.step === n);
     b.classList.toggle("done", +b.dataset.step < n);
   }
-  if (n === 3) { renderPresetCards(); previewTemplates(); }
-  if (n === 4) makePlan();
+  if (n === 2) loadPicked();
+  if (n === 3) { renderPresetCards(); con.folders = null; previewTemplates(); }
+  if (n === 4) { con.filter = "todo"; makePlan(); }
 }
 $$("#wiz-steps button").forEach(b => b.addEventListener("click", () => wizGo(+b.dataset.step)));
 $$(".wiz-next").forEach(b => b.addEventListener("click", () => wizGo(con.step + 1)));
 $$(".wiz-back").forEach(b => b.addEventListener("click", () => wizGo(con.step - 1)));
 $("#plan-dest").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); wizGo(2); } });
-$("#plan-dest").addEventListener("change", () => { con.plan = null; $("#plan-out").hidden = true; loadReport(); });
+$("#plan-dest").addEventListener("change", () => { dropPlan(); loadReport(); });
 $("#wiz-history").addEventListener("click", () => {
   con.history = !con.history;
   $("#wiz-history").classList.toggle("on", con.history);
@@ -1450,7 +1456,7 @@ async function fillScope() {
   const group = (label, opts) => opts.length ? h("optgroup", { label }, ...opts) : null;
   put(sel,
     h("option", { value: "all" }, "All books"),
-    con.selection && con.selection.length ? h("option", { value: "selection" }, `Selected in the Library (${plural(con.selection.length, "file")})`) : null,
+    h("option", { value: "selection" }, selectionLabel()),
     group("Lists", ls.lists.map(l => h("option", { value: "list:" + l.id }, `${l.name} (${plural(l.books, "book")})`))),
     group("Categories", [h("option", { value: "category:__none__" }, `Uncategorized (${cs.uncategorized})`),
       ...CATS.filter(c => c.books).map(c => h("option", { value: "category:" + c.path }, `${c.path} (${c.books})`))]),
@@ -1461,19 +1467,87 @@ async function fillScope() {
 function planScope() {
   const v = $("#plan-scope").value;
   if (v === "all") return { kind: "all" };
-  if (v === "selection") return { kind: "selection", file_ids: con.selection || [] };
+  if (v === "selection") return { kind: "selection", file_ids: copyIds() };
   const i = v.indexOf(":");
   return { kind: v.slice(0, i), value: v.slice(i + 1) };
 }
 
-$("#plan-scope").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
-$("#plan-skip").addEventListener("change", () => { $("#plan-out").hidden = true; con.plan = null; });
+const dropPlan = () => { $("#plan-out").hidden = $("#plan-done").hidden = true; con.plan = null; };
+for (const id of ["#plan-scope", "#plan-skip"]) $(id).addEventListener("change", () => { dropPlan(); loadPicked(); });
+
+// The books ticked in the Library, minus the versions taken out here (con.dropped). The
+// Library keeps whole books ticked: an edit made there must reach every version.
+const copyIds = () => $("#lib-missing").checked ? [] : selIds().filter(id => !con.dropped.has(id));
+const noSelection = () => $("#plan-scope").value === "selection" && !copyIds().length;
+const selectionLabel = () => `Selected in the Library (${copyIds().length ? plural(lib.sel.size, selWord()) : "none"})`;
+function dropFromCopy(ids) {
+  for (const id of ids) con.dropped.add(id);
+  for (const [key, all] of [...lib.sel]) {
+    if (!all.every(id => con.dropped.has(id))) continue;
+    lib.sel.delete(key);  // no version left: the book is not selected any more
+    for (const id of all) con.dropped.delete(id);
+  }
+  const o = $('#plan-scope option[value="selection"]');
+  if (o) o.textContent = selectionLabel();
+}
+
+const BOOK_STATE = {
+  there: ["keep", "in the library", "Already copied to this library: it is not copied again"],
+  discarded: ["discard", "left out", "You marked this version to discard in Duplicates"],
+  undecided: ["", "left out", "In a duplicate group you have not decided"],
+};
+let pickedCall = 0;
+async function loadPicked() {
+  const box = $("#picked"), call = ++pickedCall;
+  if (con.step !== 2) return;
+  const scope = planScope(), mine = scope.kind === "selection";
+  $("#step2-next").disabled = noSelection();
+  if (noSelection()) {
+    return put(box, h("div", { class: "picked-none" }, h("b", {}, "No books selected"),
+      h("p", {}, "Tick books in the Library, then press “Copy to library…” in the bar at the bottom."),
+      h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Go to the Library")));
+  }
+  let d;
+  try {
+    d = await api("/api/organize/books", { dest: $("#plan-dest").value.trim(), scope, skip_undecided: $("#plan-skip").checked });
+  } catch (e) { if (call === pickedCall) put(box, h("div", { class: "tpl-error" }, e.message)); return; }
+  if (call !== pickedCall) return;
+  con.picked = d;
+  const s = d.states, books = mine ? lib.sel.size : d.total;
+  const facts = [
+    mine && lib.mode === "books" && d.total > books ? `${plural(d.total, "version")} (each one is a file of its own)` : null,
+    s.there ? `${s.there} already in the library` : null,
+    s.discarded ? `${s.discarded} marked to discard` : null,
+    s.undecided ? `${s.undecided} not decided` : null,
+    s.copy ? `${s.copy} to copy, ${size(d.bytes)}` : "nothing new to copy"].filter(Boolean);
+  put(box,
+    h("div", { class: "picked-head" },
+      h("div", {}, h("h3", {}, mine ? `${plural(books, selWord())} selected` : plural(d.total, "book")), h("p", { class: "sub" }, facts.join(" · "))),
+      mine ? h("div", { class: "row" },
+        con.dropped.size ? h("button", { type: "button", class: "link", onclick: () => { con.dropped.clear(); dropPlan(); dropFromCopy([]); loadPicked(); } }, "Put removed versions back") : null,
+        h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Change in the Library")) : null),
+    h("div", { class: "table-wrap picked-wrap" }, h("table", { class: "grid" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Title"), h("th", {}, "Format"), h("th", { class: "num" }, "Size"), h("th", {}, "Category"), h("th", {}, "Where"), h("th", {}, ""), mine ? h("th", { class: "x" }) : null)),
+      h("tbody", {}, ...d.books.map(b => {
+        const st = BOOK_STATE[b.state];
+        return h("tr", { class: b.state === "copy" ? "" : "off" },
+          h("td", { class: "ttl", title: [b.title, b.authors, b.current].filter(Boolean).join("\n") }, h("div", { class: "t1" }, b.title), h("div", { class: "t2" }, b.authors || "—")),
+          h("td", {}, fmtBadge(b.format)),
+          h("td", { class: "num" }, size(b.size)),
+          h("td", { class: "sub", title: b.category }, b.category || "No category"),
+          h("td", { class: "sub", title: b.volumes.join(", ") }, b.volumes.join(" · ")),
+          h("td", {}, st ? h("span", { class: "pill " + st[0], title: st[2] }, st[1]) : ""),
+          mine ? h("td", { class: "x" }, h("button", { type: "button", class: "icon-btn", title: "Remove from this copy", "aria-label": `Remove ${b.title} from this copy`,
+            onclick: () => { dropPlan(); dropFromCopy(b.file_ids); loadPicked(); } }, "×")) : null);
+      })))),
+    d.total > d.books.length ? h("p", { class: "sub" }, `Showing the first ${d.books.length} of ${d.total}.`) : null);
+}
 
 $("#bulk-consolidate").addEventListener("click", () => {
-  con.selection = selIds();
+  con.dropped.clear();
   con.scopeWanted = "selection";
-  con.autoPlan = true;  // preview the selection straight away
-  $("#plan-out").hidden = true;
+  con.review = true;  // show what was selected before going on
+  dropPlan();
   show("consolidate");
 });
 
@@ -1497,19 +1571,19 @@ async function loadConsolidate() {
     const { dest } = await api("/api/organize");
     if (dest !== con.dest) {
       $("#plan-dest").value = con.dest = dest;
-      con.plan = null;
-      $("#plan-out").hidden = true;
+      dropPlan();
     }
   }
   if ($("#plan-dest").value.trim()) loadReport();
-  if (con.autoPlan) {
-    con.autoPlan = false;
-    await scopeReady;
-    if ($("#plan-dest").value.trim()) return wizGo(4);
+  await scopeReady;
+  if (con.review) {
+    con.review = false;
+    if ($("#plan-dest").value.trim()) return wizGo(2);
     toast("Choose the library folder, then press Next.");
     return wizGo(1);
   }
-  wizGo(con.step === 4 && !con.plan ? 3 : con.step);
+  const step = con.step === 4 && !con.plan ? 3 : con.step;
+  wizGo(step > 2 && noSelection() ? 2 : step);
 }
 
 function insertField(name) {
@@ -1611,6 +1685,7 @@ async function renderPresetCards() {
   put(box, ...cards.map(c => c[0]));
   markPreset();
   const scope = planScope();
+  if (scope.file_ids) scope.file_ids = scope.file_ids.slice(0, 50);  // one example is enough
   await Promise.all(cards.map(async ([, ex, p]) => {
     const q = new URLSearchParams({ folder: p.folder, name: p.name_template, limit: 1, style: JSON.stringify(p.style) });
     if (scope.kind !== "all") q.set("scope", JSON.stringify(scope));
@@ -1668,24 +1743,77 @@ function renderPieces() {
     : h("span", { class: "sep" }, x)), h("span", { class: "piece ext" }, ".epub"), add);
 }
 
-// the examples as a folder tree
-function renderTree(examples) {
-  const root = { dirs: new Map(), files: [] };
-  for (const r of examples) {
-    const parts = r.new.split("/");
-    let node = root;
-    for (const d of parts.slice(0, -1)) {
-      if (!node.dirs.has(d)) node.dirs.set(d, { dirs: new Map(), files: [] });
-      node = node.dirs.get(d);
+// The library as a folder tree: the folders it has now, with the ones that get books
+// highlighted (and marked "New" when the copy creates them) and each book beside its
+// current name. con.folders: what is on the disk; con.names: where the books go.
+const TREE_ROWS = 1500;
+function buildTree() {
+  const node = (name, path) => ({ name, path, dirs: new Map(), books: 0, to: 0, files: [], onDisk: false, below: 0 });
+  const root = node($("#plan-dest").value.trim().split(/[\\/]/).filter(Boolean).pop() || "Library", "");
+  const at = path => {
+    let n = root;
+    for (const part of path ? path.split("/") : []) {
+      const key = part.toLowerCase();  // folder names differing only in case are one folder on Windows
+      if (!n.dirs.has(key)) n.dirs.set(key, node(part, n.path ? n.path + "/" + part : part));
+      n = n.dirs.get(key);
     }
-    node.files.push(parts[parts.length - 1]);
-  }
-  const lib = $("#plan-dest").value.trim().split(/[\\/]/).filter(Boolean).pop() || "Library";
-  const draw = node => [
-    ...[...node.dirs].map(([name, sub]) => h("li", { class: "dir" }, name, h("ul", {}, ...draw(sub)))),
-    ...node.files.map(f => h("li", { class: "file" }, f))];
-  put($("#tpl-tree"), h("li", { class: "dir root" }, lib, h("ul", {}, ...draw(root))));
+    return n;
+  };
+  for (const f of con.folders.folders) { const n = at(f.path); n.onDisk = true; n.books = f.books; }
+  for (const f of con.names.folders) at(f.path).to += f.books;
+  for (const f of con.names.files) at(f.new.split("/").slice(0, -1).join("/")).files.push(f);
+  const sum = n => (n.below = n.to + [...n.dirs.values()].reduce((t, d) => t + sum(d), 0));
+  sum(root);
+  return root;
 }
+
+function renderTree(keepScroll = true) {
+  const box = $("#tpl-tree");
+  if (!con.folders || !con.names) return;
+  const root = buildTree(), all = $("#tree-all").checked, rows = [], disk = con.folders;
+  const known = disk.reachable && !disk.truncated;  // otherwise a folder not seen may still exist
+  const many = con.names.folders.length > 40;
+  const at = box.scrollTop;
+  const icon = file => h("span", { class: "ico " + (file ? "file" : "dir"), "aria-hidden": "true" });
+  // the page's security policy blocks style attributes, so the indent is set from here
+  const row = (depth, cls, onclick, ...cells) => {
+    const el = h("div", { class: "tree-row " + cls, onclick }, ...cells);
+    el.style.setProperty("--d", depth);
+    rows.push(el);
+  };
+  const draw = (n, depth) => {
+    if (!all && !n.below) return;
+    const inner = n.dirs.size + n.files.length > 0;
+    const open = con.open.has(n.path) ? con.open.get(n.path) : depth === 0 || (n.below > 0 && !(many && depth > 0));
+    const flip = () => { con.open.set(n.path, !open); renderTree(); };
+    row(depth, "dir" + (n.to ? " dest" : n.below ? "" : " idle"), inner ? flip : null,
+      h("span", { class: "nm" },
+        inner ? h("button", { type: "button", class: "twist" + (open ? " open" : ""), "aria-expanded": String(open), "aria-label": `${open ? "Close" : "Open"} ${n.name}`,
+          onclick: e => { e.stopPropagation(); flip(); } }) : h("span", { class: "twist" }),
+        icon(false), h("span", { class: "txt", title: n.path || $("#plan-dest").value }, n.name),
+        known && !n.onDisk ? h("span", { class: "pill new", title: "This folder does not exist yet: the copy creates it" }, "New") : null,
+        n.to ? h("span", { class: "pill go" }, `${plural(n.to, "book")} ${n.to === 1 ? "goes" : "go"} here`) : null),
+      h("span", { class: "now" }, n.books ? `${plural(n.books, "book")} now` : ""));
+    if (!open) return;
+    for (const f of n.files) {
+      const cut = f.current.lastIndexOf("/"), name = f.new.split("/").pop();
+      row(depth + 1, "file", null,
+        h("span", { class: "nm" }, h("span", { class: "twist" }), icon(true), h("span", { class: "txt", title: name }, name),
+          f.rename ? h("span", { class: "pill", title: "Already in the library: only its name or folder there changes" }, name === f.current.slice(cut + 1) ? "moved" : "renamed") : null),
+        h("span", { class: "now", title: f.current }, h("b", {}, f.current.slice(cut + 1)), " ", f.current.slice(0, Math.max(cut, 0))));
+    }
+    if (n.to > n.files.length) row(depth + 1, "file more", null,
+      h("span", { class: "nm" }, h("span", { class: "twist" }), n.files.length ? `… and ${n.to - n.files.length} more` : plural(n.to, "book")));
+    for (const d of [...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))) draw(d, depth + 1);
+  };
+  draw(root, 0);
+  put(box, ...rows.slice(0, TREE_ROWS), rows.length > TREE_ROWS ? h("p", { class: "sub" }, "The list is long: close some folders to see the rest.") : null);
+  const first = $(".tree-row.dest", box);
+  box.scrollTop = keepScroll ? at : first ? Math.max(0, first.offsetTop - box.offsetTop - 60) : 0;
+  $("#tree-note").textContent = !disk.reachable ? "The library's drive is not connected, so its folders cannot be shown."
+    : disk.truncated ? "This library has too many folders to read them all here: some are not shown." : "";
+}
+$("#tree-all").addEventListener("change", () => renderTree(false));
 
 $("#preset-save").addEventListener("click", async () => {
   const p = currentPreset();
@@ -1709,23 +1837,31 @@ $("#preset-delete").addEventListener("click", async () => {
   } catch (err) { toast(err.message, true); }
 });
 
+let namesCall = 0;
 async function previewTemplates() {
   renderPieces();
   markPreset();
-  const scope = planScope();
-  const params = new URLSearchParams({ folder: $("#tpl-folder").value, name: $("#tpl-name").value,
-    limit: scope.kind === "all" ? 12 : 50, style: JSON.stringify(getStyle()) });
-  if (scope.kind !== "all") params.set("scope", JSON.stringify(scope));
+  if (con.step !== 3 || noSelection()) return;
+  const call = ++namesCall, dest = $("#plan-dest").value.trim(), first = !con.folders;
   try {
-    const d = await api("/api/organize/preview?" + params);
+    const [names, folders] = await Promise.all([
+      api("/api/organize/names", { dest, scope: planScope(), skip_undecided: $("#plan-skip").checked,
+        folder: $("#tpl-folder").value, name: $("#tpl-name").value, style: getStyle() }),
+      con.folders || api("/api/organize/folders?" + new URLSearchParams({ dest }))]);
+    if (call !== namesCall) return;  // a newer choice is on its way
+    con.names = names;
+    con.folders = folders;
+    if (first) con.open.clear();
     $("#tpl-error").hidden = true;
-    $("#tpl-examples-head").textContent = d.scope
-      ? `${d.scope[0].toUpperCase() + d.scope.slice(1)}: ${plural(d.books, "book")}` + (d.books > d.examples.length ? `, first ${d.examples.length} shown` : "")
-      : "Examples from your books";
-    put($("#tpl-examples"), ...d.examples.map(r => h("tr", {}, h("td", { class: "sub", title: r.current }, r.current), h("td", { title: r.new }, r.new))));
-    renderTree(d.examples);
-    if (!d.examples.length) put($("#tpl-examples"), h("tr", {}, h("td", { colspan: 2, class: "sub" }, "Scan some books first.")));
+    const n = names.folders.length;
+    $("#tpl-examples-head").textContent = [
+      names.copying ? `${plural(names.copying, "book")} to copy` : null,
+      names.renaming ? `${names.renaming} to rename in the library` : null,
+      names.copying || names.renaming ? `into ${plural(n, "folder")}` : "Nothing to copy or rename",
+      names.staying ? `${names.staying} already in the library` : null].filter(Boolean).join(" · ");
+    renderTree(!first);
   } catch (e) {
+    if (call !== namesCall) return;
     $("#tpl-error").textContent = e.message;
     $("#tpl-error").hidden = false;
   }
@@ -1756,7 +1892,9 @@ $("#plan-browse").addEventListener("click", () => openBrowser($("#plan-dest")));
 $("#plan-btn").addEventListener("click", () => makePlan());
 
 async function makePlan() {
+  if (noSelection()) return dropPlan();
   const btn = $("#plan-btn");
+  $("#plan-done").hidden = true;
   btn.disabled = true;
   btn.textContent = "Preparing…";
   try {
@@ -1779,12 +1917,12 @@ function renderPlan() {
   put($("#plan-kpis"),
     kpi(s.books, s.scope ? `books in ${s.scope}` : "books in the library"),
     kpi(s.copy + s.adopt, "to copy"),
-    kpi(s.rename, "to rename in the library"),
-    kpi(s.present, "already there"),
+    s.rename ? kpi(s.rename, "to rename in the library") : null,
     s.unavailable ? kpi(s.unavailable, "not reachable now", "bad") : null,
     kpi(size(s.bytes_to_copy), "size to copy"),
     kpi(s.free_bytes == null ? "?" : size(s.free_bytes), "free on the disk", s.enough_space ? "" : "bad"));
   const notes = [];
+  if (s.present) notes.push(["", `${plural(s.present, "book")} ${s.present === 1 ? "is" : "are"} in the library already and ${s.present === 1 ? "stays" : "stay"} as ${s.present === 1 ? "it is" : "they are"}.`]);
   if (!s.library) notes.push(["", "This folder is not a library yet: it is created on the first run."]);
   if (!s.enough_space) notes.push(["bad", "Not enough free space for this run."]);
   if (s.skipped_discarded) notes.push(["", `${plural(s.skipped_discarded, "version")} you marked to discard ${s.skipped_discarded === 1 ? "is" : "are"} left out.`]);
@@ -1824,8 +1962,36 @@ function renderPlan() {
 $("#plan-run").addEventListener("click", async () => {
   const s = con.plan.summary;
   const title = `Copy ${plural(s.copy + s.adopt, "book")}${s.scope ? " of " + s.scope : ""} (${size(s.bytes_to_copy)})` + (s.rename ? ` and rename ${s.rename} inside the library` : "") + "?";
-  if (await confirmBox(`Into ${s.dest}.\n\nYour original files are not touched. You can stop at any time and run again to resume.`, { title, ok: "Start copying" })) startJob("/api/consolidate", { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope });
+  if (await confirmBox(`Into ${s.dest}.\n\nYour original files are not touched. You can stop at any time and run again to resume.`, { title, ok: "Start copying" })) {
+    con.run = { dest: s.dest, skip_undecided: $("#plan-skip").checked, scope: con.planScope };
+    startJob("/api/consolidate", con.run);
+  }
 });
+
+// After a copy, the books that are now in the library leave the Library selection, so
+// the next copy starts clean. What could not be copied stays selected.
+async function finishCopy(st) {
+  const run = con.run;
+  con.run = null;
+  const here = () => VIEW === "consolidate" && con.step === 4;
+  if (run.scope.kind !== "selection") { if (here()) makePlan(); return; }
+  let left = [];
+  try {
+    const d = await api("/api/organize/books", { ...run, limit: 100000 });
+    left = d.books.filter(b => b.state === "copy");
+  } catch (e) { return toast(e.message, true); }  // keep the selection when in doubt
+  const still = new Set(left.flatMap(b => b.file_ids));
+  dropFromCopy(run.scope.file_ids.filter(id => !still.has(id)));
+  if (VIEW === "library") loadLibrary();
+  if (!here()) return dropPlan();
+  if (noSelection()) {
+    dropPlan();
+    $("#plan-done").hidden = false;
+    loadReport();
+  } else if (planScope().kind === "selection" && left.length) makePlan();
+  else dropPlan();
+}
+$("#plan-more").addEventListener("click", () => show("library"));
 
 async function loadReport() {
   const dest = $("#plan-dest").value.trim();
@@ -1909,7 +2075,7 @@ function jobLines(st) {
   if (st.kind === "consolidate") {
     if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · renamed ${c.renamed || 0} · already there ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
     return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · renamed ${r.renamed} · already there ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
-      `${plural(r.deletable, "file")} on other drives (${size(r.deletable_bytes)}) now ${r.deletable === 1 ? "has" : "have"} a verified copy in the library: see the list below (also saved as ${r.report_file}).`,
+      `${plural(r.deletable, "file")} on other drives (${size(r.deletable_bytes)}) now ${r.deletable === 1 ? "has" : "have"} a verified copy in the library: see History (also saved as ${r.report_file}).`,
       ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
   }
   if (st.kind === "undo") {
@@ -1994,6 +2160,7 @@ async function pollJob() {
   clearTimeout(polling);
   const st = await api("/api/job");
   renderJob(st);
+  if (!st.running && st.kind === "consolidate" && con.run) await finishCopy(st);
   if (st.running) polling = setTimeout(pollJob, 700);
   else if (st.result) {
     await loadSummary();
@@ -2006,9 +2173,10 @@ async function pollJob() {
       CHAIN_LOOKUP = null;
       return startJob("/api/lookup", body);
     }
-    if ((st.kind === "consolidate" || st.kind === "undo") && JOB_STARTED_HERE && !$("#view-consolidate").hidden) {
+    if (st.kind === "undo" && JOB_STARTED_HERE && !$("#view-consolidate").hidden) {
       JOB_STARTED_HERE = false;
-      makePlan();
+      loadReport();
+      if (con.step === 4) makePlan();
     }
     if (st.kind === "lookup" && JOB_STARTED_HERE) {
       JOB_STARTED_HERE = false;
