@@ -84,17 +84,26 @@
             <option value="1">Already in library</option>
             <option value="0">Not in library yet</option>
           </select>
-          <label class="toggle" title="Only files that were not found in the last scan"><input type="checkbox" id="lib-missing">Missing only</label>
+          <label class="toggle" title="Only files whose original was not found in the last scan"><input type="checkbox" id="lib-missing">Original missing</label>
           <div class="segmented push" id="lib-mode" role="radiogroup" aria-label="Show">
             <button type="button" data-mode="books" class="on" title="One row per book: its versions (EPUB, PDF…) together">Books</button>
             <button type="button" data-mode="files" title="One row per file">Files</button>
           </div>
+          <details class="more right" id="lib-columns">
+            <summary class="button secondary" title="Choose which columns to show">Columns</summary>
+            <div class="menu"></div>
+          </details>
           <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters into a list">Save as list…</button>
         </div>
         <input type="hidden" id="lib-category" value="">
         <div class="lib-layout">
           <nav class="facets" id="lib-facets" aria-label="Categories"></nav>
           <div class="lib-main">
+            <div class="missing-note" id="lib-missing-note" hidden>
+              <p>The last scan did not find these files: they were deleted, or moved out of the scanned folder.
+                A green row means Shelfwise made a copy of the book in the library folder.</p>
+              <button type="button" class="secondary" id="missing-forget-all">Remove all from catalog…</button>
+            </div>
             <div class="table-wrap">
               <table class="grid" id="lib-table"><thead></thead><tbody></tbody></table>
             </div>
@@ -103,6 +112,7 @@
         </div>
         <div class="actionbar" id="bulk" hidden>
           <b id="bulk-count"></b>
+          <button type="button" class="danger" id="bulk-forget" title="Forget the records of the selected missing files" hidden>Remove from catalog…</button>
           <button type="button" id="bulk-setcat">Set category…</button>
           <span class="bulk-list">
             <select id="bulk-list" aria-label="List"></select>

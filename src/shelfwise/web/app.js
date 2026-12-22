@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 12;
+const API_LEVEL = 13;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -301,9 +301,10 @@ const SOURCE_LABEL = {
 };
 function categoryCell(f) {
   if (!f.category) return h("span", { class: "sub" }, "—");
-  const why = `${SOURCE_LABEL[f.category_source] || ""}${f.category_detail ? ": " + f.category_detail : ""}`;
+  const from = `${SOURCE_LABEL[f.category_source] || ""}${f.category_detail ? ": " + f.category_detail : ""}`;
+  const why = f.category_review ? `To review: ${from}` : from;
   return h("span", { class: "cat src-" + f.category_source + (f.category_review ? " review" : ""),
-    title: f.category_review ? `To review: ${why}` : why }, f.category);
+    title: f.category + (why ? "\n" + why : "") }, f.category);
 }
 
 // ------------------------------------------------------------------ library
@@ -326,6 +327,106 @@ const LIB_COLS = {
     ["volume", "Drive", "c-drive"], [null, "Copies", "num c-copies"]],
 };
 
+// Columns: which ones are hidden and how wide they are, for Books and Files apart, kept
+// in this browser. Until an edge is dragged there are no widths and app.css shares the
+// space out; from then on every column has its own, and the table scrolls when they need
+// more room than there is.
+const COL_MIN = 56, COL_MAX = 900;
+const colKey = ([sort, label]) => sort || label.toLowerCase();
+const colPrefs = { books: { hidden: [], widths: null }, files: { hidden: [], widths: null } };
+try {
+  const saved = JSON.parse(localStorage.getItem("shelfwise-lib-columns")) || {};
+  for (const [mode, prefs] of Object.entries(colPrefs)) {
+    const keys = LIB_COLS[mode].map(colKey), { hidden, widths } = saved[mode] || {};
+    if (Array.isArray(hidden)) prefs.hidden = hidden.filter(k => k !== "title" && keys.includes(k));
+    if (widths && keys.every(k => widths[k] >= COL_MIN && widths[k] <= COL_MAX)) prefs.widths = widths;
+  }
+} catch (e) { /* storage off or unreadable: default columns */ }
+function saveColumns() {
+  try { localStorage.setItem("shelfwise-lib-columns", JSON.stringify(colPrefs)); } catch (e) { /* storage off */ }
+}
+const colShown = col => !colPrefs[lib.mode].hidden.includes(colKey(col));
+const clampCol = w => Math.round(Math.max(COL_MIN, Math.min(COL_MAX, w)));
+
+function applyWidths() {
+  const table = $("#lib-table"), { widths } = colPrefs[lib.mode];
+  table.classList.toggle("sized", !!widths);
+  let total = 40;  // the tick box column
+  for (const th of $$("th[data-col]", table)) {
+    th.style.width = widths ? widths[th.dataset.col] + "px" : "";
+    if (widths) total += widths[th.dataset.col];
+  }
+  table.style.minWidth = widths ? total + "px" : "";
+}
+// The first change starts from the widths on screen, so nothing jumps.
+function ownWidths() {
+  const prefs = colPrefs[lib.mode];
+  if (prefs.widths) return prefs.widths;
+  prefs.widths = {};
+  const shown = Object.fromEntries($$("#lib-table th[data-col]").map(th => [th.dataset.col, th.offsetWidth]));
+  for (const col of LIB_COLS[lib.mode]) prefs.widths[colKey(col)] = clampCol(shown[colKey(col)] || 110);
+  return prefs.widths;
+}
+function setWidth(key, w) {
+  ownWidths()[key] = clampCol(w);
+  applyWidths();
+}
+function fitColumn(key) {
+  ownWidths();
+  const table = $("#lib-table"), wrap = table.parentElement, at = wrap.scrollLeft;
+  table.classList.add("measuring");
+  const w = $(`th[data-col="${key}"]`, table).offsetWidth + 1;
+  table.classList.remove("measuring");
+  setWidth(key, w);
+  wrap.scrollLeft = at;
+  saveColumns();
+}
+function columnEdge(key) {
+  const edge = h("span", { class: "col-edge", title: "Drag to change the width. Double-click to fit the longest text." });
+  edge.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    edge.setPointerCapture(e.pointerId);
+    const from = e.clientX, start = edge.parentElement.offsetWidth;
+    let moved = false;
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - from) < 3) return;  // a click is not a drag
+      moved = true;
+      setWidth(key, start + ev.clientX - from);
+    };
+    edge.classList.add("on");
+    edge.addEventListener("pointermove", move);
+    edge.addEventListener("lostpointercapture", () => {
+      edge.removeEventListener("pointermove", move);
+      edge.classList.remove("on");
+      if (moved) saveColumns();
+    }, { once: true });
+  });
+  edge.addEventListener("click", e => e.stopPropagation());  // the heading under it sorts
+  edge.addEventListener("dblclick", e => { e.stopPropagation(); fitColumn(key); });
+  return edge;
+}
+function renderColumnMenu() {
+  const prefs = colPrefs[lib.mode];
+  put($("#lib-columns .menu"),
+    ...LIB_COLS[lib.mode].filter(col => colKey(col) !== "title").map(col => {
+      const key = colKey(col), box = h("input", { type: "checkbox", checked: colShown(col) });
+      box.addEventListener("change", () => {
+        prefs.hidden = box.checked ? prefs.hidden.filter(k => k !== key) : [...prefs.hidden, key];
+        // with widths of your own, Title takes the room of a hidden column and gives it back
+        if (prefs.widths) prefs.widths.title = clampCol(Math.max(180, prefs.widths.title + (box.checked ? -1 : 1) * prefs.widths[key]));
+        saveColumns();
+        loadLibrary();
+      });
+      return h("label", { class: "toggle" }, box, col[1]);
+    }),
+    h("button", { type: "button", class: "reset", title: "Show every column, with the original widths", onclick: () => {
+      colPrefs[lib.mode] = { hidden: [], widths: null };
+      saveColumns();
+      loadLibrary();
+    } }, "Reset columns"));
+}
+
 function libHead() {
   const all = h("input", { type: "checkbox", id: "lib-all", "aria-label": "Select all on this page" });
   all.addEventListener("change", () => {
@@ -333,25 +434,30 @@ function libHead() {
     loadLibrary();
   });
   put($("#lib-table thead"), h("tr", {}, h("th", { class: "pick" }, all),
-    ...LIB_COLS[lib.mode].map(([sort, label, cls]) => {
-      const th = h("th", { class: cls + (sort === lib.sort ? " sorted" + (lib.dir === "desc" ? " desc" : "") : ""), "data-sort": sort }, label);
+    ...LIB_COLS[lib.mode].filter(colShown).map(col => {
+      const [sort, label, cls] = col;
+      const th = h("th", { class: cls + (sort === lib.sort ? " sorted" + (lib.dir === "desc" ? " desc" : "") : ""), "data-sort": sort, "data-col": colKey(col) },
+        h("span", { class: "col-name" }, label), columnEdge(colKey(col)));
       if (sort) th.addEventListener("click", () => {
         if (lib.sort === sort) lib.dir = lib.dir === "asc" ? "desc" : "asc";
         else { lib.sort = sort; lib.dir = ["size", "year"].includes(sort) ? "desc" : "asc"; }
         reloadLibrary();
       });
       return th;
-    })));
+    }), h("th", { class: "fill" })));
   $("#lib-table").className = "grid mode-" + lib.mode;
+  applyWidths();
+  renderColumnMenu();
   return all;
 }
 
-const inLibMark = when => when ? h("span", { class: "in-lib", title: "Already copied to the library folder (" + new Date(when).toLocaleString() + ")" }, "✓") : null;
+const copiedText = when => when ? "Already copied to the library folder (" + new Date(when).toLocaleString() + ")" : "";
 const fmtBadge = f => h("span", { class: "badge fmt-" + f }, f);
 
 async function loadLibrary() {
   if (!CATS.length) await loadCategoryList();
   renderFacets();
+  const missing = $("#lib-missing").checked;
   const params = new URLSearchParams({ ...libraryFilter(), sort: lib.sort, dir: lib.dir, offset: lib.offset, limit: lib.limit });
   const books = lib.mode === "books";
   const data = await api((books ? "/api/books?" : "/api/files?") + params);
@@ -360,29 +466,34 @@ async function loadLibrary() {
   const tbody = $("#lib-table tbody");
   lib.page = data.items.map(f => ({ key: books ? "b:" + f.key : "f:" + f.id, ids: books ? f.file_ids : [f.id] }));
   data.items.forEach((f, i) => lib.rep.set(lib.page[i].key, f.id));
+  lib.total = books ? data.files : data.total;
+  $("#lib-missing-note").hidden = !missing || !data.items.length;
+  $("#missing-forget-all").textContent = lib.total === 1 ? "Remove it from catalog…" : `Remove all ${lib.total} from catalog…`;
   if (!data.items.length) {
     const msg = SUMMARY && SUMMARY.files === 0
       ? "The catalog is empty. Go to “Drives & scan” to scan your first folder."
       : `No ${selWord()}s match.`;
-    put(tbody, h("tr", {}, h("td", { colspan: 9, class: "empty" }, msg)));
+    put(tbody, h("tr", {}, h("td", { colspan: 10, class: "empty" }, msg)));
   } else {
     put(tbody, ...data.items.map((f, i) => {
       const { key, ids } = lib.page[i];
       const box = h("input", { type: "checkbox", checked: lib.sel.has(key), "aria-label": "Select" });
       box.addEventListener("click", e => e.stopPropagation());
       box.addEventListener("change", () => { box.checked ? lib.sel.set(key, ids) : lib.sel.delete(key); tr.classList.toggle("selected", box.checked); renderBulk(); });
-      const cells = books ? [
-        h("td", { class: "c-title", title: f.filename },
-          h("div", { class: "t1" }, inLibMark(f.in_library), f.title || f.filename),
+      // the full text of what a narrow column cuts, plus the file name
+      const tip = [f.title, f.authors, f.filename, copiedText(f.in_library)].filter(Boolean).join("\n");
+      const cells = (books ? [
+        h("td", { class: "c-title", title: tip },
+          h("div", { class: "t1" }, f.title || f.filename),
           h("div", { class: "t2" }, f.authors || "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
         h("td", {}, h("span", { class: "fmts" }, f.formats.map(fmtBadge)),
           f.files > f.versions ? h("span", { class: "sub copies", title: "identical copies in the catalog" }, ` ×${f.files}`) : null),
         h("td", { class: "sub", title: f.volumes.join(", ") }, f.volumes.join(" · ")),
-        h("td", {}, f.in_library ? h("span", { class: "pill keep" }, "copied") : h("span", { class: "sub" }, "—")),
+        h("td", { title: copiedText(f.in_library) }, f.in_library ? h("span", { class: "pill keep" }, "copied") : h("span", { class: "sub" }, "—")),
       ] : [
-        h("td", { title: f.filename }, inLibMark(f.in_library), f.title || f.filename),
+        h("td", { title: tip }, f.title || f.filename),
         h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
@@ -390,8 +501,9 @@ async function loadLibrary() {
         h("td", { class: "num" }, size(f.size)),
         h("td", { title: f.volume }, f.volume),
         h("td", { class: "num" }, f.copies > 1 ? h("span", { class: "badge warn" }, "×" + f.copies) : ""),
-      ];
-      const tr = h("tr", { onclick: () => openDrawer(f.id), class: lib.sel.has(key) ? "selected" : null }, h("td", { class: "pick" }, box), ...cells);
+      ]).filter((_, n) => colShown(LIB_COLS[lib.mode][n]));
+      const tr = h("tr", { onclick: () => openDrawer(f.id), class: (f.in_library ? "copied" : "") + (lib.sel.has(key) ? " selected" : "") },
+        h("td", { class: "pick" }, box), ...cells, h("td", { class: "fill" }));
       return tr;
     }));
   }
@@ -400,8 +512,8 @@ async function loadLibrary() {
   const end = Math.min(data.offset + data.items.length, data.total);
   put(pager,
     data.total ? `${data.offset + 1}–${end} of ${data.total}` : "",
-    h("button", { class: "secondary", disabled: data.offset === 0, onclick: () => { lib.offset = Math.max(0, lib.offset - lib.limit); loadLibrary(); } }, "Previous"),
-    h("button", { class: "secondary", disabled: end >= data.total, onclick: () => { lib.offset += lib.limit; loadLibrary(); } }, "Next"),
+    h("button", { class: "secondary", disabled: data.offset === 0, onclick: () => { lib.offset = Math.max(0, lib.offset - lib.limit); libTop(); loadLibrary(); } }, "Previous"),
+    h("button", { class: "secondary", disabled: end >= data.total, onclick: () => { lib.offset += lib.limit; libTop(); loadLibrary(); } }, "Next"),
   );
   renderBulk();
 }
@@ -435,6 +547,9 @@ function renderBulk() {
   const n = lib.sel.size;
   $("#bulk").hidden = n === 0;
   $("#bulk-count").textContent = `${plural(n, selWord())} selected`;
+  const missing = $("#lib-missing").checked;  // there is nothing to copy of a missing file
+  $("#bulk-forget").hidden = !missing;
+  $("#bulk-consolidate").hidden = missing;
   if (n && !$("#bulk-list").options.length) fillListSelect();
 }
 async function bulk(path, body, msg) {
@@ -471,7 +586,26 @@ $("#bulk-author").addEventListener("click", async () => {
   bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
 });
 
-const reloadLibrary = () => { lib.offset = 0; loadLibrary(); };
+// "Original missing": forget the records of files that are gone. The server removes only
+// records flagged as missing, so a book that is still there can never be removed here.
+async function forgetMissing(n, body) {
+  if (!await confirmBox("Only the records in the catalog are removed. No file on your drives is moved or deleted, and copies in the library folder stay there.\n\n" +
+    "This cannot be undone here, but if a file comes back to its folder, the next scan adds it again with the category and title you set.",
+    { title: `Remove ${plural(n, "missing file")} from the catalog?`, ok: "Remove from catalog", danger: true })) return;
+  try {
+    const r = await api("/api/files/forget-missing", body);
+    toast(`${plural(r.removed, "missing file")} removed from the catalog.`);
+    clearSel();
+    await loadSummary();
+    reloadLibrary();
+  } catch (e) { toast(e.message, true); }
+}
+$("#bulk-forget").addEventListener("click", () => forgetMissing(selIds().length, { file_ids: selIds() }));
+$("#missing-forget-all").addEventListener("click", () => forgetMissing(lib.total, { filter: libraryFilter() }));
+
+const libTop = () => { $("#lib-table").parentElement.scrollTop = 0; };
+const reloadLibrary = () => { lib.offset = 0; libTop(); loadLibrary(); };
+$("#lib-missing").addEventListener("change", clearSel);  // what was ticked is not in the other list
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
 for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing"]) $(id).addEventListener("change", reloadLibrary);
 function setLibMode(mode) {

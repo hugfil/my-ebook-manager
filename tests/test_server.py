@@ -526,3 +526,40 @@ def test_edits_from_the_book_panel_apply_to_every_version(server):
     conn = db.connect(dbp)
     assert sorted(r[0] for r in conn.execute("SELECT category FROM book_categories")) == ["New one", "Only one"]
     conn.close()
+
+
+def test_forget_missing_files(server, tmp_path):
+    base, app, dbp = server
+    gone, kept = (call(base, f"/api/files?volume={v}")[1]["items"][0] for v in "AB")
+    call(base, "/api/category/set", {"shas": [gone["sha256"]], "category": "Fiction"}, token=app.token)
+    book = tmp_path / "a" / "dune.epub"
+    content = book.read_bytes()
+    book.unlink()
+    conn = db.connect(dbp)
+    scan(conn, tmp_path / "a", name="A")
+    forget = "/api/files/forget-missing"
+    assert call(base, forget, {"file_ids": []}, token=app.token)[0] == 400
+    # a file that is still there is never removed, even when asked for
+    assert call(base, forget, {"file_ids": [gone["id"], kept["id"]]}, token=app.token) == (200, {"removed": 1})
+    assert call(base, "/api/files?missing=1")[1]["total"] == 0
+    assert [f["id"] for f in call(base, "/api/files")[1]["items"]] == [kept["id"]]
+    # the file comes back: so does the category set by hand
+    book.write_bytes(content)
+    scan(conn, tmp_path / "a", name="A")
+    [back] = call(base, "/api/files?volume=A")[1]["items"]
+    assert back["category"] == "Fiction" and back["category_source"] == "manual"
+
+
+def test_forget_every_missing_file_shown(server, tmp_path):
+    base, app, dbp = server
+    (tmp_path / "a" / "dune.epub").unlink()
+    (tmp_path / "b" / "dune2.epub").unlink()
+    conn = db.connect(dbp)
+    for name in "AB":
+        make_epub(tmp_path / name.lower() / "other.epub", title="Other", body=name)
+        scan(conn, tmp_path / name.lower(), name=name)
+    # the filters apply, and "missing" is implied: files that are there stay
+    forget = "/api/files/forget-missing"
+    assert call(base, forget, {"filter": {"volume": "A"}}, token=app.token) == (200, {"removed": 1})
+    assert [f["volume"] for f in call(base, "/api/files?missing=1")[1]["items"]] == ["B"]
+    assert call(base, "/api/files")[1]["total"] == 2

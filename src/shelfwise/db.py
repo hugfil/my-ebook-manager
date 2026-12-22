@@ -345,6 +345,20 @@ def remove_volume(conn: sqlite3.Connection, name: str) -> dict:
     return {"name": vol["name"], "files": files, "backup": str(backup) if backup else None}
 
 
+def forget_missing(conn: sqlite3.Connection, ids: list[int]) -> int:
+    """Forget the records of files the last scan did not find. Returns how many.
+
+    Only records flagged ``missing`` are removed, whatever ids are given, and no file
+    is touched. Categories, titles, decisions and lists belong to the content of a
+    book, so they are kept and apply again if a scan finds the file later.
+    """
+    n = 0
+    for file_id in set(ids):
+        n += conn.execute("DELETE FROM files WHERE id = ? AND missing = 1", (file_id,)).rowcount
+    conn.commit()
+    return n
+
+
 def add_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
     """Record that every pair among these contents is distinct. Returns pairs added."""
     shas = sorted(set(shas))
