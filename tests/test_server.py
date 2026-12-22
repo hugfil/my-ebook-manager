@@ -140,6 +140,32 @@ def test_controls_share_one_look():
     assert "datalist" not in (web / "app.js").read_text(encoding="utf-8")
 
 
+def test_help_covers_every_page():
+    """Every page of the sidebar has a help topic ("Help for this page" opens it), and the
+    glossary is in alphabetical order without repeated terms."""
+    import re
+    from pathlib import Path
+
+    from shelfwise import server
+
+    html = (Path(server.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
+    pages = set(re.findall(r'class="tab" data-view="(\w+)"', html)) - {"help"}
+    topics = re.findall(r'<article class="panel topic" id="help-\w+" data-page="(\w+)"', html)
+    assert len(pages) == 8 and sorted(topics) == sorted(pages)
+    glossary = html.split('id="help-glossary"')[1].split("</article>")[0]
+    terms = [t.casefold() for t in re.findall(r"<dt>(.+?)</dt>", glossary)]
+    assert len(terms) > 20 and terms == sorted(set(terms))
+
+
+def test_books_sorted_by_author(server):
+    """The covers view offers this order; the list has no column for it."""
+    base, _, _ = server
+    for way, reverse in (("asc", False), ("desc", True)):
+        _, d = call(base, f"/api/books?sort=authors&dir={way}")
+        who = [b["authors"].casefold() for b in d["items"] if b["authors"]]
+        assert who and who == sorted(who, reverse=reverse)
+
+
 def test_api_level_matches_page():
     import re
     from pathlib import Path

@@ -2,7 +2,7 @@
 /* Theme tokens. Light by default; dark from the OS setting ("Auto") or when chosen
    in the sidebar (data-theme on <html>, set by theme.js before the page is drawn). */
 :root {
-  --bg: #f7f7fa; --side: #eef0f6; --panel: #fff; --text: #1b1e2b; --muted: #5f6578; --line: #e4e6ee; --line-soft: #eef0f5;
+  --bg: #f7f7fa; --side: #eef0f6; --panel: #fff; --head: #eceef5; --text: #1b1e2b; --muted: #5f6578; --line: #e4e6ee; --line-soft: #eef0f5;
   --edge: #cfd3e0; --accent: #4f5bd5; --accent-hover: #3e49b8; --accent-ink: #fff; --accent-soft: #eceefe;
   --keep: #16834a; --keep-soft: #e5f5ec; --discard: #c23b3b; --discard-soft: #fdeceb;
   --warn: #8a5a00; --warn-soft: #fff3cf; --hl: #fff0b3; --info: #6941c6; --info-soft: #f1ecfb;
@@ -16,7 +16,7 @@
   color-scheme: light;
 }
 :root[data-theme=dark] {
-  --bg: #12141c; --side: #0d0f15; --panel: #1a1d27; --text: #e8eaf2; --muted: #9aa0b4; --line: #2a2e3c; --line-soft: #222634;
+  --bg: #12141c; --side: #0d0f15; --panel: #1a1d27; --head: #252936; --text: #e8eaf2; --muted: #9aa0b4; --line: #2a2e3c; --line-soft: #222634;
   --edge: #434960; --accent: #8b94ff; --accent-hover: #a7aeff; --accent-ink: #11131b; --accent-soft: #252a4a;
   --keep: #4fd08a; --keep-soft: #173225; --discard: #f07a74; --discard-soft: #3a1f22;
   --warn: #f6c445; --warn-soft: #3a3018; --hl: #4a3f12; --info: #b59af0; --info-soft: #2a2340;
@@ -25,7 +25,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
-    --bg: #12141c; --side: #0d0f15; --panel: #1a1d27; --text: #e8eaf2; --muted: #9aa0b4; --line: #2a2e3c; --line-soft: #222634;
+    --bg: #12141c; --side: #0d0f15; --panel: #1a1d27; --head: #252936; --text: #e8eaf2; --muted: #9aa0b4; --line: #2a2e3c; --line-soft: #222634;
     --edge: #434960; --accent: #8b94ff; --accent-hover: #a7aeff; --accent-ink: #11131b; --accent-soft: #252a4a;
     --keep: #4fd08a; --keep-soft: #173225; --discard: #f07a74; --discard-soft: #3a1f22;
     --warn: #f6c445; --warn-soft: #3a3018; --hl: #4a3f12; --info: #b59af0; --info-soft: #2a2340;
@@ -158,7 +158,9 @@ kbd { font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line
 /* page header and the global job indicator */
 .pagebar { display: flex; align-items: center; gap: 14px; padding: 20px 28px 12px; max-width: 1500px; width: 100%; flex-wrap: wrap; }
 .pagebar h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
-.jobpill { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r); padding: 5px 14px 5px 10px; font-size: 13px; font-weight: 400; box-shadow: var(--shadow); max-width: 520px; }
+.pagebar-end { margin-left: auto; display: flex; align-items: center; gap: 14px; min-width: 0; }
+#page-help { flex: none; font-size: 13px; }
+.jobpill { display: inline-flex; align-items: center; gap: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r); padding: 5px 14px 5px 10px; font-size: 13px; font-weight: 400; box-shadow: var(--shadow); max-width: 520px; }
 .jobpill .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jobpill .spin { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--accent-soft); border-top-color: var(--accent); animation: spin 1s linear infinite; flex: none; }
 .jobpill .ok { color: var(--keep); font-weight: 700; }
@@ -173,6 +175,9 @@ kbd { font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line
 .toolbar input[type=search] { flex: 1; min-width: 220px; }
 .toolbar select { width: 150px; }
 .toolbar .push { margin-left: auto; }
+/* how the Library is shown: moves to a line of its own as one block when there is no room */
+.lib-view { flex: 1 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: 100%; }
+.toolbar #lib-sort { width: 190px; }
 .check { display: flex; gap: 6px; align-items: center; color: var(--muted); }
 .hint { color: var(--muted); margin: 0 0 14px; }
 
@@ -180,7 +185,9 @@ kbd { font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line
 table.grid { width: 100%; border-collapse: collapse; }
 .grid th, .grid td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .grid td { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
-.grid th { font-weight: 600; color: var(--muted); font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+/* the heading stays in view over the rows: above their covers, in a colour of its own, and with
+   its line drawn as a shadow, because a border would scroll away with the rows */
+.grid th { font-weight: 600; color: var(--muted); font-size: 12px; position: sticky; top: 0; z-index: 2; background: var(--head); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--edge); }
 .grid th[data-sort] { cursor: pointer; user-select: none; }
 .grid th.sorted::after { content: " ▲"; }
 .grid th.sorted.desc::after { content: " ▼"; }
@@ -199,11 +206,11 @@ table.grid { width: 100%; border-collapse: collapse; }
 #lib-table th.sorted .col-name::after { content: " ▲"; }
 #lib-table th.sorted.desc .col-name::after { content: " ▼"; }
 .col-edge { position: absolute; z-index: 1; top: 0; bottom: 0; right: 0; width: 11px; cursor: col-resize; touch-action: none; }
-.col-edge::before { content: ""; position: absolute; top: 9px; bottom: 9px; right: 0; width: 1px; background: var(--line); }
+.col-edge::before { content: ""; position: absolute; top: 9px; bottom: 9px; right: 0; width: 1px; background: var(--edge); }
 #lib-table thead:hover .col-edge::before { background: var(--muted); }
 #lib-table .col-edge:hover::before, #lib-table .col-edge.on::before { top: 0; bottom: 0; width: 3px; background: var(--accent); }
 /* a table that can be wider than the page keeps its sideways scroll bar in view */
-.lib-main .table-wrap:has(.sized) { max-height: max(320px, calc(100vh - 215px)); }
+.lib-main .table-wrap:has(.sized) { max-height: max(320px, calc(100vh - 262px)); }
 #lib-table.measuring { table-layout: auto; width: max-content; min-width: 0 !important; }
 #lib-table.measuring th { width: auto !important; }
 #lib-table.measuring td .cat { max-width: none; }
@@ -628,7 +635,6 @@ details.help.advanced .style-row, details.help.advanced .tpl-form { margin-top: 
 .picked-head p, .tree-head p { margin: 2px 0 0; font-size: 13px; }
 .picked-wrap { max-height: 600px; box-shadow: none; }
 .picked-wrap table { table-layout: fixed; min-width: 720px; }
-.picked-wrap thead th { z-index: 1; }
 .picked-wrap tbody tr { cursor: default; }
 .picked-wrap tbody tr:last-child td { border-bottom: 0; }
 .picked-wrap tr.off .ttl, .picked-wrap tr.off .badge { opacity: .55; }
@@ -692,3 +698,45 @@ button.twist.open { transform: none; }
 .review-wrap .with-cover .txt { min-width: 90px; }
 .drawer-top { display: flex; gap: 16px; margin-bottom: 12px; }
 .drawer-top > div { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- Library as covers (0.14) */
+.grid-head { display: flex; align-items: center; min-height: var(--h); margin-bottom: 10px; }
+.grid-head .check { cursor: pointer; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+.card { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); transition: border-color .12s; }
+.card:hover { border-color: var(--accent); }
+.card .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; font-size: 64px; border-radius: var(--r-s); }
+.card .cover img { object-fit: contain; background: var(--line-soft); }
+.card .txt { flex: 1; min-width: 0; }
+/* two lines for every title, so authors and formats line up along a row */
+.card .ttl { min-height: 2.7em; line-height: 1.35; }
+.card .t1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
+button.link.t1:hover:enabled { text-decoration: none; }
+.card .t1::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }  /* the whole card opens the book */
+.card .t1:focus-visible { outline: none; }
+.card .t1:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card .t2 { margin-top: 3px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.card .tags .pill { margin-left: auto; }
+.card .pick { position: relative; z-index: 1; display: flex; margin: -12px -4px -12px -12px; padding: 12px; cursor: pointer; }  /* easy to hit: the box and the corner around it */
+/* the same signs as in the list: green bar and tint for copied books, blue when ticked */
+.card.copied { background: color-mix(in srgb, var(--keep-soft) 65%, var(--panel)); box-shadow: inset 4px 0 0 var(--keep); }
+.card.selected { background: var(--accent-soft); border-color: var(--accent); }
+.cards-empty { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+@media (max-width: 600px) { .cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; } }
+
+/* ---------------------------------------------------------------- Help (0.14) */
+.help-body { min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-bottom: 40vh; }  /* room for the last topics to reach the top */
+#help-found:empty { display: none; }
+.topic { scroll-margin-top: 12px; padding-bottom: 6px; }
+.topic-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 0; min-height: var(--h-s); }
+.topic-head h2 { margin: 0; font-size: 17px; }
+.topic > p { margin: 0 0 12px; max-width: 760px; color: var(--muted); }
+.topic dl { margin: 0; }
+.topic dl > div { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 4px 24px; padding: 11px 0; border-top: 1px solid var(--line); }
+.topic dt { font-weight: 600; }
+.topic dd { margin: 0; line-height: 1.55; }
+.topic dd b { font-weight: 600; }
+.topic code { font: 12px ui-monospace, Consolas, monospace; background: var(--line-soft); border-radius: var(--r-xs); padding: 1px 5px; }
+::highlight(help) { background-color: var(--hl); }
+@media (max-width: 1000px) { .topic dl > div { grid-template-columns: 1fr; } }

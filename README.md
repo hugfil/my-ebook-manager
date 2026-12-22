@@ -93,7 +93,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   choose between versions, check categories, copy to the library), each with
   what is left to do and a button to do it.
 - **Library**: **one row per book**, with its formats and where its files
-  are (switch to **Files** to see every file). Search (press `/` anywhere) by
+  are (switch to **Files** to see every file). **Covers** shows large covers with
+  the title underneath instead of the list, in the order you choose. Search (press `/` anywhere) by
   title, author, file name, publisher or ISBN; filter by drive, format and
   whether the book is already in the library folder (books already copied have a
   green bar and a soft green row); pick a category (or *To review*, *No category*) in the list
@@ -109,7 +110,7 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   add it to a list. **Edit title & author** fixes a wrong title or author by
   hand (or with **Use file name**). What you set is kept after rescans and is
   used everywhere: duplicates, categories, online lookup and consolidation.
-  Covers are shown beside the titles; turn them off under **Columns**.
+  In the list, small covers are shown beside the titles; turn them off under **Columns**.
   A title, author or category set in a book's panel applies to every version
   of that book (e.g. its EPUB and PDF), so the book stays one row.
 - **Duplicates**: one book at a time, its versions side by side, with the
@@ -146,15 +147,19 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 - **Settings**: theme, the Google Books key for online lookup, the keyword
   rules used to suggest categories, your naming presets, and where the catalog
   file is.
+- **Help**: every page, feature and term explained, with a search and a
+  glossary. **Help for this page**, at the top of each page, opens its topic.
 
 ![Home](docs/screenshots/home.png)
 ![Library](docs/screenshots/library.png)
+![Library as covers](docs/screenshots/library-covers.png)
 ![Duplicates (dark theme)](docs/screenshots/dupes.png)
 ![Categories](docs/screenshots/categories.png)
 ![Drives & scan](docs/screenshots/drives.png)
 ![Copy to library: names and folders](docs/screenshots/templates.png)
 ![Copy to library: preview](docs/screenshots/consolidate.png)
 ![Lists: send to the phone](docs/screenshots/lists.png)
+![Help](docs/screenshots/help.png)
 
 Options: `--port 8765` (default; the next free port is used if busy) and
 `--no-browser`.
