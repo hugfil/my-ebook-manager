@@ -130,10 +130,12 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   filter it, or type a new name to create it.
 - **Copy to library** (consolidate), in four steps: **where** (the library
   folder), **which books** (all, a list, a category, a drive or a Library
-  selection), **names and folders** (start from a preset, pick how folders are
-  made, remove or add parts of the file name, and see the result as a folder
-  tree of your own books; letters, separators and the raw templates are under
-  *Advanced*) and **preview and copy**. **History** shows which files elsewhere
+  selection; the books are listed, and a selected one can be taken out with ×),
+  **names and folders** (start from a preset, pick how folders are made, remove
+  or add parts of the file name, and see the whole library as a folder tree:
+  the folders that get books are highlighted, those the copy creates are marked
+  *New*, and each book is shown beside its current name; letters, separators
+  and the raw templates are under *Advanced*) and **preview and copy**. **History** shows which files elsewhere
   could now be deleted and the past runs, which can be undone.
 - **Lists**: reading lists to look at on your phone, also offline. See below.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress,
@@ -388,11 +390,12 @@ shelfwise consolidate undo "F:\Ebooks"               # latest run (--run N for a
 
 **A part at a time.** Under *Books to copy* choose all books, a list, a
 category (with its sub-categories), a drive, or the books ticked in the Library
-(**Copy to library…** in the selection bar, which previews them straight away).
-The name examples then show those books, and only they are previewed and
-copied; books already in the library are left as they are, so the library can
-be filled step by step. Running it with *All books* later copies whatever is
-still missing.
+(**Copy to library…** in the selection bar, which lists them first). The
+folder tree then shows those books, and only they are previewed and copied.
+When the copy ends, the copied books are unticked in the Library; any that
+could not be copied stay ticked. Books already in the library are left as they
+are, so the library can be filled step by step. Running it with *All books*
+later copies whatever is still missing.
 
 The library folder gets a small `.shelfwise/library.json` marker, so it is
 found again after a drive letter change: *Copy to library* then shows its folder
