@@ -179,10 +179,29 @@ table.grid { width: 100%; border-collapse: collapse; }
 .grid .num { text-align: right; }
 .grid .sub { color: var(--muted); }
 /* Library: fixed column widths so every column fits; long text is cut with "…"
-   (the full text is in the tooltip) instead of pushing Copies off the right edge. */
-/* Library: fixed column widths so every column fits; long text is cut with "…"
-   (the full text is in the tooltip). */
+   (the full text is in the tooltip). Dragging a column edge gives every column its own
+   width (.sized, see applyWidths in app.js); .fill takes what is left over. */
 #lib-table { table-layout: fixed; min-width: 760px; }
+#lib-table .fill { width: 0; padding: 0; }
+#lib-table.sized .fill { width: auto; }
+#lib-table .col-name { display: block; overflow: hidden; text-overflow: ellipsis; }
+#lib-table th.sorted::after { content: none; }
+#lib-table th.sorted .col-name::after { content: " ▲"; }
+#lib-table th.sorted.desc .col-name::after { content: " ▼"; }
+.col-edge { position: absolute; z-index: 1; top: 0; bottom: 0; right: 0; width: 11px; cursor: col-resize; touch-action: none; }
+.col-edge::before { content: ""; position: absolute; top: 9px; bottom: 9px; right: 0; width: 1px; background: var(--line); }
+#lib-table thead:hover .col-edge::before { background: var(--muted); }
+#lib-table .col-edge:hover::before, #lib-table .col-edge.on::before { top: 0; bottom: 0; width: 3px; background: var(--accent); }
+/* a table that can be wider than the page keeps its sideways scroll bar in view */
+.lib-main .table-wrap:has(.sized) { max-height: max(320px, calc(100vh - 215px)); }
+#lib-table.measuring { table-layout: auto; width: max-content; min-width: 0 !important; }
+#lib-table.measuring th { width: auto !important; }
+#lib-table.measuring td .cat { max-width: none; }
+/* already copied to the library folder: a green bar at the left edge and a soft green row */
+#lib-table tr.copied { background: color-mix(in srgb, var(--keep-soft) 65%, transparent); }
+#lib-table tr.copied:hover { background: var(--keep-soft); }
+#lib-table tr.copied > .pick { box-shadow: inset 4px 0 0 var(--keep); }
+#lib-table tr.selected, #lib-table tr.selected:hover { background: var(--accent-soft); }
 #lib-table td { max-width: none; }
 #lib-table .pick { width: 40px; }
 #lib-table .c-year { width: 64px; }
@@ -195,7 +214,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 #lib-table.mode-files .c-authors { width: 18%; }
 #lib-table.mode-files .c-category { width: 18%; }
 #lib-table.mode-files .c-format { width: 76px; }
-#lib-table.mode-files .c-size { width: 80px; }
+#lib-table.mode-files .c-size { width: 96px; }
 #lib-table.mode-files .c-drive { width: 14%; }
 #lib-table.mode-files .c-copies { width: 70px; }
 #lib-table td .cat { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
@@ -377,7 +396,6 @@ select.weight.w-1 { color: var(--muted); }
 .drive-actions { display: flex; gap: 16px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .job-stop { margin-left: 12px; }
 .examples-head { margin: 4px 0 6px; font-weight: 500; }
-.in-lib { display: inline-block; margin-right: 6px; color: var(--keep); font-weight: 700; }
 
 /* "How this works": long explanations stay one click away */
 details.help { margin: -6px 0 14px; color: var(--muted); }
@@ -504,6 +522,11 @@ dialog#ask { width: min(480px, 95vw); }
 .actionbar { position: fixed; left: calc(50% + 116px); transform: translateX(-50%); bottom: 22px; z-index: 9; display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 10px 10px 16px; box-shadow: var(--shadow-pop); max-width: calc(100vw - 260px); flex-wrap: nowrap; white-space: nowrap; }
 .actionbar select { max-width: 200px; }
 .actionbar .bulk-list { display: inline-flex; gap: 6px; }
+details.more.right .menu { left: auto; right: 0; }
+.menu > .toggle + .reset { margin-top: 5px; border-radius: 0 0 var(--r-s) var(--r-s); box-shadow: 0 -1px 0 var(--line); }
+.missing-note { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.missing-note p { margin: 0; color: var(--muted); font-size: 13px; }
+.missing-note button { flex: none; }
 details.more.up .menu { top: auto; bottom: calc(100% + 6px); }
 .lib-main { min-width: 0; padding-bottom: 70px; }
 @media (max-width: 1000px) { .lib-layout { grid-template-columns: 1fr; } .facets { position: static; max-height: 220px; } .actionbar { left: 50%; max-width: 95vw; } }

@@ -37,7 +37,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 12
+API_LEVEL = 13
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -867,6 +867,18 @@ class App:
                     return db.remove_volume(conn, body.get("name") or "")
                 except ValueError as exc:
                     raise ApiError(400, str(exc))
+        if path == "/api/files/forget-missing":
+            if self.job.status().get("running"):  # a scan may be about to find them again
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            with self.connect() as conn:
+                if isinstance(body.get("filter"), dict):  # everything the Library shows
+                    base, params = file_filter({**{k: str(v) for k, v in body["filter"].items()}, "missing": "1"})
+                    ids = [r[0] for r in conn.execute(f"SELECT f.id {base}", params)]
+                else:
+                    ids = [_int(i) for i in body.get("file_ids", [])]
+                if not ids:
+                    raise ApiError(400, "no missing files to remove")
+                return {"removed": db.forget_missing(conn, ids)}
         if path.startswith("/api/lists/"):
             return self._lists_post(path, body)
         if path in ("/api/book/info", "/api/book/use-filename", "/api/book/reset"):

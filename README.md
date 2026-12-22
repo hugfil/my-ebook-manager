@@ -26,7 +26,7 @@ online service is used unless you run the optional online lookup.
 
 Rescans are incremental: unchanged files are skipped, changed files are
 re-read, moved/renamed files are recognised by their hash, and files that
-disappeared are flagged as *missing* (never silently deleted from the catalog).
+disappeared are flagged as *missing* (never silently deleted from the catalog; you can remove them yourself).
 Scanning a sub-folder only reconciles that sub-folder. When a file's content
 changed (e.g. a reader wrote into it), the category, title and author you set
 for it move to the new content. A library folder can live on a scanned disk:
@@ -95,9 +95,13 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 - **Library**: **one row per book**, with its formats and where its files
   are (switch to **Files** to see every file). Search (press `/` anywhere) by
   title, author, file name, publisher or ISBN; filter by drive, format and
-  whether the book is already in the library folder (a green ✓ marks books
-  already copied); pick a category (or *To review*, *No category*) in the list
-  on the left; sort any column. Tick books and a bar at the bottom offers **Set
+  whether the book is already in the library folder (books already copied have a
+  green bar and a soft green row); pick a category (or *To review*, *No category*) in the list
+  on the left; sort any column. Drag the edge of a column heading to change its
+  width, or double-click it to fit the longest text; **Columns** hides columns
+  you do not need and shows them again. **Original missing** lists the files the last
+  scan did not find, and **Remove from catalog…** there forgets the ones you
+  deleted on purpose (records only, never files). Tick books and a bar at the bottom offers **Set
   category…**, **Add to list**, **Copy to library…** and, under **More**,
   *Look up online*, *Title from file name*, *Set author…* and *Use automatic
   category*. Click a book for its details, every file and version
