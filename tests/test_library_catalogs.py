@@ -114,12 +114,29 @@ def test_a_service_with_problems_does_not_hide_the_others():
     fetch = fetcher({libs.BNF: down, "googleapis": google}, [])
     for _ in range(3):
         assert look_up(None, "Emma", None, fetch, sources)[1] == "googlebooks"
-    assert "3 times in a row" in sources.unavailable[libs.BNF]  # not waited for again in this run
+    assert "timed out" in sources.rests("bnf") and not sources.unavailable
+    # not waited for again so soon, but the book is not marked as not found
+    calls = []
+    with pytest.raises(LookupError_, match="not asked about this book") as err:
+        look_up(None, "Ulysses", None, fetcher({libs.BNF: down}, calls), sources)
+    assert err.value.others_answered and all(libs.BNF not in u for u in calls)
+    sources.resting[libs.BNF] = (0.0, "")  # some minutes later
+    assert look_up(None, "Ensaio sobre a cegueira", "José Saramago",
+                   fetcher({libs.BNF: answer(BLINDNESS)}, []), sources)[1] == "bnf"
     # found nowhere, but one did not answer: not "not found"
     with pytest.raises(LookupError_, match="timed out"):
         look_up(None, "Emma", None, fetcher({libs.BNF: down}, []))
     with pytest.raises(LookupError_, match="unexpected answer"):
         look_up(None, "Emma", None, fetcher({libs.BNF: "<html><p>Maintenance</html>"}, []))
+
+
+def test_one_slow_service_does_not_end_the_run(conn, tmp_path):
+    for i in range(8):
+        make_epub(tmp_path / "lib" / f"{i}.epub", title=f"Book number {i}", authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    c = run_lookup(conn, fetch=fetcher({libs.BNF: LookupError_("timed out")}, []), delay=0, google_key="")
+    assert c["errors"] == 8 and "stopped" not in c  # Open Library answered: the connection works
+    assert run_lookup(conn, fetch=fetcher({}, []), delay=0, google_key="")["not_found"] == 8  # asked again by default
 
 
 def test_only_the_library_catalogs_answer_in_xml(monkeypatch):
@@ -138,3 +155,30 @@ def test_a_refusing_library_is_left_out():
     fetch = fetcher({libs.BNF: SourceUnavailable(libs.BNF, 429)}, [])
     assert look_up(None, "Emma", None, fetch, sources)[2] is None
     assert not sources.use("bnf") and sources.use("openlibrary")
+
+
+def test_titles_as_they_come_from_files():
+    from shelfwise.online import readings
+
+    assert readings("site.st Python Automation", None) == [("Python Automation", None)]
+    assert readings("www.site.com - Dune", "Frank Herbert") == [("Dune", "Frank Herbert")]
+    assert readings("Software Design by Hassan Gomaa", None) == [("Software Design", "Hassan Gomaa")]
+    for same in ("ASP.NET Core in Action", "Salesforce.com For Dummies", "Socket.io Cookbook", "Learning by Doing", "Dr. Strange"):
+        assert readings(same, None) == [(same, None)]
+    assert readings("Cesário Verde", "Cânticos do Realismo")[1] == ("Cânticos do Realismo", "Cesário Verde")
+
+
+def test_an_isbn_in_the_title_is_used():
+    calls = []
+    query, provider, _ = look_up(None, "site.st 0387986839", None, fetcher({libs.BNF: answer(BLINDNESS)}, calls))
+    assert query == "isbn:9780387986838" and provider == "bnf"
+    assert all("site.st" not in u for u in calls)
+
+
+def test_title_and_author_exchanged_need_both_to_match():
+    swapped = ("José Saramago", "Ensaio sobre a Cegueira")
+    fetch = fetcher({libs.BNF: answer(BLINDNESS)}, [])
+    query, provider, data = look_up(None, *swapped, fetch)
+    assert provider == "bnf" and online.match_quality(*swapped, query, data) == "title_author"
+    data = {**data, "authors": []}
+    assert online.match_quality(*swapped, query, data) is None

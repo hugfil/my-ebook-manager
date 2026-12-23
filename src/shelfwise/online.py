@@ -33,16 +33,18 @@ from . import library_catalogs as libs
 from .categories import categorize
 from .db import now_iso
 from .metadata import parse_year
-from .normalize import author_surname, normalize_author, normalize_title, split_authors
+from .normalize import author_surname, find_isbns, looks_like_names, normalize_author, normalize_title
 
 USER_AGENT = f"shelfwise/{__version__} (personal ebook catalog)"
 TIMEOUT = 15
+SLOW = {libs.PORBASE: 30}  # it often takes 5 to 10 seconds
+REST = 180.0  # seconds without asking a service that failed 3 times in a row
 
 Fetch = Callable[[str], dict | str]  # JSON, or the text of the library catalogs (XML)
 
 
 class LookupError_(Exception):
-    pass
+    others_answered = False  # one service failed, but the connection works
 
 
 class SourceUnavailable(LookupError_):
@@ -118,7 +120,7 @@ def http_get(url: str) -> dict | str:
     req = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT, "Accept": "application/xml" if xml else "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=SLOW.get(req.host, TIMEOUT), context=ssl_context()) as resp:
             text = resp.read().decode("utf-8")
             return text if xml else json.loads(text)
     except urllib.error.HTTPError as exc:
@@ -307,6 +309,28 @@ def _best_match(title: str, author: str | None, items: list, get_title, get_auth
     return best if best_score >= TITLE_THRESHOLD else None
 
 
+# a site that put its name before the title: "site.st Title", "www.site.com - Title"
+_SITE_RE = re.compile(r"^\W*(?:www\.[\w-]+\.[a-z]{2,4}|[a-z0-9-]{3,}\.(?:st|info|ws|cc))\b[\s._-]*(?=\w)", re.I)
+
+
+def readings(title: str | None, authors: str | None) -> list[tuple[str, str | None]]:
+    """What the title and author of a book may really be, best first.
+
+    Titles that come from file names often carry the name of a site, or the author
+    ("Title by Ann One"), and some files have the title and the author exchanged.
+    """
+    title = _SITE_RE.sub("", title or "").strip()
+    authors = _SITE_RE.sub("", authors or "").strip() or None
+    if not title:
+        return []
+    if not authors and (m := re.fullmatch(r"(.+\S)\s+by\s+(.+)", title, re.I)) and looks_like_names(m.group(2)):
+        return [(m.group(1), m.group(2))]
+    out = [(title, authors)]
+    if authors and looks_like_names(title):
+        out.append((authors, title))
+    return out
+
+
 def match_quality(title: str | None, authors: str | None, query: str | None, data: dict | None) -> str | None:
     """How sure we are that an online answer is this book.
 
@@ -321,12 +345,16 @@ def match_quality(title: str | None, authors: str | None, query: str | None, dat
         return "isbn"
     if not data.get("title"):
         return "title"  # nothing to compare: keep it, but only as a suggestion to review
-    if title_score(title, data.get("title")) < TITLE_THRESHOLD:
-        return None
-    agree = authors_agree(authors, data.get("authors"))
-    if agree is False:
-        return None
-    return "title_author" if agree else "title"
+    best = None
+    for i, (t, a) in enumerate(readings(title, authors)):
+        if title_score(t, data.get("title")) < TITLE_THRESHOLD:
+            continue
+        agree = authors_agree(a, data.get("authors"))
+        if agree:
+            return "title_author"
+        if agree is None and i == 0:  # another reading is a guess: it needs the author too
+            best = "title"
+    return best
 
 
 class Sources:
@@ -336,24 +364,27 @@ class Sources:
         self.google_key = google_key
         self.unavailable: dict[str, str] = {}  # host -> reason
         self.failures: dict[str, int] = {}  # host -> errors in a row
+        self.resting: dict[str, tuple[float, str]] = {}  # host -> (until when, reason)
 
     def names(self) -> list[str]:
         """The services of this run, in the order they are asked."""
         return [s for s in NAMES if s != "googlebooks" or self.google_key]
 
     def use(self, name: str) -> bool:
-        return name in self.names() and SOURCE_HOSTS[name] not in self.unavailable
+        return name in self.names() and SOURCE_HOSTS[name] not in self.unavailable and not self.rests(name)
+
+    def rests(self, name: str) -> str | None:
+        """The problem of a service that is being left alone for some minutes."""
+        until, reason = self.resting.get(SOURCE_HOSTS[name], (0.0, ""))
+        return reason if time.monotonic() < until else None
 
     def failed(self, name: str, reason: str) -> None:
-        """Leave out a service that keeps failing while another one answers."""
+        """Leave a service that keeps failing alone for a while, when another one answers."""
         host = SOURCE_HOSTS[name]
         self.failures[host] = self.failures.get(host, 0) + 1
         others = any(self.use(s) and self.failures.get(SOURCE_HOSTS[s]) == 0 for s in self.names() if s != name)
         if self.failures[host] >= 3 and others:
-            self.unavailable[host] = f"{reason} (3 times in a row)"
-
-    def any_left(self) -> bool:
-        return any(self.use(s) for s in self.names())
+            self.resting[host] = (time.monotonic() + REST, reason)
 
 
 def look_up(
@@ -379,7 +410,7 @@ def look_up(
             data = call()
         except SourceUnavailable as exc:
             sources.unavailable[host] = str(exc)
-            if not sources.any_left():
+            if len(sources.unavailable) == len(sources.names()):
                 raise
             return None
         except (LookupError_, ValueError) as exc:  # the others may still know the book
@@ -392,9 +423,12 @@ def look_up(
 
     def first_that_knows(calls: dict) -> tuple[str | None, dict | None]:
         """Ask one service after the other until the subject is known, joining what they say."""
+        nonlocal failed
         provider, data = None, None
         for name, call in calls.items():
             if not sources.use(name):
+                if reason := sources.rests(name):  # it may know the book: ask again another time
+                    failed = failed or LookupError_(f"{reason} (not asked about this book, after 3 failures in a row)")
                 continue
             answer = ask(name, call)
             if answer:
@@ -406,6 +440,8 @@ def look_up(
         return provider, data
 
     query = ""
+    if not isbn:  # some files are named by it
+        isbn = next(iter(find_isbns(title or "")), None)
     if isbn:
         query = f"isbn:{isbn}"
         calls = {
@@ -419,7 +455,7 @@ def look_up(
         provider, data = first_that_knows(calls)
         if data:
             return query, provider, data
-    if title:
+    for i, (title, authors) in enumerate(readings(title, authors)):
         surname = author_surname(authors) or None
         query = f"title:{title}" + (f" author:{surname}" if surname else "")
         q = f'intitle:"{title_variants(title)[-1]}"' + (f" inauthor:{surname}" if surname else "")
@@ -428,9 +464,10 @@ def look_up(
             "bnf": lambda: bnf_search(title, surname, fetch),
             "googlebooks": lambda: google_books(q, title, fetch, sources.google_key, surname),
         })
-        if data:
+        if data and (i == 0 or authors_agree(authors, data["authors"])):
             return query, provider, data
     if failed:
+        failed.others_answered = answered
         raise failed  # not "not found": a service that did not answer might have known it
     if query and not answered:  # those still in use do not find books this way (PORBASE has no titles)
         raise SourceUnavailable("; ".join(sources.unavailable), None, "; ".join(sources.unavailable.values()))
@@ -557,7 +594,7 @@ def run_lookup(
             query, provider, data, status = "", None, {"error": str(exc)}, "error"
             counts["errors"] += 1
             counts["last_error"] = str(exc)
-            errors_in_a_row += 1
+            errors_in_a_row = 0 if exc.others_answered else errors_in_a_row + 1
         conn.execute(
             "INSERT INTO online_lookups (sha256, query, provider, status, data, fetched_at) VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(sha256) DO UPDATE SET query = excluded.query, provider = excluded.provider, "

@@ -264,7 +264,7 @@
           </div>
           <div class="panel">
             <h2>Online lookup</h2>
-            <p class="hint">Asked one after the other, until one knows the subject of the book: <b>Open Library</b>, <b>PORBASE</b> (National Library of Portugal, by ISBN), <b>BnF</b> (National Library of France, also by title) and, with your own free API key, <b>Google Books</b>. One that does not answer is skipped.</p>
+            <p class="hint">Asked one after the other, until one knows the subject of the book: <b>Open Library</b>, <b>PORBASE</b> (National Library of Portugal, by ISBN), <b>BnF</b> (National Library of France, also by title) and, with your own free API key, <b>Google Books</b>. One that keeps failing is left alone for a few minutes; books it might know are asked about again next time.</p>
             <div id="google-key" class="google-key">
               <p><b id="google-key-state">Google Books: off</b></p>
               <p class="hint">Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
@@ -874,7 +874,7 @@
                 <div><dt>The same book appears twice</dt><dd>Its files have different titles or authors, so they are not matched. Correct them so that they are the same, and the book shows up in Duplicates.</dd></div>
                 <div><dt>New books do not appear</dt><dd>Scan the folder again. Shelfwise does not watch folders by itself.</dd></div>
                 <div><dt>The phone or tablet does not open the lists</dt><dd>Check that Shelfwise is open on this computer, that both are on the same Wi-Fi, and that the device is not using mobile data or a VPN. If Windows asks, allow Shelfwise on <b>private networks</b>. If the icon stopped working after the computer or router was restarted, scan the code again: the computer may have another number on the network.</dd></div>
-                <div><dt>The online lookup finds nothing or fails</dt><dd>The book's details show the reason. A service that cannot be used is skipped for the rest of the run. Google Books needs your own key, in Settings.</dd></div>
+                <div><dt>The online lookup finds nothing or fails</dt><dd>The book's details show the reason. A service that refuses is skipped for the rest of the run, and one that does not answer is left alone for a few minutes. The next lookup asks again about the books that failed. Google Books needs your own key, in Settings.</dd></div>
                 <div><dt>“Shelfwise was updated while this server was running”</dt><dd>The page is newer than the program behind it. Click <b>Quit</b> and open Shelfwise again.</dd></div>
               </dl>
             </article>

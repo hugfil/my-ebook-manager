@@ -339,7 +339,11 @@ is sent. The services are asked one after the other, until one knows the subject
 The libraries classify by number (UDC, Dewey); Shelfwise turns the number into
 words for the keyword rules. A title found in BnF gives only the topic, because
 the rest is about another edition. A service that fails three times in a row while
-others answer is left out of the run. File names,
+others answer is left alone for three minutes. The books it might have known are
+not marked as not found, so the next lookup asks about them again.
+Before asking, the name of a site at the start of a title is left out, an ISBN
+in the title is used, and "Title by Author" or an exchanged title and author are
+understood. Your titles in the catalog do not change. File names,
 folders and files never leave your computer. Answers are cached in the catalog,
 so by default each book is looked up once; books whose lookup
 failed are tried again next time. To ask again (e.g. after adding a Google
