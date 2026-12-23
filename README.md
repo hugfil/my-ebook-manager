@@ -146,6 +146,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress,
   **stop** a scan (what was read so far is kept; scanning again finishes it), rescan folders of drives that are connected, and **rename** a drive or
   **remove** it from the catalog (see below).
+- **Calibre**: hands copies of the books you choose over to Calibre, with your
+  titles, authors, categories and covers (see [below](#export-for-calibre)).
 - **Settings**: theme, the Google Books key for online lookup, the keyword
   rules used to suggest categories, your naming presets, and where the catalog
   file is.
@@ -445,6 +447,50 @@ expected.
 
 ![Could be deleted elsewhere](docs/screenshots/deletable.png)
 
+### Export for Calibre
+
+[Calibre](https://calibre-ebook.com) keeps a library of its own: it copies every
+book you add and reads the details stored *inside* the file. The titles, authors
+and categories you set in Shelfwise are not in there, so adding your library
+folder to Calibre would lose them. The **Calibre** page, apart from the others in
+the sidebar, prepares a folder of copies that Calibre reads with those details.
+Choose the books there: it lists only what is in your library folder now, by list
+or category, as a list or as covers:
+
+- one sub-folder per book, with its formats together (EPUB and PDF become one
+  book in Calibre), copied from the library folder and
+  checked by SHA-256;
+- a `metadata.opf`, the file Calibre itself writes when it saves books to disk:
+  title, all authors, category, ISBN, publisher, year, language, and the
+  description and series found in the ebook;
+- the cover.
+
+In Calibre, click the arrow beside **Add books**, choose **Add from folders and
+sub-folders**, answer **Yes** (the files in a folder are formats of one book)
+and choose the folder. Then **Delete exported files**: Calibre has its own copies.
+Neither your ebooks nor Calibre's library is changed by Shelfwise.
+
+A category becomes a tag such as `Literature.Science Fiction`. Calibre shows such
+tags as a tree after you tick *Tags* under *Preferences → Look & feel → Tag
+browser → Hierarchy and searching*. A comma or a dot inside a category's name is
+replaced, because they have a meaning there.
+
+Books go one way, from your archive to Calibre: nothing done in Calibre reaches
+your library folder. Later corrections in Shelfwise do not reach books Calibre
+already has. Keep Calibre's library outside your library folder, and do not open
+files of the library folder in Calibre: its viewer can write notes inside an EPUB.
+
+A library folder cannot be placed inside a Calibre library, and its files
+are not listed as files you could delete. Scans leave Calibre libraries out, so
+the copies Calibre changed or converted do not come back as new versions; turn
+on *Scans also read Calibre libraries* to bring in books you only have there.
+
+```bash
+shelfwise calibre export "C:\Temp\For Calibre" # the library folder; or a part: --list, --category
+shelfwise calibre clear "C:\Temp\For Calibre"              # after Calibre added them
+shelfwise calibre scans on    # scans read Calibre libraries too (default: off)
+```
+
 ### Renaming or removing a drive
 
 A drive's name can be changed at any time (Drives & scan → **Rename**, or
@@ -526,6 +572,7 @@ shelfwise book reset 12                # back to what the file says
   lookup, with manual and bulk editing.
 - [x] **Lists** of books for the phone: offline HTML page, shared on the home
   network with a QR code.
+- [x] **Export for Calibre** with your titles, authors, categories and covers.
 - [x] **Covers** from the files themselves, beside every title.
 
 ## Development

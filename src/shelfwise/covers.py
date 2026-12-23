@@ -91,6 +91,10 @@ def _readable_copy(conn: sqlite3.Connection, sha: str) -> Path:
                 return path
         except OSError:
             continue
+    from .calibre import library_files  # the original may be gone, and its copy in the library not
+
+    if sha in (library := library_files(conn, sha)):
+        return library[sha][0]
     raise NotNow("no copy of this book can be read now")
 
 
@@ -111,8 +115,8 @@ def _keep(path: Path, data: bytes) -> None:
 # ------------------------------------------------------------------ finding the cover
 
 
-def make_cover(path: Path) -> bytes | None:
-    """The cover of a book file as a small JPEG, or None when it has none that can be used.
+def make_cover(path: Path, box: tuple[int, int] = BOX) -> bytes | None:
+    """The cover of a book file as a JPEG that fits ``box``, or None when it has none that can be used.
 
     OSError (the file cannot be read) is passed on; a damaged file has no cover.
     """
@@ -121,7 +125,7 @@ def make_cover(path: Path) -> bytes | None:
     fmt = FORMATS.get(path.suffix.lower())
     if fmt == "pdf":
         try:
-            return _pdf_page(path)
+            return _pdf_page(path, box)
         except OSError:
             raise
         except Exception:
@@ -132,7 +136,7 @@ def make_cover(path: Path) -> bytes | None:
         return None
     try:
         for raw in find(path):  # best candidate first
-            data = _small_jpeg(raw)
+            data = _small_jpeg(raw, box)
             if data:
                 return data
     except OSError:
@@ -142,7 +146,7 @@ def make_cover(path: Path) -> bytes | None:
     return None
 
 
-def _small_jpeg(raw: bytes) -> bytes | None:
+def _small_jpeg(raw: bytes, box: tuple[int, int] = BOX) -> bytes | None:
     from PIL import Image
 
     try:
@@ -150,13 +154,13 @@ def _small_jpeg(raw: bytes) -> bytes | None:
             w, h = im.size
             if w < 40 or h < 40 or w * h > MAX_PIXELS:  # a spacer or icon; or a decompression bomb
                 return None
-            im.draft("RGB", (BOX[0] * 2, BOX[1] * 2))  # large JPEGs are decoded at a lower size
-            return _encode(im)
+            im.draft("RGB", (box[0] * 2, box[1] * 2))  # large JPEGs are decoded at a lower size
+            return _encode(im, box)
     except Exception:  # not an image Pillow can read (its errors include OSError)
         return None
 
 
-def _encode(im) -> bytes:
+def _encode(im, box: tuple[int, int]) -> bytes:
     from PIL import Image
 
     if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
@@ -166,13 +170,13 @@ def _encode(im) -> bytes:
         im = page
     else:
         im = im.convert("RGB")
-    im.thumbnail(BOX, Image.Resampling.LANCZOS)
+    im.thumbnail(box, Image.Resampling.LANCZOS)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=QUALITY, optimize=True)
     return out.getvalue()
 
 
-def _pdf_page(path: Path) -> bytes | None:
+def _pdf_page(path: Path, box: tuple[int, int]) -> bytes | None:
     import pypdfium2
 
     with _pdf_lock:
@@ -183,8 +187,8 @@ def _pdf_page(path: Path) -> bytes | None:
             if w <= 0 or h <= 0:
                 return None
             # drawn at twice the stored size, then reduced: small text stays smooth
-            bitmap = page.render(scale=min(2 * BOX[0] / w, 2 * BOX[1] / h))
-            return _encode(bitmap.to_pil())
+            bitmap = page.render(scale=min(2 * box[0] / w, 2 * box[1] / h))
+            return _encode(bitmap.to_pil(), box)
         finally:
             pdf.close()
 

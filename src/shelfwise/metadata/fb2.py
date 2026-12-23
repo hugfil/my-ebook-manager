@@ -5,7 +5,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import BookMeta, clean, parse_year
+from . import BookMeta, clean, parse_number, parse_year
 
 
 def _find(el, name):
@@ -39,6 +39,12 @@ def extract_fb2(path: Path) -> BookMeta:
         meta.add_subjects(clean(genre.text))
     meta.add_subjects(_text(ti, "keywords"))
     meta.year = parse_year(_text(ti, "date"))
+    annotation = _find(ti, "annotation")
+    if annotation is not None:
+        meta.description = clean(" ".join(annotation.itertext()))
+    sequence = _find(ti, "sequence")
+    if sequence is not None:
+        meta.series, meta.series_index = clean(sequence.get("name")), parse_number(sequence.get("number"))
     pi = _find(desc, "publish-info")
     if pi is not None:
         meta.publisher = _text(pi, "publisher")

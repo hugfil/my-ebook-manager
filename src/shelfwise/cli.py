@@ -12,7 +12,8 @@ from . import __version__, db
 from . import categories as cats
 from .duplicates import KINDS, find_duplicates, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
-from .scanner import ScanError, scan
+from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
+from . import calibre
 from . import organize as org
 from .volume import file_path, volume_mounts
 
@@ -76,6 +77,8 @@ def cmd_scan(args, conn) -> int:
         f"  added {res.added}, updated {res.updated}, moved {res.moved}, "
         f"missing {res.missing}, unchanged {res.unchanged}, errors {len(res.errors)}"
     )
+    for folder in res.calibre:
+        print(f"  left out the Calibre library {folder} (to scan it: shelfwise calibre scans on)")
     for rel, err in res.errors[:20]:
         print(f"  error: {rel}: {err}", file=sys.stderr)
     return 0
@@ -683,6 +686,38 @@ def _consolidate_scope(conn, args) -> tuple[set[str] | None, str | None]:
     return None, None
 
 
+def cmd_calibre(args, conn) -> int:
+    try:
+        if args.action == "scans":
+            if args.state:
+                db.set_setting(conn, SCAN_CALIBRE, "1" if args.state == "on" else "0")
+            print("Scans " + ("read" if includes_calibre(conn) else "leave out") + " Calibre libraries.")
+            return 0
+        if args.action == "clear":
+            res = calibre.clear(args.folder)
+            print(f"Deleted {res['deleted']} exported file(s)."
+                  + (f" {res['kept']} changed since the export and were kept." if res["kept"] else ""))
+            return 0
+        only, scope = _consolidate_scope(conn, args)
+        picked = None if only is None else {b["id"] for b in calibre.choices(conn) if only.intersection(b["contents"])}
+        print(f"Exporting {scope + ' in the library' if scope else 'the library'} for Calibre to {args.folder}")
+        res = calibre.export(conn, args.folder, picked)
+    except (org.OrganizeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{res['books']} book(s), {res['files']} file(s) ({human_size(res['bytes'])}).")
+    if res["unavailable"]:
+        print(f"{res['unavailable']} book(s) with files that cannot be read now: connect their drive.")
+    if res["undecided"]:
+        print(f"{res['undecided']} book(s) have versions you have not chosen between: all were exported.")
+    for title, err in res["errors"]:
+        print(f"  error: {title}: {err}", file=sys.stderr)
+    print("In Calibre: Add books > Add from folders and sub-folders, choose this folder and answer Yes\n"
+          "(several files in a folder are one book). Then: shelfwise calibre clear "
+          f"\"{res['folder']}\"")
+    return 1 if res["failed"] else 0
+
+
 def cmd_consolidate(args, conn) -> int:
     try:
         dest = org.reachable_dest(conn, args.dest)
@@ -977,6 +1012,19 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "undo":
             o.add_argument("--run", type=int, help="run id (default: the latest one not undone)")
     s.set_defaults(func=cmd_consolidate)
+
+    s = sub.add_parser("calibre", help="prepare a folder of books that Calibre adds with your titles, authors and categories")
+    csub = s.add_subparsers(dest="action", required=True)
+    o = csub.add_parser("export", help="copy books of the library folder to a new folder, with the details for Calibre")
+    o.add_argument("folder", help="a new or empty folder, or the one of an earlier export")
+    part = o.add_mutually_exclusive_group()
+    part.add_argument("--list", help="only the books of this list")
+    part.add_argument("--category", help="only this category (and its sub-categories)")
+    o = csub.add_parser("clear", help="delete the files of an export, after Calibre added them")
+    o.add_argument("folder")
+    o = csub.add_parser("scans", help="whether scans read Calibre libraries too (default: off)")
+    o.add_argument("state", nargs="?", choices=("on", "off"))
+    s.set_defaults(func=cmd_calibre)
 
     s = sub.add_parser("export", help="export the catalog to .csv or .json")
     s.add_argument("output")

@@ -23,8 +23,10 @@ from typing import Callable, Iterable
 from . import db
 from .metadata import DEFAULT_EXTENSIONS, FORMATS, META_VERSION, extract
 from .normalize import join_authors
-from .volume import mount_point, relative_to_mount, volume_id
+from .volume import calibre_library, mount_point, relative_to_mount, volume_id
 
+CALIBRE_EXPORT = "shelfwise-calibre.jsonl"  # marks a folder made by shelfwise.calibre
+SCAN_CALIBRE = "scan_calibre"  # setting: "1" when scans read Calibre libraries too
 SKIP_DIRS = {
     "$RECYCLE.BIN",
     "System Volume Information",
@@ -53,6 +55,7 @@ class ScanResult:
     missing: int = 0
     unchanged: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
+    calibre: list[str] = field(default_factory=list)  # Calibre libraries that were left out
 
 
 def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
@@ -63,9 +66,23 @@ def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def iter_ebooks(root: Path, extensions: Iterable[str]) -> Iterable[Path]:
+def includes_calibre(conn: sqlite3.Connection) -> bool:
+    """Whether scans read Calibre libraries too. By default they do not: Calibre converts and
+    changes its copies, which would turn up as more versions of books you already have."""
+    return db.get_setting(conn, SCAN_CALIBRE) == "1"
+
+
+def iter_ebooks(root: Path, extensions: Iterable[str], left_out: list[Path] | None = None) -> Iterable[Path]:
+    """The ebooks in ``root``. With ``left_out``, Calibre libraries are not entered but added to that list."""
     exts = {e.lower() if e.startswith(".") else "." + e.lower() for e in extensions}
     for dirpath, dirnames, filenames in os.walk(root, onerror=None):
+        if CALIBRE_EXPORT in filenames:  # copies for Calibre, soon deleted: not part of the collection
+            dirnames[:] = []
+            continue
+        if left_out is not None and "metadata.db" in filenames:
+            left_out.append(Path(dirpath))
+            dirnames[:] = []
+            continue
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
         for name in sorted(filenames):
             if name.startswith("._"):  # macOS resource-fork companions
@@ -187,6 +204,10 @@ def scan(
     root = Path(folder).expanduser().resolve()
     if not root.is_dir():
         raise ScanError(f"Not a folder: {root}")
+    left_out: list[Path] | None = None if includes_calibre(conn) else []
+    if left_out is not None and calibre_library(root):
+        raise ScanError(f"{calibre_library(root)} is a Calibre library, which scans leave out. "
+                        "To add its books to the catalog, change that on the Calibre page.")
     mount = mount_point(root)
     rel_root = relative_to_mount(root, mount)
     vid = volume_id(mount)
@@ -224,7 +245,7 @@ def scan(
         if progress:
             progress(event, rel)
 
-    for path in iter_ebooks(root, extensions):
+    for path in iter_ebooks(root, extensions, left_out):
         rel = relative_to_mount(path, mount)
         seen.add(rel)
         try:
@@ -302,6 +323,8 @@ def scan(
         if pending >= COMMIT_EVERY:
             conn.commit()
             pending = 0
+
+    result.calibre = [str(p) for p in left_out or []]
 
     # Reconcile files that vanished from their old path.
     vanished: list[sqlite3.Row] = []
