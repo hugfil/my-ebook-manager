@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 16;
+const API_LEVEL = 17;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -1106,6 +1106,10 @@ const FIELDS = [
 ];
 
 async function loadDupes() {
+  const inLibrary = dupes.status === "library";
+  for (const el of [$("#dupe-volume"), $("#view-dupes details.kinds")]) el.hidden = inLibrary;
+  $("#repeats-bar").hidden = !inLibrary;
+  if (inLibrary) return loadRepeats();
   const kinds = $$("#dupe-kinds input:checked").map(i => i.value);
   if (!kinds.length) { dupes.groups = []; put($("#dupe-list"), h("div", { class: "dupes-done" }, "Select at least one kind of match (Match kinds).")); return; }
   const params = new URLSearchParams({ status: dupes.status, kinds: kinds.join(","), volume: $("#dupe-volume").value });
@@ -1119,6 +1123,7 @@ function setDupeStatus(status) {
   dupes.status = status;
   dupes.idx = 0;
   dupes.several = false;
+  if (status === "library") repeats.data = null;  // choices made in the other views count here too
   $$("#dupe-status button").forEach(x => x.classList.toggle("on", x.dataset.status === status));
   loadDupes();
 }
@@ -1131,7 +1136,7 @@ function moveDupe(step) {
 }
 
 function renderDupes() {
-  if (VIEW !== "dupes") return;
+  if (VIEW !== "dupes" || dupes.status === "library") return;
   const list = $("#dupe-list");
   const gs = dupes.groups, n = gs.length;
   const pendingView = dupes.status === "pending";
@@ -1287,6 +1292,155 @@ document.addEventListener("keydown", e => {
   } else if (e.key === "a" || e.key === "A") { e.preventDefault(); g._keep(g.versions.map(v => v.sha256)); }
   else if (e.key === "ArrowRight" || e.key === "s" || e.key === "S") { e.preventDefault(); moveDupe(1); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); moveDupe(-1); }
+});
+
+// ------------------------------------------------------------------ repeated files in the library
+// The last view of Duplicates: books that are in the library folder more than once. The
+// files to keep are ticked by hand; the others are set aside, and History puts them back.
+
+const repeats = { data: null, kept: false, checking: false };
+const GONE_TEXT = "They are moved to a set-aside folder in the library, not deleted. You can undo it in Copy to library, History.";
+
+async function loadRepeats(again = false) {
+  $("#dupe-accept-all").hidden = true;
+  if (again || !repeats.data) {
+    if (repeats.checking) return renderRepeats();
+    repeats.checking = true;
+    renderRepeats();
+    if (!await startJob("/api/repeats/find", {})) repeats.checking = false;  // something else is running
+  }
+  renderRepeats();
+}
+// what other tasks change in the library: checked again when the view is next opened
+function forgetRepeats() {
+  repeats.data = null;
+  if (VIEW === "dupes" && dupes.status === "library") loadRepeats();
+}
+function finishRepeats(st) {
+  if (st.kind === "repeats") {
+    repeats.checking = false;
+    repeats.data = st.result;
+    return renderRepeats();
+  }
+  const r = st.result;
+  if (r && r.failed) toast(`${r.errors[0][0]}: ${r.errors[0][1]}` + (r.failed > 1 ? ` (and ${r.failed - 1} more)` : ""), true);
+  else if (st.kind === "aside" && r) toast(`${plural(r.removed, "file")} set aside (${size(r.bytes)}). You can undo it in Copy to library, History.`);
+  else if (!r) toast(st.error, true);
+  else toast(`${plural(r.deleted, "file")} deleted for good (${size(r.bytes)}).`);
+  dropPlan();
+  con.folders = null;
+  forgetRepeats();
+}
+
+const setAside = groups => startJob("/api/repeats/set-aside", { groups });
+const asChoice = (g, keep) => {
+  const pick = on => g.files.filter(f => keep.has(f.path) === on).map(f => ({ path: f.path, sha256: f.sha256 }));
+  return { keep: pick(true), remove: pick(false) };
+};
+const suggestedFiles = g => new Set(g.files.filter(f => f.suggested).map(f => f.path));
+
+function renderRepeats() {
+  if (VIEW !== "dupes" || dupes.status !== "library") return;
+  const d = repeats.data, list = $("#dupe-list");
+  const all = d ? d.groups : [], todo = all.filter(g => !g.kept), kept = all.filter(g => g.kept);
+  if (!kept.length) repeats.kept = false;
+  const shown = repeats.kept ? kept : todo;
+  const same = todo.filter(g => g.versions === 1);
+  $("#repeats-where").textContent = d && d.reachable ? `${plural(d.files, "ebook")} in ${d.dest}` : "";
+  $("#repeats-again").hidden = !d || !d.dest;
+  $("#repeats-kept-wrap").hidden = !kept.length;
+  $("#repeats-kept").checked = repeats.kept;
+  $("#repeats-kept-n").textContent = `(${kept.length})`;
+  $("#repeats-same").hidden = repeats.kept || same.length < 2;
+  $("#repeats-same").textContent = `Use the suggestion for all identical files (${same.length})…`;
+  $("#page-sub").textContent = d && todo.length ? `${plural(todo.length, "book")} ${todo.length === 1 ? "is" : "are"} in the library folder more than once` : "";
+  const box = (head, text, ...extra) => h("div", { class: "dupes-done" }, h("b", {}, head), text, ...extra);
+  if (!d) {
+    put(list, repeats.checking ? box("Checking the library folder…", "Files Shelfwise does not know yet are read, which can take a while on a slow disk.")
+      : box("The library folder was not checked.", "", h("div", { class: "row center" }, h("button", { type: "button", onclick: () => loadRepeats(true) }, "Check now"))));
+    return;
+  }
+  if (!d.reachable) {
+    put(list, d.dest ? box("The library folder cannot be reached.", `Connect the drive of ${d.dest}, then check again.`)
+      : box("There is no library folder yet.", "Once you have copied books with Copy to library, this shows the ones that are there more than once."));
+    return;
+  }
+  const a = d.aside;
+  put(list,
+    a.count ? h("div", { class: "aside-note" },
+      h("span", {}, h("b", {}, `${plural(a.count, "file")} set aside (${size(a.bytes)})`), ` in ${a.folder}. To put them back, undo their run in History.`),
+      h("span", { class: "row" },
+        h("button", { type: "button", class: "secondary", onclick: openHistory }, "Open History"),
+        h("button", { type: "button", class: "danger", onclick: () => purgeAside(a) }, "Delete for good…"))) : null,
+    shown.length ? shown.map(renderRepeat) : box("No repeated files.", "Every book is in the library folder once, or as often as you chose."),
+    d.unknown ? h("p", { class: "identical-note" }, `${plural(d.unknown, "file")} in the library ${d.unknown === 1 ? "is" : "are"} not in the catalog, so only identical copies of ${d.unknown === 1 ? "it" : "them"} are found. To compare versions too, scan the library folder in Drives & scan.`) : null);
+}
+
+function renderRepeat(g) {
+  const keep = new Set();
+  const go = h("button", { type: "button", title: GONE_TEXT, onclick: () => setAside([asChoice(g, keep)]) });
+  const refresh = () => {
+    const out = g.files.filter(f => !keep.has(f.path));
+    go.disabled = !keep.size || !out.length;
+    go.textContent = go.disabled ? "Set the others aside" : `Set ${out.length === 1 ? "the other file" : `the other ${out.length} files`} aside (${size(out.reduce((n, f) => n + f.size, 0))})`;
+  };
+  const again = undo => async () => {
+    try {
+      await api("/api/repeats/keep-all", { key: g.key, shas: [...new Set(g.files.map(f => f.sha256))], again: undo });
+      g.kept = !undo;
+      toast(undo ? "The book is back in the list to decide." : "Keeping every file.");
+      if (undo && g.versions > 1) loadRepeats(true);  // its earlier choice in Duplicates is gone too
+      else renderRepeats();
+      loadSummary();
+    } catch (e) { toast(e.message, true); }
+  };
+  const open = (f, reveal) => api("/api/open", { library_path: f.path, reveal }).catch(e => toast(e.message, true));
+  const rows = g.files.map(f => {
+    const cut = f.path.lastIndexOf("/");
+    const tick = h("input", { type: "checkbox", "aria-label": `Keep ${f.path}`, onchange: e => {
+      if (e.target.checked) keep.add(f.path); else keep.delete(f.path);
+      row.classList.toggle("kept", e.target.checked);
+      refresh();
+    } });
+    const row = h("tr", {},
+      g.kept ? null : h("td", {}, h("label", { class: "check" }, tick, "Keep")),
+      h("td", {}, h("div", { class: "file" }, f.path.slice(cut + 1)), h("div", { class: "sub" }, cut < 0 ? "(library folder)" : f.path.slice(0, cut))),
+      h("td", {}, fmtBadge(f.format), f.suggested && !g.kept ? h("span", { class: "pill keep" }, "Suggested") : null),
+      g.versions > 1 && g.repeated ? h("td", { class: "sub", title: "Files with the same version number are identical" }, `Version ${f.version}`) : null,
+      h("td", { class: "num" }, size(f.size)),
+      h("td", { class: "sub" }, new Date(f.mtime * 1000).toLocaleDateString()),
+      h("td", { class: "acts" }, h("button", { type: "button", class: "link", onclick: () => open(f, false) }, "Open"),
+        h("button", { type: "button", class: "link", onclick: () => open(f, true) }, "Show in folder")));
+    return row;
+  });
+  refresh();
+  const kind = g.versions === 1 ? "identical files" : `${g.versions} versions` + (g.repeated ? ", some more than once" : "");
+  return h("article", { class: "compare repeat" },
+    h("header", {}, coverOf(g.sha256, g.title), h("div", {}, h("h3", {}, g.title), h("div", { class: "who" }, [g.authors, kind].filter(Boolean).join(" · ")))),
+    h("div", { class: "cmp-scroll" }, h("table", {}, h("tbody", {}, rows))),
+    h("footer", {},
+      h("span", { class: "why" }, g.kept ? "You chose to keep every file." : g.why.length ? `Why suggested: ${g.why.join(", ")}.`
+        : g.files.some(f => f.suggested) ? "The files are identical: any of them will do." : "No clear favourite: open the files and choose."),
+      g.kept ? h("button", { type: "button", class: "secondary", onclick: again(true) }, "Decide again")
+        : [h("button", { type: "button", class: "secondary", title: "Leave every file where it is", onclick: again(false) }, "Keep all"), go]));
+}
+
+function openHistory() {
+  show("consolidate");
+  if (!con.history) $("#wiz-history").click();
+  setTimeout(() => $("#run-list").scrollIntoView({ behavior: "smooth", block: "center" }), 500);  // once it is loaded
+}
+async function purgeAside(a) {
+  if (await confirmBox(`${plural(a.count, "file")} (${size(a.bytes)}) in ${a.folder} ${a.count === 1 ? "is" : "are"} deleted from the disk. This cannot be undone.\n\nA version you set aside may have no other copy on your drives.`,
+    { title: "Delete the files set aside for good?", ok: "Delete for good", danger: true })) startJob("/api/repeats/purge", {});
+}
+$("#repeats-again").addEventListener("click", () => loadRepeats(true));
+$("#repeats-kept").addEventListener("change", e => { repeats.kept = e.target.checked; renderRepeats(); });
+$("#repeats-same").addEventListener("click", async () => {
+  const gs = repeats.data.groups.filter(g => !g.kept && g.versions === 1);
+  const out = gs.flatMap(g => g.files.filter(f => !f.suggested));
+  if (await confirmBox(`One file of each book stays, the suggested one. The other ${plural(out.length, "file")} (${size(out.reduce((n, f) => n + f.size, 0))}), identical to it, ${out.length === 1 ? "is" : "are"} set aside.\n\n${GONE_TEXT}\n\nBooks with different versions are left for you to choose.`,
+    { title: `Use the suggestion for ${plural(gs.length, "book")}?`, ok: "Set aside" })) setAside(gs.map(g => asChoice(g, suggestedFiles(g))));
 });
 
 // ------------------------------------------------------------------ home
@@ -2267,17 +2421,19 @@ async function loadReport() {
     h("td", { class: "path sub", title: f.library_file }, f.library_file))),
     r.files.length > LIMIT ? h("tr", {}, h("td", { colspan: 5, class: "sub" }, `… and ${r.files.length - LIMIT} more in the downloaded list.`)) : null);
   if (!r.count) put($("#report-list"), h("tr", {}, h("td", { colspan: 5, class: "sub" }, "Nothing yet.")));
-  const undoable = r.history.find(x => !x.undone_at);
+  const undoable = r.history.find(x => !x.undone_at && !x.purged);
   put($("#run-list"), ...r.history.map(x => h("tr", {},
     h("td", {}, x.id), h("td", {}, (x.started_at || "").replace("T", " ").slice(0, 16)),
-    h("td", { class: "sub", title: `${x.folder_template} | ${x.name_template} | ${x.style}` }, `${x.folder_template || "(root)"} / ${x.name_template}` + (x.style && x.style !== "as written" ? ` · ${x.style}` : "")),
+    x.set_aside ? h("td", { class: "sub" }, `${plural(x.set_aside, "repeated file")} set aside`)
+      : h("td", { class: "sub", title: `${x.folder_template} | ${x.name_template} | ${x.style}` }, `${x.folder_template || "(root)"} / ${x.name_template}` + (x.style && x.style !== "as written" ? ` · ${x.style}` : "")),
     h("td", { class: "num" }, x.copied), h("td", { class: "num" }, x.renamed), h("td", { class: "num" }, x.failed),
     h("td", {}, x.undone_at ? h("span", { class: "badge muted" }, "undone")
-      : x === undoable ? h("button", { class: "danger job-btn", title: "Remove the copies this run made from the library and put renamed books back", onclick: () => undoRun(x) }, "Undo") : ""))));
+      : x.purged ? h("span", { class: "badge muted" }, "deleted for good")
+      : x === undoable ? h("button", { class: "danger job-btn", title: x.set_aside ? "Put these files back where they were" : "Remove the copies this run made from the library and put renamed books back", onclick: () => undoRun(x) }, "Undo") : ""))));
 }
 
 async function undoRun(run) {
-  const msg = `The ${plural(run.copied, "file")} it copied into the library are removed (only if unchanged) and books it renamed get their old names back.\n\nFiles outside the library are not touched.`;
+  const msg = run.set_aside ? `The ${plural(run.set_aside, "file")} it set aside ${run.set_aside === 1 ? "goes" : "go"} back to where ${run.set_aside === 1 ? "it was" : "they were"} in the library.` : `The ${plural(run.copied, "file")} it copied into the library are removed (only if unchanged) and books it renamed get their old names back.\n\nFiles outside the library are not touched.`;
   if (await confirmBox(msg, { title: `Undo run ${run.id}?`, ok: "Undo run", danger: true })) startJob("/api/consolidate/undo", { dest: con.report.dest, run_id: run.id });
 }
 
@@ -2303,7 +2459,8 @@ async function startJob(path, body) {
     JOB_STARTED_HERE = true;
     JOB_SEEN = true;
     pollJob();
-  } catch (e) { toast(e.message, true); }
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
 }
 const startScan = (folder, name) => startJob("/api/scan", { folder, name });
 
@@ -2337,9 +2494,15 @@ function jobLines(st) {
     return [r.renamed ? `${r.renamed === 1 ? "1 library copy" : `${r.renamed} library copies`} updated.` : "Nothing to update in the library.", `moved or renamed ${r.renamed} · failed ${r.failed}`,
       ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
   }
+  if (st.kind === "repeats") {
+    const n = r.groups ? r.groups.filter(g => !g.kept).length : 0;
+    return [st.running ? `Checking the library … ${st.processed} files read` : `Library checked: ${n ? `${plural(n, "book")} more than once` : "no repeated files"}.`];
+  }
+  if (st.kind === "aside") return [st.running ? `Setting files aside … ${c["set aside"] || 0}` : `${plural(r.removed || 0, "file")} set aside.`];
+  if (st.kind === "purge") return [st.running ? `Deleting … ${st.processed} files` : `${plural(r.deleted || 0, "file")} deleted for good.`];
   if (st.kind === "undo") {
     if (st.running) return [`Undoing … ${st.processed} files`];
-    return [`Run ${r.run_id} undone.`, `removed ${r.removed} copies · restored ${r.restored} names · left ${r.skipped}`,
+    return [`Run ${r.run_id} undone.`, `removed ${r.removed} copies · put back ${r.restored} files · left ${r.skipped}`,
       ...(r.notes || []).slice(0, 10).map(([p, n]) => `${p}: ${n}`)];
   }
   return [st.label || ""];
@@ -2382,7 +2545,7 @@ function renderJob(st) {
 }
 
 // The pill at the top shows a running job on every page; click it to go to its page.
-const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate" };
+const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate", repeats: "dupes", aside: "dupes", purge: "dupes" };
 let pillTimer = null;
 let JOB_SEEN = false;  // a job ran while this page was open (old results are not shown at load)
 function renderPill(st) {
@@ -2421,6 +2584,8 @@ async function pollJob() {
   renderJob(st);
   if (!st.running && st.kind === "consolidate" && con.run) await finishCopy(st);
   if (!st.running && st.kind === "update" && UPDATING.shas.length) finishUpdate(st);
+  if (!st.running && ["repeats", "aside", "purge"].includes(st.kind)) finishRepeats(st);
+  if (!st.running && ["scan", "consolidate", "undo", "update"].includes(st.kind)) forgetRepeats();
   if (st.running) polling = setTimeout(pollJob, 700);
   else if (st.result) {
     await loadSummary();

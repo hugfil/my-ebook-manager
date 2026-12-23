@@ -637,3 +637,25 @@ def test_edits_offer_to_update_the_library_copies(server, tmp_path):
     assert post("/api/categories/rename", {"old": "New", "new": "Newer"})["library_update"]["count"] == 2
     assert post("/api/categories/remove", {"path": "Newer"})["library_update"]["count"] == 2
     assert call(base, "/api/library/update", {"shas": u["shas"]})[0] == 403  # token required
+
+
+def test_repeated_files_in_the_library(server, tmp_path):
+    base, app, _ = server
+    _, st = call(base, "/api/repeats/find", {}, token=app.token)
+    assert st["result"]["dest"] == "" and not st["result"]["reachable"]
+    dest = tmp_path / "lib"
+    call(base, "/api/organize/plan", {"dest": str(dest)}, token=app.token)
+    call(base, "/api/consolidate", {"dest": str(dest)}, token=app.token)
+    _wait_job(base)
+    call(base, "/api/repeats/find", {}, token=app.token)
+    [group] = _wait_job(base)["result"]["groups"]
+    assert group["title"] == "Dune" and group["versions"] == 2
+    assert call(base, "/api/repeats/set-aside", {"groups": []}, token=app.token)[0] == 400
+    assert call(base, "/api/repeats/set-aside", {"groups": [{}]})[0] == 403  # token required
+    keep, gone = group["files"]
+    call(base, "/api/repeats/set-aside", {"groups": [{"keep": [keep], "remove": [gone]}]}, token=app.token)
+    assert _wait_job(base)["result"]["removed"] == 1
+    assert not (dest / gone["path"]).exists()
+    assert call(base, "/api/open", {"library_path": "../c.sqlite"}, token=app.token)[0] == 404
+    call(base, "/api/repeats/purge", {}, token=app.token)
+    assert _wait_job(base)["result"]["deleted"] == 1

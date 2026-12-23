@@ -65,6 +65,12 @@ def test_all_authors_fields():
     assert render("{title}", {"title": "R & D"}, folder=False, style=NameStyle(spaces="-")) == "R-&-D"
 
 
+def test_a_name_with_e_is_one_author_in_file_names():
+    v = book_fields(_row(authors="Rui Costa e Silva"), None)
+    assert v["author"] == v["all_authors"] == "Rui Costa e Silva"
+    assert v["author_sort"] == "Silva, Rui Costa e"
+
+
 def test_missing_metadata_defaults():
     v = book_fields(_row(title=None, authors=None, filename="some scan.pdf", ext=".pdf"), None)
     assert v["author"] == "Unknown Author" and v["title"] == "some scan"

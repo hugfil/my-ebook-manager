@@ -110,14 +110,22 @@ def find_duplicates(
     fuzzy_threshold: float = 88.0,
     volume: str | None = None,
     status: str | None = None,
+    include: set[str] | None = None,
 ) -> list[DuplicateGroup]:
+    """The groups in the catalog. ``include``: contents to compare even when every
+    file of theirs is missing (e.g. books whose only copy is in the library)."""
     sql = (
         "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
-        "WHERE f.missing = 0 ORDER BY f.id"
+        "WHERE f.missing = ? ORDER BY f.id"
     )
     by_sha: dict[str, list[sqlite3.Row]] = defaultdict(list)
-    for row in conn.execute(sql):
+    for row in conn.execute(sql, (0,)):
         by_sha[row["sha256"]].append(row)
+    if include:
+        gone = include - by_sha.keys()
+        for row in conn.execute(sql, (1,)):
+            if row["sha256"] in gone:
+                by_sha[row["sha256"]].append(row)
     chosen = load_decisions(conn)
     contents = {sha: Content(sha, rows, chosen.get(sha)) for sha, rows in by_sha.items()}
     ignored = not_duplicate_pairs(conn)

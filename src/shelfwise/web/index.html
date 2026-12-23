@@ -76,7 +76,7 @@
         <div class="home-kpis" id="home-kpis"></div>
         <h2 class="steps-head">Get your collection in order <span class="sub">four steps, in any order, any time</span></h2>
         <div class="steps" id="home-steps"></div>
-        <p class="hint home-note">Shelfwise runs only on this computer. Your ebook files are only read: it never moves, renames or deletes them.</p>
+        <p class="hint home-note">Shelfwise runs only on this computer. Your original files are only read: it never moves, renames or deletes them. In its own library folder it removes a file only when you choose it.</p>
       </section>
 
       <!-- Library -->
@@ -153,6 +153,7 @@
             <button data-status="pending" class="on">To decide</button>
             <button data-status="decided">Decided</button>
             <button data-status="identical">Identical copies</button>
+            <button data-status="library" title="Books that are in the library folder more than once">Repeated in library</button>
           </div>
           <select id="dupe-volume" aria-label="Drive"><option value="">All drives</option></select>
           <details class="more kinds">
@@ -166,12 +167,19 @@
           </details>
           <button type="button" class="secondary push" id="dupe-accept-all" hidden></button>
         </div>
+        <div class="toolbar" id="repeats-bar" hidden>
+          <span class="sub" id="repeats-where"></span>
+          <button type="button" class="secondary" id="repeats-again">Check again</button>
+          <label class="toggle" id="repeats-kept-wrap" title="Books you chose to leave as they are" hidden><input type="checkbox" id="repeats-kept">Kept as they are <span class="sub" id="repeats-kept-n"></span></label>
+          <button type="button" class="secondary push" id="repeats-same" hidden></button>
+        </div>
         <div id="dupe-list"></div>
         <details class="help">
           <summary>How this works</summary>
           <p>A book is listed here when the catalog has it in more than one <b>version</b>: different files with the same ISBN, the same title and author, or a very similar title. Choose the version that goes to your library: the others are marked to <b>discard</b>, so Copy to library leaves them out. Nothing is moved or deleted here.</p>
           <p>The <b>Suggested</b> version is only a proposal (EPUB before MOBI before PDF, then an ISBN, details read from inside the file and more copies). Use <b>Keep all</b> when you want every version, e.g. the EPUB and the PDF of the same book side by side, and <b>These are different books</b> when the match is wrong.</p>
           <p>Byte-identical copies (same SHA-256) need no choice: one copy goes to the library. They are listed under “Identical copies”.</p>
+          <p><b>Repeated in library</b> looks inside the library folder itself, for books that are there more than once. Tick the files to keep: the others are set aside in the library, not deleted, and can be put back.</p>
           <p>Keys: <kbd>1</kbd>–<kbd>9</kbd> keep that version · <kbd>A</kbd> keep all · <kbd>→</kbd> or <kbd>S</kbd> skip · <kbd>←</kbd> previous.</p>
         </details>
       </section>
@@ -583,7 +591,7 @@
               <p>Click a book in the Library to open its panel. <kbd>Esc</kbd> closes it.</p>
               <dl>
                 <div><dt>Open, Show in folder</dt><dd>Opens the file in your usual reading program, or shows it in its folder. Its drive must be connected.</dd></div>
-                <div><dt>Edit title &amp; author</dt><dd>Corrects a wrong title or author. Write several authors as <b>Author 1 &amp; Author 2</b> (a ; between them also works). <b>Use file name</b> fills them in from the file's name, and <b>Undo my changes</b> goes back to what the file says. The file itself is not changed.</dd></div>
+                <div><dt>Edit title &amp; author</dt><dd>Corrects a wrong title or author. Write several authors as <b>Author 1 &amp; Author 2</b> (a ; between them also works). An “e” does not separate them: Rui Costa e Silva is one person. <b>Use file name</b> fills them in from the file's name, and <b>Undo my changes</b> goes back to what the file says. The file itself is not changed.</dd></div>
                 <div><dt>Category</dt><dd>Open the field to see all categories, type to filter them, or type a new one. Use / for a sub-category, as in Development/Java. <b>Use automatic</b> goes back to the suggestion.</dd></div>
                 <div><dt>Changes apply to the whole book</dt><dd>A title, author or category you set here applies to every version of the book, and stays after new scans.</dd></div>
                 <div><dt>Update library copy</dt><dd>Appears when the book is already in the library folder and your change gives it another name or folder. It moves or renames the file that is there, and never makes a second copy. The library's drive must be connected. You can undo it in Copy to library, <b>History</b>.</dd></div>
@@ -625,6 +633,10 @@
                 <div><dt>Accept all suggestions</dt><dd>Decides every book that has a suggestion. Books without a clear favourite stay to be decided.</dd></div>
                 <div><dt>These are different books</dt><dd>For books that only look alike. They are not matched again.</dd></div>
                 <div><dt>To decide, Decided, Identical copies</dt><dd><b>Decided</b> shows your choices, and <b>Change decision</b> takes one back. <b>Identical copies</b> need nothing from you: one of them goes to the library.</dd></div>
+                <div><dt>Repeated in library</dt><dd>Checks the library folder itself for books that are there more than once: identical files under two names or folders, or several versions of a book. Tick <b>Keep</b> on the files you want, then <b>Set the others aside</b>. A version set aside is also marked to discard, so the next copy does not bring it back.</dd></div>
+                <div><dt>Files set aside</dt><dd>They are moved to <code>.shelfwise\removed</code> in the library folder. To put them back, undo their run in Copy to library, <b>History</b>. To free the space, use <b>Delete for good…</b>, which cannot be undone.</dd></div>
+                <div><dt>Keep all, in Repeated in library</dt><dd>Leaves every file of that book where it is and stops listing it. <b>Kept as they are</b> shows these books, and <b>Decide again</b> brings one back.</dd></div>
+                <div><dt>Identical files at once</dt><dd><b>Use the suggestion for all identical files…</b> keeps one file of each book that is there as identical copies, usually the one Shelfwise put there itself, and sets the others aside.</dd></div>
                 <div><dt>Match kinds</dt><dd>Why two files are taken for the same book: identical files, same ISBN, same title and author, or a similar title. Turn a kind off to hide its matches.</dd></div>
                 <div><dt>Several formats in the same folder</dt><dd>A note tells you when a book has several formats side by side in one folder. That is often on purpose, and <b>Keep all</b> keeps them.</dd></div>
               </dl>
@@ -656,7 +668,7 @@
                 <div><dt>4. Preview and copy</dt><dd>What will happen to each book, before anything is written. Each copy is compared with its original (by SHA-256) before it gets its final name. An existing file is never overwritten.</dd></div>
                 <div><dt>Stopping and going on</dt><dd>You can stop a copy at any time. Start it again and the books already copied are skipped.</dd></div>
                 <div><dt>Books already in the library</dt><dd>They are never copied twice. If you changed a book's title, author or category, or chose other names and folders, the preview shows <b>Update</b>: its file is moved or renamed. To correct a few books you do not need this page: use <b>Update library copy</b> in the book's details.</dd></div>
-                <div><dt>History</dt><dd>The past copies and library updates, each of which can be undone, newest first. <b>Undo</b> removes the copies that run made, if they have not changed, and puts books it moved or renamed back as they were.</dd></div>
+                <div><dt>History</dt><dd>The past copies, library updates and repeated files set aside, each of which can be undone, newest first. <b>Undo</b> removes the copies that run made, if they have not changed, and puts books it moved, renamed or set aside back as they were.</dd></div>
                 <div><dt>Could be deleted elsewhere</dt><dd>In History: files on your other drives that now have a verified copy in the library, or whose kept version is there. Shelfwise does not delete them; download the list and decide yourself.</dd></div>
               </dl>
             </article>
@@ -747,8 +759,9 @@
                 <div><dt>Original missing</dt><dd>The last scan did not find the file where it was. A copy of the book may still be in the library folder.</dd></div>
                 <div><dt>Preset</dt><dd>A way of naming files and folders, saved under a name.</dd></div>
                 <div><dt>Rule</dt><dd>A keyword that suggests a category.</dd></div>
-                <div><dt>Run</dt><dd>One copy to the library, or one update of it, from start to end. History lists the runs.</dd></div>
+                <div><dt>Run</dt><dd>One copy to the library, one update of it, or one choice of repeated files, from start to end. History lists the runs.</dd></div>
                 <div><dt>Scan</dt><dd>Reading a folder to add its books to the catalog, or to update them.</dd></div>
+                <div><dt>Set aside</dt><dd>Moved out of the way inside the library folder, not deleted. See Repeated in library.</dd></div>
                 <div><dt>SHA-256</dt><dd>A fingerprint of a file's content. Two files with the same one are identical.</dd></div>
                 <div><dt>Suggested</dt><dd>What Shelfwise proposes, a version or a category, until you decide.</dd></div>
                 <div><dt>Template</dt><dd>The pattern behind the names, such as <code>{author} - {title}</code>. Each field in braces is replaced by the book's own details, and a part in square brackets is left out when it is empty.</dd></div>

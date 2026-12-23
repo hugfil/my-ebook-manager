@@ -754,16 +754,17 @@ def cmd_consolidate(args, conn) -> int:
             if not runs:
                 print("No runs for this library.")
             for r in runs:
-                state = f"undone {r['undone_at']}" if r["undone_at"] else ("unfinished" if not r["finished_at"] else "")
+                state = f"undone {r['undone_at']}" if r["undone_at"] else "deleted for good" if r["purged"] else ("unfinished" if not r["finished_at"] else "")
                 print(f"  run {r['id']}  {r['started_at']}  copied {r['copied']}, renamed {r['renamed']}, "
-                      f"failed {r['failed']}  {state}\n      folder {r['folder_template']!r} name {r['name_template']!r}")
+                      + (f"set aside {r['set_aside']}, " if r["set_aside"] else "")
+                      + f"failed {r['failed']}  {state}\n      folder {r['folder_template']!r} name {r['name_template']!r}")
             return 0
         if args.action == "undo":
-            if not args.yes and input("Remove the copies made by this run from the library (and undo its renames)? [y/N] ").strip().lower() not in ("y", "yes"):
+            if not args.yes and input("Remove the copies made by this run from the library (and undo its renames and what it set aside)? [y/N] ").strip().lower() not in ("y", "yes"):
                 print("Cancelled.")
                 return 1
             res = org.undo_run(conn, args.dest, args.run)
-            print(f"Undid run {res['run_id']}: removed {res['removed']} copies, restored {res['restored']} names, "
+            print(f"Undid run {res['run_id']}: removed {res['removed']} copies, put back {res['restored']} files, "
                   f"skipped {res['skipped']}")
             for path, note in res["notes"][:20]:
                 print(f"  {path}: {note}")

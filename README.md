@@ -122,7 +122,9 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   different books** separates books that only look alike. Byte-identical copies
   need no decision (one copy goes to the library) and are listed apart under
   *Identical copies*. Decisions are stored in the catalog and can be changed
-  under *Decided*. Nothing is moved or deleted.
+  under *Decided*. Nothing is moved or deleted there. **Repeated in library**
+  looks inside the library folder for books that are there more than once, and
+  sets aside the files you do not keep (see [Consolidate](#rename-and-consolidate)).
 - **Categories**: the books **to review** first (accept, reject or set another
   category), the category tree beside them, and one **Find categories** button
   (turn on **Also ask online** to look the books up online right after). In the
@@ -396,6 +398,14 @@ deleted**.
 6. **Undo.** Every copy, move and rename is logged. Undoing a run (newest first)
    removes the copies it made, only if they are unchanged, and gives renamed
    books their previous names. Only files inside the library are touched.
+7. **Repeated files.** *Duplicates → Repeated in library* finds books that are in
+   the library folder more than once: identical files under two names or
+   folders (also files Shelfwise did not put there), or several versions of a
+   book. You tick the files to keep, for each book. The others are *set aside*:
+   moved to `.shelfwise/removed` in the library, as a run that undo puts back.
+   Every file of the book is read again first, so nothing is set aside because of
+   a copy that is damaged or gone. **Delete for good…** empties that folder,
+   and is the only thing in the app that deletes them.
 
 ```bash
 shelfwise template                                   # current templates with examples

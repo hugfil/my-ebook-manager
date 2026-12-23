@@ -1,5 +1,6 @@
 from shelfwise.normalize import (
-    book_key, find_isbns, normalize_author, normalize_isbn, normalize_title, parse_filename,
+    author_surname, book_key, find_isbns, normalize_author, normalize_isbn, normalize_title, parse_filename,
+    split_authors,
 )
 
 
@@ -46,3 +47,13 @@ def test_parse_filename():
         "year": 1995, "authors": "Jose Saramago", "title": "Ensaio sobre a Cegueira",
     }
     assert parse_filename("some_book_title") == {"title": "some book title"}
+
+
+def test_portuguese_e_is_part_of_a_name():
+    assert split_authors("Rui Costa e Silva") == ["Rui Costa e Silva"]
+    assert split_authors("Rui Costa e Silva & Ana Reis") == ["Rui Costa e Silva", "Ana Reis"]
+    assert author_surname("Rui Costa e Silva") == "silva"
+    # for matching only, two full names joined by "e" are two people
+    assert split_authors("Ana Silva e Rui Costa") == ["Ana Silva e Rui Costa"]
+    assert book_key("Livro", "Ana Silva e Rui Costa") == book_key("Livro", "Ana Silva & Rui Costa")
+    assert book_key("Livro", "Rui Costa e Silva") == book_key("Livro", "Costa e Silva, Rui") == "livro|silva"

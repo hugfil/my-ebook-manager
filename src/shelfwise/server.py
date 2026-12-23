@@ -29,6 +29,7 @@ from . import __version__, bookinfo, covers, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
+from . import repeats
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import ScanError, scan
@@ -37,7 +38,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 16
+API_LEVEL = 17
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -812,6 +813,35 @@ class App:
                                   lambda conn, progress: org.undo_run(conn, dest, run_id, progress=progress))
         raise ApiError(404, "not found")
 
+    def _repeats_post(self, path: str, body: dict):
+        """Repeated files in the library folder copied to last."""
+        with self.connect() as conn:
+            dest = org.remembered_dest(conn)
+        if path == "/api/repeats/find":
+            self.job.start("repeats", "check for repeated files in the library",
+                           lambda conn, progress: repeats.find_repeats(conn, dest, progress=progress))
+        elif path == "/api/repeats/set-aside":
+            choices = body.get("groups")
+            if not isinstance(choices, list) or not choices:
+                raise ApiError(400, "choose the files to keep")
+            self.job.start("aside", "setting repeated files aside",
+                           lambda conn, progress: repeats.set_aside(conn, dest, choices, progress=progress))
+        elif path == "/api/repeats/purge":
+            self.job.start("purge", "deleting the files set aside",
+                           lambda conn, progress: repeats.purge(conn, dest, progress=progress))
+        elif path == "/api/repeats/keep-all":
+            with self.connect() as conn:
+                try:
+                    repeats.keep_all(conn, dest, str(body.get("key") or ""), [str(s) for s in body.get("shas", [])],
+                                     again=bool(body.get("again")))
+                except org.OrganizeError as exc:
+                    raise ApiError(400, str(exc))
+            return {"ok": True}
+        else:
+            raise ApiError(404, "not found")
+        self.job.done.wait(3)  # usually done at once: the page then needs no second look
+        return self.job.status()
+
     def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
         if path == "/api/category/set":
             shas = _book_shas(conn, body)
@@ -867,6 +897,14 @@ class App:
             name = (body.get("name") or "").strip() or None
             return self.job.start("scan", f"scan of {folder}", _scan_job(folder, name))
         if path == "/api/open":
+            if body.get("library_path"):
+                with self.connect() as conn:
+                    try:
+                        target = repeats.library_file(org.remembered_dest(conn), str(body["library_path"]))
+                    except org.OrganizeError as exc:
+                        raise ApiError(404, str(exc))
+                open_path(str(target), reveal=bool(body.get("reveal")))
+                return {"ok": True}
             with self.connect() as conn:
                 d = file_detail(conn, _int(body.get("id")))
             if not d["full_path"]:
@@ -896,6 +934,8 @@ class App:
                            lambda conn, progress: org.update_library(conn, shas, progress=progress))
             self.job.done.wait(3)  # a few renames are done at once: the page then needs no second look
             return self.job.status()
+        if path.startswith("/api/repeats/"):
+            return self._repeats_post(path, body)
         if path.startswith(("/api/organize/", "/api/consolidate")):
             return self._organize_post(path, body)
         if path in ("/api/volumes/rename", "/api/volumes/remove"):
