@@ -19,6 +19,8 @@ folder (e.g. on an external disk), named and organized by templates.
 * **An update** gives books already in the library the name and folder that
   follow from an edit (title, authors, category), without a new run over the
   whole collection. It only moves files inside the library, never copies.
+* **Repeated files** inside the library can be set aside, one choice at a time
+  (see :mod:`shelfwise.repeats`); that is a run too, and undo puts them back.
 * **The report** lists the files elsewhere that are now safe to delete because
   the library holds a verified copy (or the version you kept). Nothing outside
   the library is ever moved, renamed or deleted.
@@ -1137,6 +1139,28 @@ class CatalogSync:
             n += 1
         return n
 
+    def set_aside(self, path: Path, sha: str) -> None:
+        """A repeated file left the library. Its row goes, unless it is the last one
+        of this content: that one is kept as missing, with the book's details."""
+        for vid, rel, _ in self._where(path):
+            other = self.conn.execute("SELECT 1 FROM files WHERE sha256 = ? AND missing = 0 "
+                                      "AND NOT (volume_id = ? AND rel_path = ?)", (sha, vid, rel)).fetchone()
+            self.conn.execute("DELETE FROM files WHERE volume_id = ? AND rel_path = ?" if other else
+                              "UPDATE files SET missing = 1 WHERE volume_id = ? AND rel_path = ?", (vid, rel))
+
+    def put_back(self, path: Path, sha: str) -> None:
+        n = 0
+        for vid, rel, _ in self._where(path):
+            n += self.conn.execute("UPDATE files SET missing = 0 WHERE volume_id = ? AND rel_path = ? AND sha256 = ?",
+                                   (vid, rel, sha)).rowcount
+        if not n:
+            self.copied(path, sha)
+
+    def forget(self, path: Path) -> None:
+        """Drop the missing record of a file that was deleted for good."""
+        for vid, rel, _ in self._where(path):
+            self.conn.execute("DELETE FROM files WHERE volume_id = ? AND rel_path = ? AND missing = 1", (vid, rel))
+
     def removed(self, path: Path) -> int:
         n = 0
         for vid, rel, _ in self._where(path):
@@ -1523,13 +1547,20 @@ def update_library(conn: sqlite3.Connection, shas: Iterable[str],
 
 # ------------------------------------------------------------------ history and undo
 
+# Runs whose set-aside files were all deleted for good: nothing is left to undo.
+_PURGED_RUN = ("(EXISTS (SELECT 1 FROM library_removed x WHERE x.run_id = organize_runs.id) AND NOT EXISTS "
+               "(SELECT 1 FROM library_removed x WHERE x.run_id = organize_runs.id AND x.purged_at IS NULL))")
+
 
 def history(conn: sqlite3.Connection, dest: str | os.PathLike) -> list[dict]:
     lib = library_id(Path(dest).expanduser())
     if not lib:
         return []
     out = []
-    for r in conn.execute("SELECT * FROM organize_runs WHERE library = ? ORDER BY id DESC", (lib,)):
+    for r in conn.execute(
+        f"SELECT *, {_PURGED_RUN} AS purged, (SELECT COUNT(*) FROM library_removed x "
+        "WHERE x.run_id = organize_runs.id) AS set_aside "
+        "FROM organize_runs WHERE library = ? ORDER BY id DESC", (lib,)):
         d = dict(r)
         try:
             d["style"] = NameStyle.from_dict(json.loads(d["name_style"])).describe() if d.get("name_style") else "as written"
@@ -1546,7 +1577,8 @@ def undo_run(
     progress: Callable[[str, str], None] | None = None,
 ) -> dict:
     """Undo a run (the latest one by default): delete the copies it made, after
-    checking they are still the same file, and put renamed books back.
+    checking they are still the same file, and put renamed books and repeated
+    files that were set aside back.
 
     Only files inside the library are touched."""
     progress = progress or (lambda e, i: None)
@@ -1556,8 +1588,8 @@ def undo_run(
         raise OrganizeError(f"{dest} is not a library made by Shelfwise")
     if run_id is None:
         row = conn.execute(
-            "SELECT id FROM organize_runs WHERE library = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1",
-            (lib,)).fetchone()
+            f"SELECT id FROM organize_runs WHERE library = ? AND undone_at IS NULL AND NOT {_PURGED_RUN} "
+            "ORDER BY id DESC LIMIT 1", (lib,)).fetchone()
         if not row:
             raise OrganizeError("nothing to undo")
         run_id = row["id"]
@@ -1567,7 +1599,7 @@ def undo_run(
     if run["undone_at"]:
         raise OrganizeError(f"run {run_id} was already undone")
     later = conn.execute(
-        "SELECT COUNT(*) FROM organize_runs WHERE library = ? AND id > ? AND undone_at IS NULL",
+        f"SELECT COUNT(*) FROM organize_runs WHERE library = ? AND id > ? AND undone_at IS NULL AND NOT {_PURGED_RUN}",
         (lib, run_id)).fetchone()[0]
     if later:
         raise OrganizeError("undo the later runs first (newest first)")
@@ -1615,6 +1647,9 @@ def undo_run(
                          (e["src"], lib, e["sha256"]))
             counts["restored"] += 1
             progress("restored", e["src"])
+    from .repeats import put_back
+
+    put_back(conn, dest, lib, run_id, sync, counts, notes, progress)
     conn.execute("UPDATE organize_runs SET undone_at = ? WHERE id = ?", (db.now_iso(), run_id))
     conn.commit()
     return {"run_id": run_id, **counts, "notes": notes[:100]}

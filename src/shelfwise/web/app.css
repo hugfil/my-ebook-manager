@@ -503,6 +503,20 @@ details.more .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index
 .compare.compact > header h3 { font-size: 15px; }
 .dupes-done { text-align: center; padding: 48px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--muted); }
 .dupes-done b { display: block; color: var(--text); font-size: 17px; margin-bottom: 6px; }
+/* Repeated in library: the files of a book one below another */
+.repeat .cover { width: 48px; height: 70px; font-size: 22px; }
+.repeat table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.repeat td { padding: 9px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.repeat td:first-child { padding-left: 18px; }
+.repeat td:nth-child(-n+2):has(.file) { width: 100%; white-space: normal; overflow-wrap: anywhere; min-width: 260px; }
+.repeat .file { font-weight: 500; }
+.repeat .num { text-align: right; }
+.repeat .pill { margin-left: 6px; }
+.repeat .acts button + button { margin-left: 12px; }
+.repeat tr.kept { background: color-mix(in srgb, var(--keep-soft) 60%, transparent); }
+.aside-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; padding: 10px 18px; border-radius: var(--radius); background: var(--info-soft); overflow-wrap: anywhere; }
+.aside-note .row { margin: 0; }
+.dupes-done .row.center { justify-content: center; }
 .identical-note { color: var(--muted); margin: 0 0 12px; }
 
 /* question dialog */
@@ -556,6 +570,22 @@ details.more.right .menu { left: auto; right: 0; }
 details.more.up .menu { top: auto; bottom: calc(100% + 6px); }
 .lib-main { min-width: 0; padding-bottom: 70px; }
 @media (max-width: 1000px) { .lib-layout { grid-template-columns: 1fr; } .facets { position: static; max-height: 220px; } .actionbar { left: 50%; max-width: 95vw; } }
+/* The list fills the window: only the table and the categories scroll, not the page, so
+   nothing is left empty under it. Covers, and small windows, scroll as a page. */
+@media (min-width: 1001px) and (min-height: 600px) {
+  .shell:has(#view-library:not([hidden]) #lib-list:not([hidden])) {
+    height: 100vh;
+    main { min-height: 0; display: flex; flex-direction: column; padding-bottom: 14px; }
+    #view-library { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .lib-layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    .facets { position: static; max-height: 100%; }
+    .lib-main { height: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+    .lib-main > * { flex: none; }
+    .lib-main .table-wrap { flex: 0 1 auto; min-height: 0; max-height: none; overflow: auto; }
+    .pager { padding-bottom: 0; }
+    #view-library:has(#bulk:not([hidden])) .lib-main { padding-bottom: 68px; }  /* room for the selection bar */
+  }
+}
 
 /* details panel */
 .drawer-who { margin: -6px 0 10px; }

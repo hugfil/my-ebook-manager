@@ -172,6 +172,21 @@ CREATE TABLE IF NOT EXISTS organize_log (
     dst           TEXT NOT NULL,             -- path in the library
     done_at       TEXT NOT NULL
 );
+-- Repeated files of a library that the user set aside (repeats.py): moved to its
+-- .shelfwise/removed folder in a run, so they can be put back.
+CREATE TABLE IF NOT EXISTS library_removed (
+    id            INTEGER PRIMARY KEY,
+    run_id        INTEGER NOT NULL REFERENCES organize_runs(id) ON DELETE CASCADE,
+    sha256        TEXT NOT NULL,
+    size          INTEGER NOT NULL,
+    src           TEXT NOT NULL,             -- where it was in the library
+    dst           TEXT NOT NULL,             -- where it is now, in .shelfwise/removed
+    copied_at     TEXT,                      -- from library_copies when that pointed to it, else NULL
+    discarded     INTEGER NOT NULL DEFAULT 0, -- 1: a version marked 'discard' by this choice...
+    old_decision  TEXT,                      -- ...which had this decision before
+    restored_at   TEXT,
+    purged_at     TEXT                       -- deleted for good
+);
 """
 
 

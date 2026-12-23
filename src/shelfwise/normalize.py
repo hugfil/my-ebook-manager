@@ -101,10 +101,29 @@ def join_authors(authors: str | list[str] | None) -> str | None:
 
 
 def split_authors(authors: str | None) -> list[str]:
+    """The people in an authors field.
+
+    The Portuguese "e" does not separate them: it is part of names such as "Rui
+    Costa e Silva". Two people joined by it are written with "&" instead.
+    """
     if not authors:
         return []
-    parts = re.split(r"\s*(?:;|&|\band\b|\be\b|\|)\s*", authors)
+    parts = re.split(r"\s*(?:;|&|\band\b|\|)\s*", authors)
     return [p.strip() for p in parts if p and p.strip()]
+
+
+def _people(authors: str | None) -> list[str]:
+    """:func:`split_authors` for comparing books only, where a wrong guess costs little.
+
+    "Ana Silva e Rui Costa" (a full name on both sides) is taken as two people, so
+    it still matches a file that says "Ana Silva & Rui Costa".
+    """
+    out: list[str] = []
+    for name in split_authors(authors):
+        sides = re.split(r"\s+e\s+", name)
+        full = len(sides) > 1 and "," not in name and all(len(s.split()) > 1 for s in sides)
+        out += sides if full else [name]
+    return out
 
 
 def normalize_author(author: str | None) -> str:
@@ -121,7 +140,7 @@ def normalize_author(author: str | None) -> str:
 
 def author_surname(authors: str | None) -> str:
     """Surname of the first author, used to block fuzzy comparisons."""
-    names = split_authors(authors)
+    names = _people(authors)
     if not names:
         return ""
     words = normalize_author(names[0]).split()
@@ -135,7 +154,7 @@ def book_key(title: str | None, authors: str | None) -> str | None:
         return None
     surnames = sorted(
         words[-1]
-        for words in (normalize_author(a).split() for a in split_authors(authors))
+        for words in (normalize_author(a).split() for a in _people(authors))
         if words
     )
     return t + "|" + ",".join(surnames)
