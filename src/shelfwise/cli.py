@@ -392,7 +392,7 @@ def cmd_google_key(args, conn) -> int:
 
     if args.clear:
         set_google_api_key(conn, "")
-        print("Google API key removed; online lookup uses Open Library only.")
+        print("Google API key removed; online lookup no longer asks Google Books.")
     elif args.key:
         try:
             set_google_api_key(conn, args.key)
@@ -408,7 +408,7 @@ def cmd_google_key(args, conn) -> int:
 
 
 def cmd_lookup(args, conn) -> int:
-    from .online import candidates, google_api_key, run_lookup
+    from .online import NAMES, Sources, candidates, google_api_key, run_lookup
 
     scope = "all" if args.all else "uncategorized"
     again = "all" if args.refresh else "not_found" if args.retry_not_found else "none"
@@ -419,7 +419,7 @@ def cmd_lookup(args, conn) -> int:
     if not todo:
         print("Nothing to look up.")
         return 0
-    where = "Open Library and Google Books" if google_api_key(conn) else "Open Library"
+    where = ", ".join(NAMES[s] for s in Sources(google_api_key(conn)).names())
     print(f"Looking up {len(todo)} book(s) on {where}.")
     print("Only the ISBN, or the title and author, is sent. Ctrl+C stops (results so far are kept).")
 
@@ -436,6 +436,8 @@ def cmd_lookup(args, conn) -> int:
           f"{c['filled']} empty field(s) filled.")
     for reason in c.get("skipped", []):
         print(f"Skipped for the rest of the run: {reason}", file=sys.stderr)
+    if c.get("later"):
+        print(c["later"], file=sys.stderr)
     if c.get("stopped"):
         print(c["stopped"], file=sys.stderr)
         return 1
@@ -948,7 +950,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--clear", action="store_true", help="remove the saved key")
     s.set_defaults(func=cmd_google_key)
 
-    s = sub.add_parser("lookup", help="look books up online (Open Library; Google Books with an API key) to categorize them and fill missing data")
+    s = sub.add_parser("lookup", help="look books up online (Open Library, PORBASE, BnF; Google Books with an API key) to categorize them and fill missing data")
     s.add_argument("--all", action="store_true", help="every book not looked up yet (default: only uncategorized or weakly categorized)")
     s.add_argument("--retry-not-found", action="store_true", help="also ask again for books not found last time")
     s.add_argument("--refresh", action="store_true", help="look up again every book, even those already found")

@@ -1,7 +1,9 @@
 import json
 import sqlite3
+import threading
 import time
 import zipfile
+from datetime import datetime, timedelta
 
 import pytest
 from builders import make_epub
@@ -13,6 +15,12 @@ from shelfwise.lists import ListStore, lists_file
 from shelfwise.scanner import scan
 
 SHA = "ab" * 32
+
+
+@pytest.fixture(autouse=True)
+def no_real_drives(monkeypatch):
+    """The computer that runs the tests may have a drive with real backups."""
+    monkeypatch.setattr(backup, "drive_roots", lambda *args, **kwargs: [])
 
 
 @pytest.fixture
@@ -198,3 +206,102 @@ def test_command_line(here, tmp_path, capsys):
     assert main(["--db", other, "restore", b["file"], "--yes"]) == 0
     assert "Restored: 1 files" in capsys.readouterr().out
     assert main(["--db", other, "restore", str(dbp), "--yes"]) == 1
+
+
+# ------------------------------------------------------------------ by itself
+
+
+def set_last(conn, days):
+    then = datetime.fromisoformat(db.now_iso()) - timedelta(days=days)
+    db.set_setting(conn, backup.LAST, then.isoformat())
+
+
+def test_when_an_automatic_backup_is_due(here, tmp_path):
+    conn, dbp = here
+    usb = tmp_path / "usb"
+    first = backup.status(conn)
+    assert first["every"] == "week" and first["due"] and not first["ready"] and first["folder"] == ""
+    backup.save(conn, dbp, str(usb), with_covers=False)
+    assert not backup.status(conn)["due"]
+    [mine] = usb.iterdir()
+    mine.unlink()
+    set_last(conn, 6)
+    assert not backup.status(conn)["due"]
+    backup.set_every(conn, "day")
+    assert backup.status(conn)["ready"]
+    usb.rename(tmp_path / "unplugged")
+    away = backup.status(conn)
+    assert away["due"] and not away["ready"]
+    backup.set_every(conn, "off")
+    assert not backup.status(conn)["due"]
+    with pytest.raises(backup.BackupError):
+        backup.set_every(conn, "sometimes")
+
+
+def test_a_backup_made_before_dates_were_remembered_counts(here, tmp_path):
+    conn, dbp = here
+    backup.make(conn, dbp, tmp_path / "usb")  # as v0.20.0 and the command do
+    db.set_setting(conn, backup.SETTING, str(tmp_path / "usb"))
+    st = backup.status(conn)
+    assert st["last"] and not st["due"]
+
+
+def test_old_automatic_backups_go_but_never_the_others(here, tmp_path, monkeypatch):
+    conn, dbp = here
+    usb = tmp_path / "usb"
+    monkeypatch.setattr(backup, "KEEP", 2)
+    own = backup.save(conn, dbp, str(usb), with_covers=False)["file"]
+    monkeypatch.setattr(backup.socket, "gethostname", lambda: "other-pc")
+    other = backup.make(conn, dbp, usb, auto=True)["file"]
+    monkeypatch.setattr(backup.socket, "gethostname", lambda: "this-pc")
+    days = iter(range(10, 20))
+    monkeypatch.setattr(backup.db, "now_iso", lambda: f"2027-01-{next(days)}T10:00:00+00:00")
+    made = [backup.save_auto(conn, dbp)["file"] for _ in range(4)]
+    assert {str(p) for p in usb.iterdir()} == {own, other, *made[2:]}
+    assert not any(n.startswith("covers/") for n in zipfile.ZipFile(made[3]).namelist())  # the user's choice
+
+
+def test_the_app_makes_it_and_gives_way(server, tmp_path, monkeypatch):  # noqa: F811
+    base, app, dbp = server
+    tok = app.token
+    usb = tmp_path / "usb"
+    assert app.auto.look() is False  # no folder chosen: nothing is written anywhere
+    st, auto = call(base, "/api/backup/auto", {"every": "day", "folder": str(usb)}, token=tok)
+    assert st == 200 and auto["ready"]
+
+    slow = threading.Event()
+    real = backup.make
+
+    def make(conn, db_path, folder, with_covers=True, progress=None, auto=False):
+        while slow.is_set():
+            progress("saved", "x")
+            time.sleep(0.01)
+        return real(conn, db_path, folder, with_covers, progress, auto)
+    monkeypatch.setattr(backup, "make", make)
+    slow.set()
+    assert app.auto.look() is True
+    st, _ = call(base, "/api/scan", {"folder": str(tmp_path / "a"), "name": "A"}, token=tok)
+    assert st == 200 and app.job.done.wait(10)
+    assert app.job.status()["kind"] == "scan" and app.job.status()["result"]
+
+    assert app.auto.look() is True  # it was only put off
+    call(base, "/api/job/stop", {}, token=tok)
+    assert app.auto.look() is False  # stopped by the user: not again today
+    slow.clear()
+    app.auto.retry()
+    assert app.auto.look() is True and app.job.done.wait(10)
+    [b] = call(base, "/api/backup")[1]["backups"]
+    assert b["auto"] and app.auto.look() is False
+
+
+def test_a_failed_automatic_backup_is_said_and_not_repeated_at_once(server, tmp_path, monkeypatch):  # noqa: F811
+    base, app, dbp = server
+    call(base, "/api/backup/auto", {"every": "week", "folder": str(tmp_path / "usb")}, token=app.token)
+
+    def full(*args, **kwargs):
+        raise backup.BackupError("no space left")
+    monkeypatch.setattr(backup, "make", full)
+    assert app.auto.look() is True and app.job.done.wait(10)
+    assert app.auto.look() is False
+    auto = call(base, "/api/backup/auto")[1]
+    assert auto["due"] and "no space" in auto["error"]

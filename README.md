@@ -268,7 +268,8 @@ share their category. Suggestions come from, in this order:
 1. **Subjects inside the file**: EPUB `dc:subject`, PDF keywords/subject,
    MOBI/AZW3 subject, FB2 genre.
 2. **Online lookup** (optional, only when you run it): subjects from Open
-   Library, and Google Books if you add an API key.
+   Library, the national libraries of Portugal (PORBASE) and France (BnF), and
+   Google Books if you add an API key.
 3. **Folder names**, e.g. `Programacao/Java` (generic names like `ebooks` or
    `Downloads` are ignored).
 4. **Keywords in the title** or publisher.
@@ -326,13 +327,31 @@ shelfwise lookup --ids 12 57               # only these files (always asked agai
 ```
 
 Only the **ISBN**, or the **title and first author** when there is no ISBN,
-is sent to Open Library and, if you set up a key, Google Books. File names,
+is sent. The services are asked one after the other, until one knows the subject:
+
+| Service | Finds by | Good for |
+| --- | --- | --- |
+| Open Library | ISBN, title and author | books in English |
+| PORBASE (National Library of Portugal) | ISBN | editions published in Portugal; asked first for a Portuguese ISBN, last for others |
+| BnF (National Library of France) | ISBN, title and author | literature by its original title, also in Portuguese; many technical books |
+| Google Books, with your key | ISBN, title and author | everything else |
+
+The libraries classify by number (UDC, Dewey); Shelfwise turns the number into
+words for the keyword rules. A title found in BnF gives only the topic, because
+the rest is about another edition. A service that fails three times in a row while
+others answer is left alone for three minutes. The books it might have known are
+not marked as not found, so the next lookup asks about them again. The same goes
+for Google Books after its limit of requests for the day (HTTP 429).
+Before asking, the name of a site at the start of a title is left out, an ISBN
+in the title is used, and "Title by Author" or an exchanged title and author are
+understood. Your titles in the catalog do not change. File names,
 folders and files never leave your computer. Answers are cached in the catalog,
 so by default each book is looked up once; books whose lookup
 failed are tried again next time. To ask again (e.g. after adding a Google
 key), choose "ask again if not found" or "ask again for all" under
 Categories → Options in the UI, or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
-that are empty locally (publisher, year, pages, language); data read from the
+that are empty locally (publisher, year, pages, language) when the ISBN, or the
+title and the author, match; data read from the
 files is never overwritten. Results from a title search are only used when the
 title really matches: every word of the title counts ("Claude Bible" is not
 "The Bible") and, when both sides name authors, the author must match too. The
@@ -531,6 +550,10 @@ The catalog contains your file names and paths, so it is ignored by git.
 
 ### Backup and another computer
 
+While the app is open it also makes a backup by itself, every week (or every
+day, or never: your choice), in the folder of your last backup. It waits when
+that disk is not connected, and keeps the newest five automatic ones.
+
 **Settings, Backup and restore** saves the catalog, lists and covers (not the
 ebooks) in one zip file, in a folder you choose, and lists the backups found
 there to restore one. To continue on another computer, install Shelfwise there,
@@ -603,7 +626,9 @@ shelfwise book reset 12                # back to what the file says
   covers, and one file for away from home.
 - [x] **Export for Calibre** with your titles, authors, categories and covers.
 - [x] **Backup and restore** of the catalog, lists and covers, also to another
-  computer.
+  computer, and automatic backups.
+- [x] **More catalogs** in the online lookup: the national libraries of Portugal
+  and France.
 - [x] **Covers** from the files themselves, beside every title.
 
 ## Development

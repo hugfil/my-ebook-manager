@@ -77,6 +77,7 @@
       <!-- Home -->
       <section class="view" id="view-home" hidden>
         <div class="home-kpis" id="home-kpis"></div>
+        <div id="backup-note" class="backup-note" role="status" hidden></div>
         <h2 class="steps-head">Get your collection in order <span class="sub">four steps, in any order, any time</span></h2>
         <div class="steps" id="home-steps"></div>
         <p class="hint home-note">Shelfwise runs only on this computer. Your original files are only read: it never moves, renames or deletes them. In its own library folder it removes a file only when you choose it.</p>
@@ -139,7 +140,7 @@
           <details class="more up">
             <summary class="button secondary">More</summary>
             <div class="menu">
-              <button type="button" id="bulk-lookup" title="Ask Open Library (and Google Books, with a key) again for the selected books">Look up online</button>
+              <button type="button" id="bulk-lookup" title="Ask the online catalogs again for the selected books">Look up online</button>
               <button type="button" id="bulk-filename" title="Each selected book takes its title (and author) from its own file name; kept after rescans">Title from file name</button>
               <button type="button" id="bulk-author" title="Give all selected books the same author; kept after rescans">Set author…</button>
               <button type="button" id="bulk-auto" title="Forget manual choices and use the automatic suggestion">Use automatic category</button>
@@ -218,7 +219,7 @@
           <details class="help">
             <summary>How this works</summary>
             <p>Categories come from the subjects stored inside the files, folder names and keywords in titles (the keyword rules are in <a href="#settings" class="go-settings">Settings</a>). Categories you set yourself are never changed. A guess that is not certain waits in “To review” instead of being applied silently.</p>
-            <p><b>Also ask online</b> sends only the ISBN, or the title and author, to Open Library and Google Books (with your key, in Settings) for subjects and empty fields such as year and publisher. Answers are kept, so by default only new books are asked. To ask about some books only, select them in the Library and use More → Look up online.</p>
+            <p><b>Also ask online</b> sends only the ISBN, or the title and author, to Open Library, two national libraries and Google Books (with your key, in Settings) for subjects and empty fields such as year and publisher. Answers are kept, so by default only new books are asked. To ask about some books only, select them in the Library and use More → Look up online.</p>
           </details>
           <div class="job-status scan-status" data-kinds="categorize,lookup" hidden></div>
         </div>
@@ -263,7 +264,7 @@
           </div>
           <div class="panel">
             <h2>Online lookup</h2>
-            <p class="hint">Open Library is always asked. Google Books is asked only with your own free API key.</p>
+            <p class="hint">Asked one after the other, until one knows the subject of the book: <b>Open Library</b>, <b>PORBASE</b> (National Library of Portugal, by ISBN), <b>BnF</b> (National Library of France, also by title) and, with your own free API key, <b>Google Books</b>. One that keeps failing is left alone for a few minutes; books it might know are asked about again next time.</p>
             <div id="google-key" class="google-key">
               <p><b id="google-key-state">Google Books: off</b></p>
               <p class="hint">Google Books gives no quota to requests without a key, so it is only asked when you add your own free API key (Google Cloud console → enable the Books API → Credentials → API key). The key is kept in the catalog file on this computer.</p>
@@ -290,6 +291,13 @@
                 <label class="toggle" title="Without covers the file is smaller. They are read again from your books, when their drives are connected"><input type="checkbox" id="backup-covers" checked>Include covers</label>
               </div>
             </form>
+            <h3 id="backup-auto-label">Automatic backup</h3>
+            <div class="segmented" id="backup-every" role="radiogroup" aria-labelledby="backup-auto-label">
+              <button type="button" role="radio" data-every="off">Off</button>
+              <button type="button" role="radio" data-every="day">Every day</button>
+              <button type="button" role="radio" data-every="week">Every week</button>
+            </div>
+            <p class="hint" id="backup-auto-state"></p>
             <div class="job-status scan-status" data-kinds="backup,restore" hidden></div>
             <h3>Your backups</h3>
             <ul class="preset-list" id="backup-list"></ul>
@@ -775,7 +783,7 @@
                 <div><dt>Find categories</dt><dd>Suggests a category for the books that need one. It also runs after each scan. Categories you set yourself are never changed.</dd></div>
                 <div><dt>To review</dt><dd>Suggestions that are not certain wait here. <b>Accept</b> makes the category yours. <b>Reject</b> never suggests it again for that book, and the next best guess takes its place.</dd></div>
                 <div><dt>Several at once</dt><dd>Tick books and use <b>Accept selected</b> or <b>Reject selected</b>, or choose another category for them and press <b>Set</b>.</dd></div>
-                <div><dt>Also ask online</dt><dd>Asks Open Library, and Google Books if you added a key in Settings. Only the ISBN, or the title and first author, is sent. It also fills in an empty publisher, year, language or number of pages.</dd></div>
+                <div><dt>Also ask online</dt><dd>Asks Open Library, PORBASE (National Library of Portugal), BnF (National Library of France) and, if you added a key in Settings, Google Books. Only the ISBN, or the title and first author, is sent. When the ISBN, or the title and the author, match, it also fills in an empty publisher, year, language or number of pages.</dd></div>
                 <div><dt>Options</dt><dd><b>Recalculate automatic categories</b> applies rules you changed. The other two choose which books to ask online about, and whether to ask again about those already looked up.</dd></div>
                 <div><dt>The category tree</dt><dd>Click a category to see its books. Point at it to <b>rename</b> or <b>remove</b> it; the books of a removed category become uncategorized.</dd></div>
               </dl>
@@ -835,12 +843,13 @@
               <h2>Settings</h2>
               <dl>
                 <div><dt>Appearance</dt><dd>Light, dark, or <b>Auto</b> to follow Windows. The same switch is at the bottom of the sidebar.</dd></div>
-                <div><dt>Online lookup</dt><dd>Where you add your own free Google Books key. Without one, only Open Library is asked.</dd></div>
+                <div><dt>Online lookup</dt><dd>The services that are asked, and where you add your own free Google Books key. Portuguese editions are best found by their ISBN, in PORBASE. BnF also knows many books by their title in Portuguese or English, and its topics are in French.</dd></div>
                 <div><dt>Keyword rules</dt><dd>Words that suggest a category, such as “spring boot” for Development/Java. After changing them, use <b>Find categories</b> with <b>Recalculate automatic categories</b> (in Options) to apply them.</dd></div>
                 <div><dt>Specific, Normal, Generic</dt><dd>The weight of a rule. A specific word beats a normal one, and a normal one beats a generic one. So “The Claude Bible” goes to AI because of “claude”, not to Religion because of “bible”.</dd></div>
                 <div><dt>Unless</dt><dd>Words that cancel a rule: “claude” unless “monet”.</dd></div>
                 <div><dt>Naming presets</dt><dd>The presets you saved in Copy to library, to delete those you no longer use.</dd></div>
-                <div><dt>Back up now</dt><dd>Saves the catalog, your lists and the covers in one new file, in the folder you choose. An external disk is best. Earlier backups are kept: delete the old ones yourself when you want. The ebooks are not in it, and neither are the theme and the column widths, which belong to the browser.</dd></div>
+                <div><dt>Back up now</dt><dd>Saves the catalog, your lists and the covers in one new file, in the folder you choose. An external disk is best. The backups you make this way are kept: delete the old ones yourself when you want. The ebooks are not in it, and neither are the theme and the column widths, which belong to the browser.</dd></div>
+                <div><dt>Automatic backup</dt><dd>Every week, unless you choose every day or <b>Off</b>. It is made while Shelfwise is open, in the folder of your last backup and with the same choice of covers. If the disk is not connected it waits, and Home reminds you. The newest five are kept and older automatic ones are deleted. Those you make with <b>Back up now</b> stay. If you start another task meanwhile, the backup gives way and is made later.</dd></div>
                 <div><dt>Restore…</dt><dd>Puts the catalog and lists back as they were on that date. What is there now is saved first, and appears in the same list as <b>saved before a restore</b>. Ebook files are never touched. A backup from a newer Shelfwise needs that version, or a later one.</dd></div>
                 <div><dt>Another computer</dt><dd>Install Shelfwise there, connect the disk with the backup, choose its folder in Settings and press <b>Restore…</b>. Then, in <b>Lists</b>, turn on phones and tablets again and scan the new QR code.</dd></div>
                 <div><dt>Catalog</dt><dd>Where the catalog file is on this computer, and the version of Shelfwise.</dd></div>
@@ -865,7 +874,7 @@
                 <div><dt>The same book appears twice</dt><dd>Its files have different titles or authors, so they are not matched. Correct them so that they are the same, and the book shows up in Duplicates.</dd></div>
                 <div><dt>New books do not appear</dt><dd>Scan the folder again. Shelfwise does not watch folders by itself.</dd></div>
                 <div><dt>The phone or tablet does not open the lists</dt><dd>Check that Shelfwise is open on this computer, that both are on the same Wi-Fi, and that the device is not using mobile data or a VPN. If Windows asks, allow Shelfwise on <b>private networks</b>. If the icon stopped working after the computer or router was restarted, scan the code again: the computer may have another number on the network.</dd></div>
-                <div><dt>The online lookup finds nothing or fails</dt><dd>The book's details show the reason. A service that cannot be used is skipped for the rest of the run. Google Books needs your own key, in Settings.</dd></div>
+                <div><dt>The online lookup finds nothing or fails</dt><dd>The book's details show the reason. A service that refuses is skipped for the rest of the run, and one that does not answer is left alone for a few minutes. The next lookup asks again about the books that failed. Google Books has a limit of requests a day: after it, look up again the next day. Google Books needs your own key, in Settings.</dd></div>
                 <div><dt>“Shelfwise was updated while this server was running”</dt><dd>The page is newer than the program behind it. Click <b>Quit</b> and open Shelfwise again.</dd></div>
               </dl>
             </article>
@@ -903,7 +912,7 @@
                 <div><dt>List</dt><dd>A selection of books with a name, to see on your phone or tablet or to copy together.</dd></div>
                 <div><dt>Metadata</dt><dd>The details stored inside an ebook file: title, authors, publisher, year, subjects and so on.</dd></div>
                 <div><dt>Not reachable</dt><dd>In the copy preview: no file of the book can be read now, so it cannot be copied.</dd></div>
-                <div><dt>Online lookup</dt><dd>Asking Open Library or Google Books about a book. It only happens when you ask for it.</dd></div>
+                <div><dt>Online lookup</dt><dd>Asking public book catalogs on the internet about a book. It only happens when you ask for it.</dd></div>
                 <div><dt>Original missing</dt><dd>The last scan did not find the file where it was. A copy of the book may still be in the library folder.</dd></div>
                 <div><dt>Preset</dt><dd>A way of naming files and folders, saved under a name.</dd></div>
                 <div><dt>Rule</dt><dd>A keyword that suggests a category.</dd></div>

@@ -17,6 +17,7 @@ import string
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -39,7 +40,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 21
+API_LEVEL = 22
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -445,6 +446,15 @@ def open_path(path: str, reveal: bool) -> None:
 # ------------------------------------------------------------------ scan jobs
 
 
+@contextmanager
+def db_connection(db_path: str | None):
+    conn = db.connect(db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 class JobStopped(Exception):
     """Raised inside a job when the user asked it to stop."""
 
@@ -468,12 +478,19 @@ class Jobs:
         self.done = threading.Event()
         self.done.set()
 
-    def start(self, kind: str, label: str, fn) -> dict:
+    def start(self, kind: str, label: str, fn, auto: bool = False) -> dict:
+        """``auto``: nobody asked for it, so it gives way to a job somebody asks for."""
+        with self.lock:
+            gives_way = self.state.get("running") and self.state.get("auto") and not auto
+            if gives_way:
+                self.state["gave_way"] = True
+        if gives_way:
+            self.stop()
         with self.lock:
             if self.state.get("running"):
                 raise ApiError(409, f"please wait: {self.state.get('label')} is still running")
             self.state = {
-                "running": True, "kind": kind, "label": label, "processed": 0,
+                "running": True, "kind": kind, "label": label, "auto": auto, "processed": 0,
                 "counts": {}, "recent": [], "result": None, "error": None,
             }
             self.stop_requested.clear()
@@ -525,6 +542,67 @@ class Jobs:
             self.done.set()
 
 
+class AutoBackup:
+    """Makes a backup when it is time for one and its folder is there, while the app is open."""
+
+    LOOK = 60.0  # seconds between looks: a disk may be connected at any time
+
+    def __init__(self, db_path: str | None, job: Jobs):
+        self.db_path = db_path
+        self.job = job
+        self.error: str | None = None
+        self.wait_until = 0.0
+        self.closed = threading.Event()
+
+    def begin(self, first: float = 20.0) -> None:
+        """Look from now on, leaving the page time to open first."""
+        def run():
+            wait = first
+            while not self.closed.wait(wait):
+                try:
+                    self.look()
+                except Exception as exc:  # never end the thread: say it on Home and try later
+                    self._failed(exc)
+                wait = self.LOOK
+        threading.Thread(target=run, daemon=True).start()
+
+    def close(self) -> None:
+        self.closed.set()
+
+    def retry(self) -> None:
+        self.error, self.wait_until = None, 0.0
+
+    def _failed(self, exc: Exception) -> None:
+        self.error, self.wait_until = str(exc), time.monotonic() + 3600
+
+    def status(self) -> dict:
+        with db_connection(self.db_path) as conn:
+            return {**backup.status(conn), "error": self.error}
+
+    def look(self) -> bool:
+        """Start a backup if one is due. True when it was started."""
+        if time.monotonic() < self.wait_until or self.job.status().get("running") or not self.status()["ready"]:
+            return False
+        try:
+            self.job.start("backup", "automatic backup", self._save, auto=True)
+        except ApiError:
+            return False  # another job started just now
+        return True
+
+    def _save(self, conn, progress) -> dict:
+        try:
+            made = backup.save_auto(conn, self.db_path, progress)
+        except JobStopped:
+            if not self.job.status().get("gave_way"):  # the user pressed Stop: not again today
+                self.wait_until = time.monotonic() + 86400
+            raise
+        except Exception as exc:
+            self._failed(exc)
+            raise
+        self.retry()
+        return made
+
+
 def _scan_job(folder: str, name: str | None):
     def run(conn, progress):
         res = scan(conn, folder, name=name or None, progress=progress)
@@ -545,17 +623,13 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts
         self.job = Jobs(db_path)
+        self.auto = AutoBackup(db_path, self.job)
         self.on_quit = None  # set by serve(): stops the server
         self.lists = rl.ListStore(rl.lists_file(db_path))
         self.phone = phone.PhoneShare(db_path, self.lists)
 
-    @contextmanager
     def connect(self):
-        conn = db.connect(self.db_path)
-        try:
-            yield conn
-        finally:
-            conn.close()
+        return db_connection(self.db_path)
 
     # GET routes
     def get(self, path: str, q: dict):
@@ -599,8 +673,10 @@ class App:
                 folder = (q.get("folder") or "").strip() or backup.default_folder(conn)
             return {"folder": folder, "reachable": bool(folder) and os.path.isdir(folder),
                     "same_disk": bool(folder) and backup.same_disk(folder, self.db_path),
-                    "backups": backup.find(folder) if folder else [],
+                    "backups": backup.find(folder) if folder else [], "auto": self.auto.status(),
                     "before": backup.find(backup.data_folder(self.db_path) / backup.BEFORE)}
+        if path == "/api/backup/auto":
+            return self.auto.status()
         if path == "/api/calibre":
             with self.connect() as conn:
                 return {"folder": calibre.default_folder(conn), "library": org.remembered_dest(conn),
@@ -894,8 +970,9 @@ class App:
         if path == "/api/quit":
             if self.on_quit is None:
                 raise ApiError(400, "this server cannot be stopped from the page")
-            if self.job.status().get("running"):
-                if not body.get("force"):
+            job = self.job.status()
+            if job.get("running"):
+                if not body.get("force") and not job.get("auto"):
                     raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
                 self.job.stop()  # stop the scan (or other job) cleanly before quitting
             self.phone.close()
@@ -915,10 +992,16 @@ class App:
             if not folder:
                 raise ApiError(400, "choose a folder for the backup")
 
-            def save(conn, progress):
-                db.set_setting(conn, backup.SETTING, folder)
-                return backup.make(conn, self.db_path, folder, bool(body.get("covers", True)), progress)
-            return self.job.start("backup", "backup", save)
+            return self.job.start("backup", "backup", lambda conn, progress: backup.save(
+                conn, self.db_path, folder, bool(body.get("covers", True)), progress))
+        if path == "/api/backup/auto":
+            try:
+                with self.connect() as conn:
+                    backup.set_every(conn, str(body.get("every") or ""), str(body.get("folder") or "").strip())
+            except backup.BackupError as exc:
+                raise ApiError(400, str(exc))
+            self.auto.retry()
+            return self.auto.status()
         if path == "/api/backup/restore":
             file = str(body.get("file") or "").strip()
             if not file:
@@ -1284,7 +1367,6 @@ def stop_running(db_path: str | None, host: str = "127.0.0.1", port: int = 8765,
     Returns True once the port no longer answers. Servers from before this
     feature cannot be asked and keep running (False).
     """
-    import time
 
     try:
         info = json.loads(state_file(db_path).read_text(encoding="utf-8"))
@@ -1343,6 +1425,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
         app.phone.resume()
     except OSError as exc:  # the lists on phones are not worth stopping for
         print(f"Phones and tablets cannot connect: {exc}", file=sys.stderr)
+    app.auto.begin()
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
@@ -1351,6 +1434,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        app.auto.close()
         app.phone.close()
         httpd.server_close()
         if state is not None:

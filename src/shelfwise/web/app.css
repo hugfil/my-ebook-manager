@@ -464,6 +464,8 @@ details.more .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index
 .step button:not(.next-btn) { background: var(--panel); color: var(--text); border-color: var(--edge); }
 .step button:not(.next-btn):hover:enabled { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .step button.ghost { background: none; border-color: transparent; color: var(--muted); }
+.backup-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 16px; padding: 10px 14px; border-radius: var(--r); background: var(--info-soft); overflow-wrap: anywhere; }
+.backup-note span { flex: 1 1 320px; }
 .home-note { margin-top: 18px; }
 @media (max-width: 1100px) { .home-kpis, .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -619,6 +621,7 @@ details.more.find-options .menu { min-width: 380px; padding: 12px; gap: 10px; }
 .settings #backup-panel { grid-column: 1 / -1; grid-row: 3; }
 .settings #rules-panel { grid-column: 1 / -1; grid-row: 4; }
 #backup-panel h3 { margin: 18px 0 4px; font-size: 14px; }
+#backup-auto-state { margin: 8px 0 0; }
 #backup-list .sub { flex: 1; }
 #backup-panel .help { margin-top: 12px; }
 .preset-list { list-style: none; margin: 0; padding: 0; }

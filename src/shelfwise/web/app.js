@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 21;
+const API_LEVEL = 22;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -1513,12 +1513,25 @@ async function loadHome() {
       actions: scanned ? [[inLib ? "Copy the rest" : "Set up the copy", () => show("consolidate")]] : [] },
   ];
   const next = steps.findIndex(x => !x.done);
+  renderBackupNote(scanned);
   put($("#home-steps"), ...steps.map((st, i) => h("div", { class: "step" + (st.done ? " done" : "") + (i === next ? " next" : "") },
     h("div", { class: "num" }, st.done ? "✓" : String(i + 1)),
     h("h3", {}, st.title),
     h("p", {}, st.text),
     h("div", { class: "row" }, st.actions.map(([label, fn, ghost], j) =>
       h("button", { class: j === 0 && i === next ? "next-btn" : ghost ? "ghost" : null, onclick: fn }, label))))));
+}
+
+// Only when something is needed: no folder chosen yet, its disk is not connected, or it failed.
+async function renderBackupNote(scanned) {
+  const box = $("#backup-note");
+  let b;
+  try { b = scanned ? await api("/api/backup/auto") : null; } catch (e) { b = null; }
+  const text = !b || !b.due ? "" : b.error ? `The automatic backup failed: ${b.error}`
+    : !b.folder ? "What you organize here has no backup yet. Choose a folder once, and Shelfwise makes one every week."
+      : !b.ready ? `${b.last ? `The last backup was made ${ago(b.last)}` : "There is no backup yet"}. Connect the disk with ${b.folder} and the next one is made by itself.` : "";
+  box.hidden = !text;
+  put(box, h("span", {}, text), h("button", { type: "button", class: "secondary", onclick: openBackups }, b && b.folder ? "Backup settings" : "Choose a folder"));
 }
 
 function setDupeStatusQuiet(status) {
@@ -2494,6 +2507,7 @@ function jobLines(st) {
     return ["Online lookup finished" + (r.sources ? ` (${r.sources.join(", ")}).` : "."),
       `looked up ${r.looked_up} · found ${r.found} · not found ${r.not_found} · errors ${r.errors} · ${r.filled} empty fields filled`,
       ...(r.skipped || []).map(s => `Skipped for the rest of the run: ${s}`),
+      ...(r.later ? [r.later] : []),
       ...(r.stopped ? [`Stopped: ${r.stopped}`] : [])];
   }
   if (st.kind === "categorize") {
@@ -2889,15 +2903,33 @@ async function loadBackups(folder = $("#backup-folder").value.trim()) {
   const b = await api("/api/backup?" + new URLSearchParams({ folder }));
   if (!$("#backup-folder").value) $("#backup-folder").value = b.folder;
   $("#backup-same").hidden = !b.same_disk;
+  renderAuto(b.auto);
   const row = (x, note) => h("li", {},
     h("b", {}, when(x.created_at)),
     h("span", { class: "sub", title: x.file }, [note, backupHolds(x), size(x.size), x.computer && `from ${x.computer}`].filter(Boolean).join(" · ")),
     x.newer ? h("span", { class: "sub" }, `needs Shelfwise ${x.version}`)
       : h("button", { type: "button", class: "link", onclick: () => restoreBackup(x) }, "Restore…"));
-  const rows = [...b.backups.map(x => row(x, "")), ...b.before.map(x => row(x, "saved before a restore"))];
+  const rows = [...b.backups.map(x => row(x, x.auto ? "automatic" : "")), ...b.before.map(x => row(x, "saved before a restore"))];
   put($("#backup-list"), ...(rows.length ? rows : [h("li", { class: "sub" },
     !b.folder ? "Choose the folder where your backups are." : b.reachable ? "None in this folder yet." : "This folder is not there now. If it is on an external disk, connect it.")]));
 }
+function renderAuto(a) {
+  for (const x of $$("#backup-every button")) {
+    x.classList.toggle("on", x.dataset.every === a.every);
+    x.setAttribute("aria-checked", x.dataset.every === a.every);
+  }
+  const last = a.last ? `Last backup ${ago(a.last)}. ` : "";
+  $("#backup-auto-state").textContent = a.every === "off" ? `${last}Only when you press Back up now.`
+    : a.error ? `The last automatic backup failed: ${a.error}`
+      : !a.folder ? "Starts after your first backup, or when you choose here with a folder above."
+        : `${last}${!a.due ? "" : a.ready ? "The next one starts within a minute. " : "The next one waits for the folder to be there: connect its disk. "}The newest ${a.keep} automatic backups are kept. Those you make yourself are never deleted.`;
+}
+for (const x of $$("#backup-every button")) x.addEventListener("click", async () => {
+  try {
+    renderAuto(await api("/api/backup/auto", { every: x.dataset.every, folder: $("#backup-folder").value.trim() }));
+    toast(x.dataset.every === "off" ? "Automatic backups are off." : `Shelfwise backs up every ${x.dataset.every}.`);
+  } catch (e) { toast(e.message, true); }
+});
 async function restoreBackup(x) {
   const now = SUMMARY.files || SUMMARY.volumes.length;
   if (!await confirmBox(`It has ${backupHolds(x)}. ` + (now

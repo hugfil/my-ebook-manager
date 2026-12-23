@@ -201,18 +201,18 @@ def test_a_refusing_source_is_skipped_for_the_rest_of_the_run(conn, tmp_path):
     for name in ("Dune", "Emma", "Ulysses"):
         make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
     scan(conn, tmp_path / "lib", name="Disk")
-    fetch, calls = refusing("googleapis.com", 429)
+    fetch, calls = refusing("googleapis.com", 403)
     c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
     assert c["errors"] == 0 and c["not_found"] == 3 and "stopped" not in c
     assert len([u for u in calls if "googleapis" in u]) == 1  # asked once, then skipped
-    assert c["skipped"] and "429" in c["skipped"][0]
+    assert c["skipped"] and "403" in c["skipped"][0]
 
 
 def test_lookup_stops_when_every_source_refuses(conn, tmp_path):
     for name in ("Dune", "Emma"):
         make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
     scan(conn, tmp_path / "lib", name="Disk")
-    fetch, calls = refusing("openlibrary.org", 429)
+    fetch, calls = refusing("", 429)
     c = run_lookup(conn, fetch=fetch, delay=0, google_key="")
     assert c["looked_up"] == 0 and "429" in c["stopped"]
     assert conn.execute("SELECT COUNT(*) FROM online_lookups").fetchone()[0] == 0  # nothing cached
@@ -258,16 +258,16 @@ def test_http_refusals_mark_the_source_unavailable(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", raiser(429))
     with pytest.raises(online.SourceUnavailable):
-        online.http_get_json("https://www.googleapis.com/books/v1/volumes?q=x")
+        online.http_get("https://www.googleapis.com/books/v1/volumes?q=x")
     monkeypatch.setattr(urllib.request, "urlopen", raiser(400))
     with pytest.raises(online.SourceUnavailable):
-        online.http_get_json("https://www.googleapis.com/books/v1/volumes?q=x")
+        online.http_get("https://www.googleapis.com/books/v1/volumes?q=x")
     with pytest.raises(online.LookupError_) as exc:
-        online.http_get_json("https://openlibrary.org/search.json?q=x")
+        online.http_get("https://openlibrary.org/search.json?q=x")
     assert not isinstance(exc.value, online.SourceUnavailable)
     monkeypatch.setattr(urllib.request, "urlopen", raiser(500))
     with pytest.raises(online.LookupError_) as exc:
-        online.http_get_json("https://openlibrary.org/search.json?q=x")
+        online.http_get("https://openlibrary.org/search.json?q=x")
     assert not isinstance(exc.value, online.SourceUnavailable)
 
 
@@ -453,7 +453,7 @@ def test_a_refused_certificate_explains_what_may_be_intercepting(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
     with pytest.raises(online.SourceUnavailable, match="internet provider") as err:
-        online.http_get_json("https://openlibrary.org/search.json?q=x")
+        online.http_get("https://openlibrary.org/search.json?q=x")
     assert "https://openlibrary.org" in str(err.value)
 
 
@@ -469,6 +469,8 @@ def test_intercepted_open_library_is_skipped_for_google_books(conn, tmp_path):
         calls.append(url)
         if "openlibrary.org" in url:
             raise SourceUnavailable("openlibrary.org", None, "openlibrary.org: not the site's own certificate")
+        if "googleapis" not in url:
+            return {}
         return {"items": [{"volumeInfo": {"title": "Dune", "authors": ["Someone"], "categories": ["Fiction"]}}]}
 
     c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
@@ -476,5 +478,5 @@ def test_intercepted_open_library_is_skipped_for_google_books(conn, tmp_path):
     assert len([u for u in calls if "openlibrary" in u]) == 1  # asked once, then skipped
     assert "certificate" in c["skipped"][0]
 
-    c = run_lookup(conn, fetch=fetch, delay=0, google_key="", again="all")
+    c = run_lookup(conn, fetch=refusing("", 403)[0], delay=0, google_key="", again="all")
     assert c["looked_up"] == 0 and "Google API key" in c["stopped"]
