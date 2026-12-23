@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 19;
+const API_LEVEL = 20;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -830,7 +830,7 @@ function showCategoryInLibrary(path) {
 // ------------------------------------------------------------------ reading lists
 // Lists are stored apart from the catalog; nothing here changes books or files.
 
-const lists = { all: [], current: null, shareTimer: null };
+const lists = { all: [], current: null, setup: false };
 
 function libraryFilter() {
   return { q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
@@ -892,17 +892,18 @@ async function loadLists() {
   put($("#list-index"), lists.all.length ? lists.all.map(l => h("li", {
       class: l.id === lists.current ? "on" : null,
       onclick: () => { lists.current = l.id; loadLists(); } },
-    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book"))))
+    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book") + (l.on_phone ? "" : " · hidden"))))
     : h("li", { class: "empty" }, "No lists yet."));
   $("#list-panel").hidden = !lists.current;
   if (lists.current) await loadList();
-  renderShare(d.share);
+  renderPhone(d.phone);
 }
 
 async function loadList() {
   const l = await api("/api/lists/" + encodeURIComponent(lists.current));
   $("#list-name").textContent = l.name;
   $("#list-count").textContent = plural(l.books, "book");
+  $("#list-on-phone").checked = l.on_phone;
   $("#list-download").href = `/export/list/${encodeURIComponent(l.id)}.html`;
   put($("#list-books"), l.items.length ? l.items.map(b => h("tr", {},
       h("td", { title: b.title }, withCover(b.sha256, b.title, b.title)),
@@ -945,33 +946,47 @@ $("#list-delete").addEventListener("click", async () => {
     listAction("/api/lists/delete", {}, "List deleted.");
 });
 
-function renderShare(st) {
-  clearInterval(lists.shareTimer);
-  const on = st && st.running;
-  $("#share-out").hidden = !on;
-  $("#share-start").textContent = on ? "Show QR code for this list" : "Send to phone (QR code)";
-  if (!on) return;
-  $("#share-qr").src = st.qr || "";
-  $("#share-qr").hidden = !st.qr;
-  $("#share-url").textContent = st.url;
-  const others = (st.addresses || []).filter(u => u !== st.url);
-  $("#share-other").textContent = others.length ? "If that does not open, try: " + others.join("  ·  ") : "";
-  let left = st.expires_in;
-  const tick = () => {
-    if (left <= 0) { clearInterval(lists.shareTimer); $("#share-out").hidden = true; $("#share-start").textContent = "Send to phone (QR code)"; return; }
-    $("#share-left").textContent = `Stops by itself in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-    left--;
-  };
-  tick();
-  lists.shareTimer = setInterval(tick, 1000);
+$("#list-on-phone").addEventListener("change", e => listAction("/api/lists/phone", { on: e.target.checked },
+  e.target.checked ? "Your devices show this list." : "Your devices no longer show this list."));
+
+function renderPhone(st) {
+  const n = lists.all.filter(l => l.on_phone).length;
+  $("#phone-state").textContent = st.running ? `On · ${plural(n, "list")} shown` : st.on ? "Not working" : "Off";
+  $("#phone-intro").hidden = st.running;
+  $("#phone-error").hidden = !st.error;
+  $("#phone-error").textContent = st.error || "";
+  $("#phone-on").hidden = st.running;
+  $("#phone-on").textContent = st.on ? "Try again" : "Show QR code";
+  $("#phone-off").hidden = !st.on;
+  $("#phone-new").hidden = !st.on;
+  $("#phone-setup").hidden = !st.running;
+  $("#phone-setup").textContent = lists.setup ? "Hide QR code" : "Show QR code";
+  $("#phone-setup").setAttribute("aria-expanded", lists.setup);
+  $("#phone-out").hidden = !st.running || !lists.setup;
+  clearTimeout(lists.phoneTimer);  // Shelfwise keeps trying by itself: show when it works
+  if (st.on && !st.running) lists.phoneTimer = setTimeout(() => {
+    if (!$("#view-lists").hidden) api("/api/phone").then(renderPhone).catch(() => {});
+  }, 4000);
+  if (!st.running) return;
+  $("#phone-qr").src = st.qr || "";
+  $("#phone-qr").hidden = !st.qr;
+  $("#phone-url").textContent = st.url;
+  $("#phone-others").textContent = st.others.length ? "If that does not open, try: " + st.others.join("  ·  ") : "";
 }
-$("#share-start").addEventListener("click", async () => {
-  try { renderShare(await api("/api/share/start", { id: lists.current })); }
-  catch (e) { toast(e.message, true); }
-});
-$("#share-stop").addEventListener("click", async () => {
-  try { renderShare(await api("/api/share/stop", {})); toast("Stopped sharing with the phone."); }
-  catch (e) { toast(e.message, true); }
+async function phoneAction(path, msg) {
+  try {
+    const st = await api(path, {});
+    renderPhone(st);
+    if (msg && !st.error) toast(msg);
+  } catch (e) { toast(e.message, true); }
+}
+$("#phone-on").addEventListener("click", () => { lists.setup = true; phoneAction("/api/phone/start"); });
+$("#phone-off").addEventListener("click", () => { lists.setup = false; phoneAction("/api/phone/stop", "Your devices can no longer see the lists. Turning it on again uses the same address."); });
+$("#phone-setup").addEventListener("click", async () => { lists.setup = !lists.setup; renderPhone(await api("/api/phone")); });
+$("#phone-new").addEventListener("click", async () => {
+  if (!await confirmBox("The icons on your phones and tablets stop working. Set up each device again with the new code.", { title: "Make a new address?", ok: "New address" })) return;
+  lists.setup = true;
+  phoneAction("/api/phone/new-address", "New address made.");
 });
 
 // ------------------------------------------------------------------ file drawer

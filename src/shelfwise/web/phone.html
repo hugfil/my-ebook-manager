@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="Shelfwise">
+<meta name="apple-mobile-web-app-title" content="Shelfwise">
+<meta name="theme-color" content="#f7f7fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12141c" media="(prefers-color-scheme: dark)">
+<title>{{TITLE}}</title>
+{{ICONS}}
+<style>
+:root { --bg:#f7f7fa; --side:#eef0f6; --panel:#fff; --text:#1b1e2b; --muted:#5f6578; --line:#e4e6ee; --edge:#cfd3e0; --accent:#4f5bd5; --accent-ink:#fff; --soft:#eceefe; --ok:#16834a; --ok-soft:#e5f5ec; --warn:#8a5a00; --warn-soft:#fff3cf; --r:10px; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12141c; --side:#0d0f15; --panel:#1a1d27; --text:#e8eaf2; --muted:#9aa0b4; --line:#2a2e3c; --edge:#434960; --accent:#8b94ff; --accent-ink:#11131b; --soft:#252a4a; --ok:#4fd08a; --ok-soft:#173225; --warn:#f6c445; --warn-soft:#3a3018; color-scheme: dark; } }
+[hidden] { display:none !important; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+h1 { font-size:26px; line-height:1.2; margin:0; overflow-wrap:anywhere; }
+h2 { font-size:17px; line-height:1.3; margin:0; overflow-wrap:anywhere; }
+button, input, select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+button:focus-visible, input:focus, select:focus, a:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+a { color:var(--accent); }
+.sub { color:var(--muted); font-size:14px; }
+.pane { padding:calc(18px + env(safe-area-inset-top)) 18px 36px; min-width:0; }
+.status { margin:12px 0; padding:9px 12px; border-radius:var(--r); background:var(--ok-soft); color:var(--ok); font-size:14px; }
+.saved { margin:4px 0 14px; }
+.status.off { background:var(--warn-soft); color:var(--warn); }
+.back { background:none; border:0; padding:8px 8px 8px 0; margin:-8px 0 2px; color:var(--accent); font-weight:600; }
+.shelf { display:block; width:100%; text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:13px 14px; margin:0 0 12px; }
+.shelf .head { display:flex; gap:10px; align-items:center; justify-content:space-between; }
+.shelf .name { font-size:17px; font-weight:600; overflow-wrap:anywhere; }
+.shelf .row { display:grid; grid-template-columns:repeat(5, minmax(0, 60px)); gap:9px; margin-top:10px; }
+.new { flex:none; background:var(--soft); color:var(--accent); border-radius:20px; padding:2px 10px; font-size:13px; font-weight:600; }
+.cv { position:relative; display:grid; place-items:center; aspect-ratio:2/3; width:100%; border-radius:5px; overflow:hidden; background:var(--soft) center/contain no-repeat; color:var(--accent); font-weight:700; font-size:22px; }
+.cv.pic { background-color:transparent; color:transparent; }
+.cv img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.cv .new { position:absolute; top:5px; right:5px; background:var(--accent); color:var(--accent-ink); font-size:11px; padding:1px 7px; }
+.bar { display:flex; flex-wrap:wrap; gap:9px; margin:14px 0 16px; }
+input[type=search], select { height:44px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:0 12px; }
+input[type=search] { flex:1 1 100%; min-width:0; -webkit-appearance:none; appearance:none; }
+select { flex:1; min-width:0; }
+.seg { display:flex; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--panel); }
+.seg button { height:42px; padding:0 15px; border:0; background:none; color:var(--muted); font-weight:500; }
+.seg button.on { background:var(--soft); color:var(--accent); }
+.books.covers { display:grid; grid-template-columns:repeat(auto-fill, minmax(98px, 1fr)); gap:18px 12px; align-items:start; }
+.book { display:block; width:100%; background:none; border:0; padding:0; text-align:left; }
+.covers .book .t { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:7px; font-size:14px; font-weight:600; line-height:1.3; }
+.covers .book .a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; color:var(--muted); }
+.covers .book .m { display:none; }
+.book.on .t { color:var(--accent); }
+.rows .book { display:grid; grid-template-columns:52px 1fr; gap:0 13px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); }
+.rows .book .t { font-weight:600; overflow-wrap:anywhere; }
+.rows .book .a, .rows .book .m { color:var(--muted); font-size:14px; }
+.empty { color:var(--muted); padding:30px 0; text-align:center; }
+.top { display:grid; grid-template-columns:120px 1fr; gap:16px; align-items:start; }
+.top h1 { font-size:22px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.chip { background:var(--side); border-radius:7px; padding:3px 9px; font-size:13px; }
+.about { white-space:pre-line; overflow-wrap:anywhere; margin:16px 0; }
+.get { display:flex; align-items:center; justify-content:center; min-height:48px; margin-top:16px; border-radius:var(--r); background:var(--accent); color:var(--accent-ink); font-weight:600; text-decoration:none; }
+.note { margin:8px 0 0; text-align:center; }
+dl { display:grid; grid-template-columns:auto 1fr; gap:7px 16px; margin:18px 0 0; font-size:15px; }
+dt { color:var(--muted); }
+dd { margin:0; overflow-wrap:anywhere; }
+.gone { color:var(--muted); text-decoration:line-through; }
+.foot { margin-top:22px; font-size:14px; color:var(--muted); }
+#app { display:grid; }
+body[data-view=shelf] #list, body[data-view=shelf] #book, body[data-view=list] #shelf, body[data-view=list] #book, body[data-view=book] #shelf, body[data-view=book] #list { display:none; }
+@media (min-width:900px) {
+  #app { grid-template-columns:250px minmax(0, 1fr) 350px; height:100vh; height:100dvh; }
+  body .pane#shelf, body .pane#list, body .pane#book { display:block; overflow:auto; }
+  #shelf { background:var(--side); }
+  #shelf .shelf { background:none; border-color:transparent; margin:0 0 2px; padding:10px 12px; }
+  #shelf .shelf.on { background:var(--panel); color:var(--accent); }
+  #shelf .shelf .name { font-size:16px; font-weight:500; }
+  #shelf .row, .back { display:none; }
+  #book { background:var(--panel); border-left:1px solid var(--line); }
+  input[type=search] { flex:1 1 200px; }
+  select { flex:0 1 150px; }
+  .books.covers { grid-template-columns:repeat(auto-fill, minmax(125px, 1fr)); }
+}
+/* the list as plain page, for viewers that do not run scripts */
+#plain { max-width:760px; margin:0 auto; padding:18px; }
+#plain h2 { margin:26px 0 8px; }
+#plain summary { display:grid; grid-template-columns:52px 1fr; gap:13px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); list-style:none; }
+#plain summary::-webkit-details-marker { display:none; }
+{{COVERS}}
+</style>
+</head>
+<body data-view="shelf">
+{{PLAIN}}
+<div id="app" hidden>
+  <nav class="pane" id="shelf"></nav>
+  <main class="pane" id="list">
+    <button type="button" class="back" id="to-shelf">‹ My shelf</button>
+    <h1 id="name"></h1>
+    <div class="sub" id="count"></div>
+    <div class="bar">
+      <input type="search" id="q" placeholder="Search title, author, category" aria-label="Search" autocomplete="off">
+      <select id="sort" aria-label="Sort by">
+        <option value="title">Title</option>
+        <option value="authors">Author</option>
+        <option value="year">Newest</option>
+        <option value="category">Category</option>
+        <option value="format">Format</option>
+      </select>
+      <div class="seg" id="look"><button type="button" data-look="covers">Covers</button><button type="button" data-look="rows">List</button></div>
+    </div>
+    <div class="books" id="books"></div>
+    <div id="more"></div>
+  </main>
+  <article class="pane" id="book"></article>
+</div>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+let D = JSON.parse($("#data").textContent), byId = new Map();
+const LIVE = D.live;                 // opened from the computer (true) or a saved copy
+const WIDE = matchMedia("(min-width:900px)");
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== "")); return e; };
+const size = n => { if (!n) return ""; const u = ["B", "KB", "MB", "GB"]; let i = 0; while (n >= 1024 && i < 3) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + " " + u[i]; };
+const count = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+const fold = s => (s || "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const keep = {                       // what this device remembers; a browser may refuse it
+  get(k, d) { try { return JSON.parse(localStorage.getItem("shelfwise." + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("shelfwise." + k, JSON.stringify(v)); } catch { } },
+};
+const cmp = {
+  title: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }),
+  authors: (a, b) => (a.authors || "~").localeCompare(b.authors || "~", undefined, { sensitivity: "base" }) || cmp.title(a, b),
+  year: (a, b) => (b.year || 0) - (a.year || 0) || cmp.title(a, b),
+  category: (a, b) => (a.category || "~").localeCompare(b.category || "~", undefined, { sensitivity: "base" }) || cmp.title(a, b),
+  format: (a, b) => a.format.localeCompare(b.format) || cmp.title(a, b),
+};
+const raw = d => JSON.stringify([d.lists, d.books]);
+let same = raw(D), shelves = [], fresh = {}, reachable = true, checked = Date.now();
+
+function take(data) {
+  D = data;
+  byId = new Map(D.books.map((b, i) => [b.sha256, Object.assign(b, { n: i, k: fold([b.title, b.authors, b.category, b.publisher, b.isbn, b.format, b.year].join(" ")) })]));
+  shelves = D.lists.map(l => ({ ...l, books: l.shas.map(s => byId.get(s)).filter(Boolean) }));
+  // books added since this device last opened the list
+  if (LIVE) {
+    const seen = keep.get("seen", null);
+    if (!seen) keep.set("seen", Object.fromEntries(D.lists.map(l => [l.id, l.shas])));
+    else for (const l of D.lists) { const old = new Set(seen[l.id]); fresh[l.id] = new Set(l.shas.filter(s => !old.has(s))); }
+  }
+  if (shelves.length > 1) shelves.push({ id: "all", name: "All books", books: D.books });
+}
+function markSeen(l) {
+  if (!LIVE || l.id === "all") return;
+  const seen = keep.get("seen", {});
+  seen[l.id] = l.shas;
+  keep.set("seen", seen);
+}
+function cover(b, isNew) {
+  const c = el("span", "cv", (b.title.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase());
+  if (!LIVE) { if (b.cover) c.classList.add("pic", "c" + b.n); }
+  else {
+    const i = el("img");
+    i.alt = ""; i.loading = "lazy"; i.src = "c/" + b.sha256 + ".jpg";
+    i.onload = () => c.classList.add("pic"); 
+    let again = true;  // a busy network can lose one: ask once more
+    i.onerror = () => { if (!again) return i.remove(); again = false; setTimeout(() => { i.src = "c/" + b.sha256 + ".jpg?2"; }, 1500); };
+    c.append(i);
+  }
+  if (isNew) c.append(el("span", "new", "New"));
+  return c;
+}
+
+// ---------------------------------------------------------------- places: #list, #list/book
+const at = () => { const [l, b] = location.hash.slice(1).split("/"); return { l: shelves.find(x => x.id === l), b: byId.get(b) }; };
+const scrolls = {};
+let here = "", drawn = null, opened = new Set();
+function go(hash) {
+  scrolls[here] = scrollY;
+  if (WIDE.matches) return location.replace("#" + hash);  // side by side: nothing to go back to
+  location.hash = hash;
+  history.replaceState({ inside: true }, "");
+}
+function back(hash) { if (history.state && history.state.inside) history.back(); else location.replace("#" + hash); }
+function show() {
+  let { l, b } = at();
+  document.body.dataset.view = l && b ? "book" : l ? "list" : "shelf";
+  if (!l && WIDE.matches) l = shelves[0];
+  if (l) { opened.add(l.id); markSeen(l); }
+  drawShelf(l);
+  if (l !== drawn) { drawn = l; $("#list").scrollTop = 0; if (l) drawList(l); else drawEmpty(); }
+  for (const x of $("#books").querySelectorAll(".book")) x.classList.toggle("on", !!b && x.dataset.sha === b.sha256);
+  drawBook(l, b);
+  here = location.hash;
+  document.title = b ? b.title : l && !WIDE.matches ? l.name : D.name;
+  if (!WIDE.matches) scrollTo(0, document.body.dataset.view === "book" ? 0 : scrolls[here] || 0);
+}
+const clock = t => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function drawShelf(current) {
+  const s = LIVE ? el("div", "status" + (reachable ? "" : " off"), reachable ? "✓ Up to date · " + clock(checked) : "The computer cannot be reached now. Lists as of " + clock(checked) + ".")
+    : el("div", "sub saved", "Saved copy of " + D.generated);
+  const items = shelves.map(l => {
+    const n = opened.has(l.id) ? 0 : (fresh[l.id] || new Set()).size;
+    const b = el("button", "shelf" + (l === current && WIDE.matches ? " on" : ""),
+      el("span", "head", el("span", "name", l.name), n ? el("span", "new", n + " new") : null),
+      el("span", "sub", count(l.books.length, "book")),
+      l.books.length ? el("span", "row", ...l.books.slice(0, 5).map(x => cover(x))) : null);
+    b.type = "button";
+    b.onclick = () => go(l.id);
+    return b;
+  });
+  const foot = el("div", "foot");
+  if (LIVE) {
+    const a = el("a", null, "Save a copy");
+    a.href = "Shelfwise.html"; a.setAttribute("download", "Shelfwise.html");
+    foot.append(a, " to see the lists away from home. It goes to this device's Downloads, and does not update itself.");
+  } else foot.append("Made with Shelfwise " + D.version + ". It does not update itself: save a new copy after changing your lists.");
+  $("#shelf").replaceChildren(el("h1", null, D.name), s, ...(items.length ? items : [el("p", "empty", "No lists to show yet. Make one in Shelfwise, on the computer.")]), foot);
+}
+function drawEmpty() { $("#name").textContent = ""; $("#count").textContent = ""; $("#books").replaceChildren(); }
+let left = [], draw = null;
+function drawList(l) {
+  const look = keep.get("look", "covers"), words = fold($("#q").value).split(/\s+/).filter(Boolean);
+  left = l.books.filter(b => words.every(w => b.k.includes(w))).sort(cmp[$("#sort").value]);
+  $("#name").textContent = l.name;
+  $("#count").textContent = (left.length === l.books.length ? "" : left.length + " of ") + count(l.books.length, "book");
+  for (const b of $("#look").children) { b.classList.toggle("on", b.dataset.look === look); b.setAttribute("aria-pressed", b.dataset.look === look); }
+  const box = $("#books");
+  box.className = "books " + look;
+  box.replaceChildren(...(left.length ? [] : [el("p", "empty", l.books.length ? "No books match." : "This list is empty.")]));
+  draw = n => box.append(...left.splice(0, n).map(b => {
+    const x = el("button", "book", cover(b, (fresh[l.id] || new Set()).has(b.sha256)),
+      el("span", null, el("div", "t", b.title), el("div", "a", b.authors),
+        el("div", "m", [b.year, b.format.toUpperCase(), size(b.size)].filter(Boolean).join(" · "))));
+    x.type = "button"; x.dataset.sha = b.sha256;
+    x.onclick = () => go(l.id + "/" + b.sha256);
+    return x;
+  }));
+  draw(60);  // the rest is drawn when scrolled to
+}
+new IntersectionObserver(e => { if (e[0].isIntersecting && left.length && draw) draw(60); }, { rootMargin: "1200px" }).observe($("#more"));
+
+function drawBook(l, b) {
+  const box = $("#book");
+  if (!l || !b) return box.replaceChildren(el("p", "empty", "Choose a book to see its details."));
+  const up = el("button", "back", "‹ " + l.name);
+  up.type = "button"; up.onclick = () => back(l.id);
+  const chips = el("div", "chips", ...[b.format.toUpperCase(), size(b.size), b.language].filter(Boolean).map(x => el("span", "chip", x)));
+  const about = el("div", "about", b.about || "");
+  about.hidden = !b.about;
+  if (LIVE && b.about === undefined) fetch("i/" + b.sha256 + ".json").then(r => r.json()).then(d => { b.about = d.about; about.textContent = d.about; about.hidden = !d.about; }).catch(() => { });
+  const dl = el("dl"), row = (k, v) => { if (v) dl.append(el("dt", null, k), v instanceof Node ? v : el("dd", null, String(v))); };
+  row("Category", (b.category || "").replaceAll("/", " › ")); row("Publisher", b.publisher); row("Pages", b.pages); row("ISBN", b.isbn);
+  for (const w of b.where) row(w.drive, el("dd", w.missing ? "gone" : null, w.path));
+  const get = [];
+  if (LIVE && b.available) {
+    const a = el("a", "get", "Download ebook"), had = el("div", "sub note"), got = keep.get("got", {});
+    a.href = "f/" + b.sha256; a.setAttribute("download", "");
+    had.textContent = got[b.sha256] ? "You downloaded it here on " + got[b.sha256] + "." : "";
+    a.onclick = () => { const g = keep.get("got", {}); g[b.sha256] = new Date().toLocaleDateString(); keep.set("got", g); };
+    get.push(a, had);
+  } else if (LIVE) get.push(el("p", "sub note", "To download it, connect its drive to the computer."));
+  box.replaceChildren(up, el("div", "top", cover(b), el("div", null, el("h1", null, b.title), el("div", "sub", [b.authors, b.year].filter(Boolean).join(" · ")), chips)), ...get, about, dl);
+  box.scrollTop = 0;
+}
+
+// ---------------------------------------------------------------- live updates
+async function refresh() {
+  if (!LIVE) return;
+  try {
+    const r = await fetch("data.json", { cache: "no-store" });
+    if (!r.ok) throw 0;
+    const d = await r.json(), now = raw(d), changed = now !== same;
+    checked = Date.now();
+    if (changed) { same = now; take(d); opened = new Set(); }
+    const was = reachable;
+    reachable = true;
+    if (changed) { scrolls[here] = scrollY; show(); } else if (!was || document.body.dataset.view === "shelf" || WIDE.matches) drawShelf(WIDE.matches ? at().l || shelves[0] : null);
+  } catch { reachable = false; drawShelf(WIDE.matches ? at().l || shelves[0] : null); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - checked > 3000) refresh(); });
+// The computer's number on the network can change, its name does not: move to the name when this
+// device understands it, so that an icon made now keeps working.
+if (LIVE && D.named && !D.named.startsWith(location.origin + "/")) {
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 4000);
+  fetch(D.named + "ping", { signal: stop.signal, cache: "no-store" }).then(r => { if (r.ok) location.replace(D.named + location.hash); }).catch(() => { });
+}
+
+$("#q").addEventListener("input", () => { const l = at().l || shelves[0]; if (l) drawList(l); });
+$("#sort").value = keep.get("sort", "title");
+$("#sort").addEventListener("change", e => { keep.set("sort", e.target.value); const l = at().l || shelves[0]; if (l) drawList(l); });
+$("#look").addEventListener("click", e => { if (e.target.dataset.look) { keep.set("look", e.target.dataset.look); const l = at().l || shelves[0]; if (l) drawList(l); } });
+$("#to-shelf").addEventListener("click", () => back(""));
+addEventListener("hashchange", () => { if (!location.hash.includes("/") && here.split("/")[0] !== location.hash) $("#q").value = ""; show(); });
+WIDE.addEventListener("change", show);
+take(D);
+if ($("#plain")) $("#plain").remove();
+$("#app").hidden = false;
+if (shelves.length === 1 && !location.hash && !LIVE) location.replace("#" + shelves[0].id);
+show();
+</script>
+</body>
+</html>

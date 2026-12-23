@@ -1,6 +1,7 @@
-"""Make packaging/windows/icon.ico from the app icon src/shelfwise/web/icon.svg.
+"""Make packaging/windows/icon.ico, and the icon of the phone page (src/shelfwise/web/icon-192.png),
+from the app icon src/shelfwise/web/icon.svg.
 
-Only needed after changing the icon; icon.ico is committed. Each size is drawn
+Only needed after changing the icon; both are committed. Each size is drawn
 from the SVG (sharper than shrinking one big picture). Needs Playwright with
 Chromium and Pillow:  pip install playwright pillow && playwright install chromium
 
@@ -37,6 +38,7 @@ def main() -> None:
     big = images[-1]
     big.save(HERE / "icon.ico", format="ICO", sizes=[(s, s) for s in SIZES], append_images=images[:-1])
     big.save(HERE / "icon-256.png")
+    big.resize((192, 192), Image.Resampling.LANCZOS).save(SVG.with_name("icon-192.png"), optimize=True)
     print(f"wrote {HERE / 'icon.ico'}")
 
 

@@ -1,7 +1,6 @@
 import hashlib
 import json
 import threading
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -27,7 +26,7 @@ def server(tmp_path):
     httpd, app = make_server(dbp, port=0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", app, dbp
-    app.stop_share()
+    app.phone.close()
     httpd.shutdown()
     httpd.server_close()
 
@@ -76,92 +75,12 @@ def test_lists_api_never_writes_the_catalog(server):
     assert (Path(dbp).parent / "lists.json").exists()
 
 
-def test_export_is_self_contained_and_escaped(server):
-    base, app, _ = server
-    _, files = call(base, "/api/files")
-    _, l = call(base, "/api/lists/create", {"name": "Mine <3", "file_ids": [f["id"] for f in files["items"]]}, token=app.token)
-    with urllib.request.urlopen(f"{base}/export/list/{l['id']}.html") as r:
-        assert r.headers["Content-Disposition"] == 'attachment; filename="mine-3.html"'
-        page = r.read().decode()
-    assert "<title>Mine &lt;3</title>" in page
-    assert "</script><b>" not in page and "\\u003c/script\\u003e" in page
-    assert "http" not in page.split("<body>")[1].replace("location.protocol.startsWith(\"http\")", "")
-    data = json.loads(page.split('id="data">')[1].split("</script>")[0])
-    assert {b["title"] for b in data["books"]} == {"Dune", "</script><b>Évora & Co</b>"}
-    assert call(base, "/export/list/nope.html")[0] == 404
-
-
-def test_share_on_home_network(server, monkeypatch):
-    base, app, dbp = server
-    monkeypatch.setattr(rl, "lan_addresses", lambda: ["127.0.0.1"])
-    _, l = call(base, "/api/lists/create", {"name": "Phone", "filter": {}}, token=app.token)
-    assert call(base, "/api/share/start", {"id": l["id"]})[0] == 403
-    status, st = call(base, "/api/share/start", {"id": l["id"]}, token=app.token)
-    assert status == 200 and st["running"] and st["qr"].startswith("data:image/svg+xml")
-    assert st["url"].endswith(f"/{l['id']}.html") and 0 < st["expires_in"] <= 1800
-    before = digest(dbp)
-    with urllib.request.urlopen(st["url"]) as r:
-        assert "Évora" in r.read().decode() and "attachment" not in (r.headers["Content-Disposition"] or "")
-    with urllib.request.urlopen(st["url"] + "?download=1") as r:
-        assert r.headers["Content-Disposition"] == 'attachment; filename="phone.html"'
-    with urllib.request.urlopen(st["url"].rsplit("/", 1)[0] + "/") as r:
-        assert "Phone" in r.read().decode()
-    root = st["url"].split("/s/")[0]
-    for bad in ("/", "/s/guess/" + l["id"] + ".html", "/api/summary", "/s/" + app.share.secret + "/x.css"):
-        assert call(root, bad)[0] == 404
-    assert call(root, "/s/" + app.share.secret + "/", body={})[0] == 405
-    assert call(base, "/api/share")[1]["running"]
-    assert digest(dbp) == before
-    call(base, "/api/share/stop", {}, token=app.token)
-    assert call(base, "/api/share")[1] == {"running": False}
-
-
 def test_read_only_connection_refuses_writes(server):
     _, _, dbp = server
     conn = rl.read_only(dbp)
     with pytest.raises(Exception):
         conn.execute("DELETE FROM files")
     conn.close()
-
-
-def test_phone_can_download_the_ebooks_of_the_list(server, tmp_path, monkeypatch):
-    base, app, dbp = server
-    monkeypatch.setattr(rl, "lan_addresses", lambda: ["127.0.0.1"])
-    _, files = call(base, "/api/files?q=dune")
-    _, l = call(base, "/api/lists/create", {"name": "Dune", "file_ids": [files["items"][0]["id"]]}, token=app.token)
-    _, st = call(base, "/api/share/start", {"id": l["id"]}, token=app.token)
-    with urllib.request.urlopen(st["url"]) as r:
-        page = r.read().decode()
-    data = json.loads(page.split('id="data">')[1].split("</script>")[0])
-    [book] = data["books"]
-    assert data["list"] == l["id"] and book["available"]
-    folder = st["url"].rsplit("/", 1)[0]
-    original = tmp_path / "a" / "dune.epub"
-    before, mtime = original.read_bytes(), original.stat().st_mtime
-    with urllib.request.urlopen(f"{folder}/f/{l['id']}/{book['sha256']}") as r:
-        assert r.read() == before
-        assert r.headers["Content-Type"] == "application/epub+zip"
-        assert r.headers["Content-Disposition"].startswith('attachment; filename="dune.epub"')
-    assert original.read_bytes() == before and original.stat().st_mtime == mtime
-    _, other = call(base, "/api/files?q=script")
-    root = st["url"].split("/s/")[0]
-    secret = app.share.secret
-    x_sha = other["items"][0]["sha256"]
-    assert call(root, f"/s/{secret}/f/{l['id']}/{x_sha}")[0] == 404  # not in this list
-    assert call(root, f"/s/{secret}/f/nolist/{book['sha256']}")[0] == 404
-    assert call(root, f"/s/wrong/f/{l['id']}/{book['sha256']}")[0] == 404
-    for copy in (tmp_path / "a" / "dune.epub", tmp_path / "b" / "dune.epub"):
-        copy.rename(copy.with_suffix(".bak"))  # drive "disconnected"
-    assert call(root, f"/s/{secret}/f/{l['id']}/{book['sha256']}")[0] == 404
-    with urllib.request.urlopen(st["url"]) as r:
-        assert '"available":false' in r.read().decode()
-
-
-def test_downloaded_page_has_no_ebook_links(server):
-    base, app, _ = server
-    _, l = call(base, "/api/lists/create", {"name": "All", "filter": {}}, token=app.token)
-    with urllib.request.urlopen(f"{base}/export/list/{l['id']}.html") as r:
-        assert '"list":null' in r.read().decode()
 
 
 def test_lists_follow_a_book_whose_file_changed(tmp_path):

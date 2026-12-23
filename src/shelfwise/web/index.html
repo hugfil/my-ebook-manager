@@ -307,7 +307,36 @@
 
       <!-- Lists -->
       <section class="view" id="view-lists" hidden>
-        <p class="hint">Make a list in the <b>Library</b>: tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. Then send the list to your phone.</p>
+        <p class="hint">Make a list in the <b>Library</b>: tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds.</p>
+        <div class="panel phone-panel">
+          <div class="list-head">
+            <h2>Phones and tablets</h2>
+            <span class="sub" id="phone-state"></span>
+            <span class="list-actions"><button type="button" class="link" id="phone-off" hidden>Turn off</button></span>
+          </div>
+          <p class="hint" id="phone-intro">See your lists, with covers and details, from an icon on your phone or tablet. It stays up to date by itself: scan one QR code, once for each device. Works on your home Wi-Fi while Shelfwise is open; nothing goes through the internet.</p>
+          <p class="error" id="phone-error" hidden></p>
+          <div class="share-actions">
+            <button type="button" id="phone-on">Show QR code</button>
+            <button type="button" id="phone-setup" class="secondary" aria-expanded="false" hidden>Show QR code</button>
+            <button type="button" id="phone-new" class="secondary" title="The address used until now stops working on every device" hidden>New address…</button>
+            <a class="button secondary" href="/export/lists.html" download title="The lists shown on your devices, with covers and details, in one file for when you are away from home">Save one file with all lists</a>
+          </div>
+          <div id="phone-out" class="share-out" hidden>
+            <img id="phone-qr" alt="QR code with the address of your lists" width="180" height="180">
+            <div>
+              <p><b>Once for each device</b></p>
+              <ol>
+                <li>Connect it to the same Wi-Fi as this computer and scan the code with its camera.</li>
+                <li>In the browser's menu (on an iPhone or iPad, <b>Share</b>), choose <b>Add to Home Screen</b>.</li>
+              </ol>
+              <p>From then on, open the icon. There is nothing to send again.</p>
+              <p class="sub">Or type: <code id="phone-url"></code></p>
+              <p class="sub" id="phone-others"></p>
+              <p class="sub">Not loading? Windows may ask once to let Shelfwise use the network: allow it on <b>private networks</b>.</p>
+            </div>
+          </div>
+        </div>
         <div class="lists-grid">
           <div class="panel">
             <h2>Your lists</h2>
@@ -318,7 +347,7 @@
             <ul class="list-index" id="list-index"></ul>
             <details class="help">
               <summary>How this works</summary>
-              <p>A list is a selection of books to look at on your phone, also without internet. Lists are kept in their own file: the catalog and your ebook files are only read, never changed.</p>
+              <p>A list is a selection of books, to see on your phone or tablet or to copy together. Lists are kept in their own file: the catalog and your ebook files are only read, never changed.</p>
             </details>
           </div>
           <div class="panel" id="list-panel" hidden>
@@ -330,22 +359,9 @@
                 <button type="button" class="link danger-link" id="list-delete">Delete list</button>
               </span>
             </div>
-            <div class="share-box">
-              <div class="share-actions">
-                <button type="button" id="share-start">Send to phone (QR code)</button>
-                <a class="button secondary" id="list-download" href="#" download>Download page (.html)</a>
-              </div>
-              <div id="share-out" class="share-out" hidden>
-                <img id="share-qr" alt="QR code with the address of this list" width="180" height="180">
-                <div>
-                  <p><b>Scan with the phone's camera</b> (same Wi-Fi as this computer). On the page, tap <b>download it</b> to keep the list on the phone for offline use, and tap a book for <b>Download ebook</b> to copy the book itself to the phone (its drive must be connected).</p>
-                  <p class="sub">Or type: <code id="share-url"></code></p>
-                  <p class="sub" id="share-other"></p>
-                  <p class="sub"><span id="share-left"></span> · only reading, at a secret address. <button type="button" class="link" id="share-stop">Stop sharing now</button></p>
-                  <p class="sub">Not loading? Windows may ask once to let Shelfwise use the network: allow it on <b>private networks</b>.</p>
-                </div>
-              </div>
-              <p class="hint">Or copy the downloaded page to the phone by cable, Google Drive or OneDrive, and open it there.</p>
+            <div class="share-actions">
+              <label class="toggle"><input type="checkbox" id="list-on-phone">Show on phones and tablets</label>
+              <a class="button secondary" id="list-download" href="#" download title="One file with this list, its covers and details, to open on any device">Save list as a file</a>
             </div>
             <div class="table-wrap list-wrap"><table class="grid"><thead><tr><th>Title</th><th>Authors</th><th>Category</th><th class="num">Year</th><th>Format</th><th></th></tr></thead><tbody id="list-books"></tbody></table></div>
             <p class="sub" id="list-gone" hidden></p>
@@ -692,14 +708,16 @@
 
             <article class="panel topic" id="help-lists" data-page="lists">
               <h2>Lists</h2>
-              <p>A list is a selection of books to look at on your phone, also without internet.</p>
+              <p>A list is a selection of books, to see on your phone or tablet or to copy together.</p>
               <dl>
                 <div><dt>Making a list</dt><dd>In the Library, tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. You can also create an empty list here and fill it later.</dd></div>
-                <div><dt>Send to phone (QR code)</dt><dd>Point the phone's camera at the code. The phone must be on the same Wi-Fi as this computer. The page has search, sorting and the details of each book.</dd></div>
-                <div><dt>Keep the list on the phone</dt><dd>On the phone's page, tap <b>download it</b>. The saved page works without internet.</dd></div>
-                <div><dt>Download ebook</dt><dd>On the phone's page, tap a book to copy the book itself to the phone. Its drive must be connected to this computer.</dd></div>
-                <div><dt>When sharing ends</dt><dd>After 30 minutes, when you press <b>Stop sharing now</b>, or when Shelfwise quits. Only the books of that list can be read, at a secret address.</dd></div>
-                <div><dt>Download page (.html)</dt><dd>Saves the list as one file, to copy to the phone by cable, Google Drive or OneDrive.</dd></div>
+                <div><dt>Phones and tablets</dt><dd>Press <b>Show QR code</b>, scan it with the device and add the page to its home screen, once for each device. The icon then always shows your lists as they are now. The device must be on your home Wi-Fi, and Shelfwise open on this computer. It stays on the next time you open Shelfwise, until you press <b>Turn off</b>.</dd></div>
+                <div><dt>On the device</dt><dd><b>My shelf</b> has all your lists, with search, sorting, covers and the details of each book. <b>New</b> marks books added since that device last opened the list.</dd></div>
+                <div><dt>Download ebook</dt><dd>On the device, open a book to copy the book itself there. It comes from your library folder, or from where it was scanned when it is not there. That drive must be connected to this computer. If the browser warns about the download, choose to keep the file: it comes from your own computer.</dd></div>
+                <div><dt>Show on phones and tablets</dt><dd>Turn it off in a list to keep that list out of your devices.</dd></div>
+                <div><dt>Away from home</dt><dd><b>Save one file with all lists</b> makes a single page with everything inside, covers too, which opens without any network. Copy it to the device by cable, or use <b>Save a copy</b> on the device. It does not update itself: replace it when your lists change.</dd></div>
+                <div><dt>New address…</dt><dd>Makes the icons on every device stop working, for example if someone else has the address. Scan the new code to set up your devices again.</dd></div>
+                <div><dt>What devices can do</dt><dd>Only read. They see the lists you show, at a secret address on your home network, and cannot change the catalog or your files.</dd></div>
                 <div><dt>Removing</dt><dd>Removing a book from a list, or deleting a list, does not remove any book from the catalog.</dd></div>
               </dl>
             </article>
@@ -817,7 +835,7 @@
                 <div><dt>A title or author is wrong</dt><dd>Open the book and use <b>Edit title &amp; author</b>. For many books at once, tick them in the Library and use <b>More</b>, <b>Title from file name</b>.</dd></div>
                 <div><dt>The same book appears twice</dt><dd>Its files have different titles or authors, so they are not matched. Correct them so that they are the same, and the book shows up in Duplicates.</dd></div>
                 <div><dt>New books do not appear</dt><dd>Scan the folder again. Shelfwise does not watch folders by itself.</dd></div>
-                <div><dt>The phone does not open the list</dt><dd>Check that both are on the same Wi-Fi, and that the phone is not using mobile data. If Windows asks, allow Shelfwise on <b>private networks</b>. You can also use <b>Download page (.html)</b>.</dd></div>
+                <div><dt>The phone or tablet does not open the lists</dt><dd>Check that Shelfwise is open on this computer, that both are on the same Wi-Fi, and that the device is not using mobile data or a VPN. If Windows asks, allow Shelfwise on <b>private networks</b>. If the icon stopped working after the computer or router was restarted, scan the code again: the computer may have another number on the network.</dd></div>
                 <div><dt>The online lookup finds nothing or fails</dt><dd>The book's details show the reason. A service that cannot be used is skipped for the rest of the run. Google Books needs your own key, in Settings.</dd></div>
                 <div><dt>“Shelfwise was updated while this server was running”</dt><dd>The page is newer than the program behind it. Click <b>Quit</b> and open Shelfwise again.</dd></div>
               </dl>
@@ -853,7 +871,7 @@
                 <div><dt>Kept</dt><dd>The version you chose in Duplicates. It is the one copied to the library.</dd></div>
                 <div><dt>Library</dt><dd>The page with every book in the catalog, on any drive.</dd></div>
                 <div><dt>Library folder</dt><dd>The folder where Copy to library puts one copy of each book. “In library” and “copied” are about this folder.</dd></div>
-                <div><dt>List</dt><dd>A selection of books with a name, to see on your phone or to copy together.</dd></div>
+                <div><dt>List</dt><dd>A selection of books with a name, to see on your phone or tablet or to copy together.</dd></div>
                 <div><dt>Metadata</dt><dd>The details stored inside an ebook file: title, authors, publisher, year, subjects and so on.</dd></div>
                 <div><dt>Not reachable</dt><dd>In the copy preview: no file of the book can be read now, so it cannot be copied.</dd></div>
                 <div><dt>Online lookup</dt><dd>Asking Open Library or Google Books about a book. It only happens when you ask for it.</dd></div>

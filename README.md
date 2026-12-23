@@ -142,7 +142,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   *New*, and each book is shown beside its current name; letters, separators
   and the raw templates are under *Advanced*) and **preview and copy**. **History** shows which files elsewhere
   could now be deleted and the past runs, which can be undone.
-- **Lists**: reading lists to look at on your phone, also offline. See below.
+- **Lists**: reading lists to see on your phone and tablet, always up to date at
+  home. See below.
 - **Drives & scan**: scan a folder (with a folder picker), watch progress,
   **stop** a scan (what was read so far is kept; scanning again finishes it), rescan folders of drives that are connected, and **rename** a drive or
   **remove** it from the catalog (see below).
@@ -162,7 +163,7 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 ![Drives & scan](docs/screenshots/drives.png)
 ![Copy to library: names and folders](docs/screenshots/templates.png)
 ![Copy to library: preview](docs/screenshots/consolidate.png)
-![Lists: send to the phone](docs/screenshots/lists.png)
+![Lists: phones and tablets](docs/screenshots/lists.png)
 ![Help](docs/screenshots/help.png)
 
 Options: `--port 8765` (default; the next free port is used if busy) and
@@ -180,34 +181,48 @@ connected then. After that it is kept as a small image in the `covers` folder
 beside the catalog and is shown even without the drive. That folder can be
 deleted at any time; the covers are made again when needed.
 
-### Lists for your phone
+### Lists on your phone and tablet
 
 Pick books in the **Library** and keep them as a named list: tick books and use
 **Add to list**, or search and filter and use **Save as list…** to take every
-match. In the **Lists** tab, each list can be:
+match. Then, in **Lists**:
 
-- **Sent to the phone with a QR code.** Shelfwise starts a second, read-only
-  server on your home network (port 8790 or the next free one), at a random
-  secret address. Scan the code with the phone's camera (same Wi-Fi), then tap
-  **download it** on the page to keep the list for offline use. Sharing stops by
-  itself after 30 minutes, with **Stop sharing now**, or when Shelfwise quits.
+1. Under **Phones and tablets**, press **Show QR code**.
+2. Scan it with the device's camera, on the same Wi-Fi.
+3. In the browser's menu, choose **Add to Home Screen**.
+
+That is done once for each device. The icon opens **My shelf**, which has all
+your lists as they are now, with covers, search, sorting, the details of each
+book and what was added since the last time. There is nothing to send again. On
+a tablet the lists, the covers and the book are side by side.
+
+![My shelf on a phone](docs/screenshots/phone.png)
+![My shelf on a tablet](docs/screenshots/tablet.png)
+
+- **It stays at home.** Shelfwise answers devices with a second, read-only
+  server on your home network, at a secret address that stays the same (port
+  8790 or the next free one, kept in `phone.json` beside the catalog). It works
+  while Shelfwise is open. Nothing goes through the internet or another service.
   The first time, Windows may ask whether Shelfwise may use the network: allow
   it on **private networks**.
-- **Downloaded as one `.html` file** to copy to the phone by cable, Google Drive
-  or OneDrive.
+- **You choose what is seen.** Turn off **Show on phones and tablets** in a list
+  to leave it out. **New address…** makes every icon made before stop working.
+- **Download ebook**, in a book, copies the file from the computer to the device,
+  to read in any reader app. Only books of the lists shown can be downloaded,
+  from your library folder when the book is there, and only from drives that are
+  connected. The page shows where each book is kept in the library.
+- **Away from home**, use **Save one file with all lists**: one `.html` page with
+  the lists, covers and details inside, which needs no network. It does not
+  update itself.
 
-The page works with no internet: search (accents ignored), sort by title,
-author, year, category or format, and tap a book for its details and the drives
-and folders where it is stored.
-
-While the page is open from the QR code, each book also has a **Download ebook**
-button: the file comes from the computer to the phone over the home Wi-Fi, to
-read offline in any EPUB or PDF reader app. Only books of that list can be
-downloaded, only from drives that are connected, and the files are only read.
+If the computer gets another number on the network, an icon made with its number
+stops working. When the device understands the computer's name (`my-pc.local`),
+the page moves to that name by itself, so the icon keeps working. Otherwise scan
+the code again, or reserve the computer's address in your router.
 
 Lists are kept in `lists.json` next to the catalog. Making, changing or deleting
-a list, exporting it and sharing it **never write to the catalog** (it is
-opened read-only for this) and never touch your ebook files.
+a list, saving it as a file and showing it on devices **never write to the
+catalog** (it is opened read-only for this) and never touch your ebook files.
 
 ## Command line
 
@@ -570,8 +585,8 @@ shelfwise book reset 12                # back to what the file says
 - [x] Rename and consolidation previews in the UI.
 - [x] **Categories** from file subjects, folders, keywords and optional online
   lookup, with manual and bulk editing.
-- [x] **Lists** of books for the phone: offline HTML page, shared on the home
-  network with a QR code.
+- [x] **Lists** on phones and tablets: a fixed address on the home network, with
+  covers, and one file for away from home.
 - [x] **Export for Calibre** with your titles, authors, categories and covers.
 - [x] **Covers** from the files themselves, beside every title.
 
