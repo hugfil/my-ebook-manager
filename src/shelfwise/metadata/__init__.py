@@ -49,6 +49,9 @@ class BookMeta:
     language: str | None = None
     pages: int | None = None
     subjects: list[str] = field(default_factory=list)  # genres / keywords from the file
+    description: str | None = None  # this and the series are not kept in the catalog
+    series: str | None = None
+    series_index: float | None = None
     source: str | None = None  # 'embedded' | 'filename' | 'mixed' (title from the name)
     error: str | None = None
 
@@ -79,6 +82,13 @@ def parse_year(value: str | None) -> int | None:
         return None
     m = re.search(r"(1[5-9]\d{2}|20\d{2})", str(value))
     return int(m.group(1)) if m else None
+
+
+def parse_number(value: str | None) -> float | None:
+    """A place in a series: '2', '2.5'."""
+    import re
+
+    return float(value) if value and re.fullmatch(r"\d{1,6}(\.\d{1,4})?", value.strip()) else None
 
 
 def clean(value) -> str | None:

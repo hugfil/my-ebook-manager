@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from . import BookMeta, clean, parse_year
+from . import BookMeta, clean, parse_number, parse_year
 
 NS = {
     "c": "urn:oasis:names:tc:opendocument:xmlns:container",
@@ -35,9 +35,21 @@ def extract_epub(path: Path) -> BookMeta:
             raise ValueError("OPF has no metadata")
 
         identifiers: list[str] = []
+        collections: list[tuple[str | None, str]] = []
+        positions: dict[str, float | None] = {}
         for el in md.iter():
             name = _local(el.tag)
             text = clean(el.text)
+            if name == "meta":
+                if el.get("name") == "calibre:series":
+                    meta.series = clean(el.get("content"))
+                elif el.get("name") == "calibre:series_index":
+                    meta.series_index = parse_number(el.get("content"))
+                elif el.get("property") == "belongs-to-collection" and text:  # EPUB 3
+                    collections.append((el.get("id"), text))
+                elif el.get("property") == "group-position":
+                    positions[(el.get("refines") or "").lstrip("#")] = parse_number(text)
+                continue
             if not text:
                 continue
             if name == "title" and not meta.title:
@@ -52,6 +64,8 @@ def extract_epub(path: Path) -> BookMeta:
                 meta.publisher = text
             elif name == "language" and not meta.language:
                 meta.language = text
+            elif name == "description" and not meta.description:
+                meta.description = text
             elif name == "date" and not meta.year:
                 meta.year = parse_year(text)
             elif name == "identifier":
@@ -62,4 +76,6 @@ def extract_epub(path: Path) -> BookMeta:
                 else:
                     identifiers.append(text)
         meta.set_isbn(*identifiers)
+        if collections and not meta.series:
+            meta.series, meta.series_index = collections[0][1], positions.get(collections[0][0] or "")
     return meta

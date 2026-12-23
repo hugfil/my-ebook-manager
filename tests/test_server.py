@@ -151,7 +151,7 @@ def test_help_covers_every_page():
     html = (Path(server.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
     pages = set(re.findall(r'class="tab" data-view="(\w+)"', html)) - {"help"}
     topics = re.findall(r'<article class="panel topic" id="help-\w+" data-page="(\w+)"', html)
-    assert len(pages) == 8 and sorted(topics) == sorted(pages)
+    assert len(pages) == 9 and sorted(topics) == sorted(pages)
     glossary = html.split('id="help-glossary"')[1].split("</article>")[0]
     terms = [t.casefold() for t in re.findall(r"<dt>(.+?)</dt>", glossary)]
     assert len(terms) > 20 and terms == sorted(set(terms))
@@ -659,3 +659,43 @@ def test_repeated_files_in_the_library(server, tmp_path):
     assert call(base, "/api/open", {"library_path": "../c.sqlite"}, token=app.token)[0] == 404
     call(base, "/api/repeats/purge", {}, token=app.token)
     assert _wait_job(base)["result"]["deleted"] == 1
+
+
+def test_export_for_calibre(server, tmp_path):
+    base, app, _ = server
+    c = call(base, "/api/calibre")[1]
+    assert c["library"] == "" and c["folder"] and c["scan_calibre"] is False
+    assert call(base, "/api/calibre/books")[1]["books"] == []  # nothing in a library yet
+    lib, out = tmp_path / "lib", tmp_path / "for calibre"
+    one = call(base, "/api/files")[1]["items"][0]["id"]
+    call(base, "/api/organize/plan", {"dest": str(lib)}, token=app.token)
+    call(base, "/api/consolidate", {"dest": str(lib)}, token=app.token)
+    assert app.job.done.wait(10)
+    call(base, "/api/organize/plan", {"dest": str(lib)}, token=app.token)
+    made = call(base, "/api/lists/create", {"name": "To read", "file_ids": [one]}, token=app.token)[1]
+    d = call(base, "/api/calibre/books")[1]
+    assert [(b["title"], b["formats"], b["undecided"], b["lists"]) for b in d["books"]] == [("Dune", ["epub"], True, [made["id"]])] * 2
+    assert d["lists"] == [{"id": made["id"], "name": "To read", "partial": False}]
+    for bad in ({"folder": "", "picked": [d["books"][0]["id"]]}, {"folder": str(out), "picked": []}):
+        assert call(base, "/api/calibre/export", bad, token=app.token)[0] == 400
+    call(base, "/api/calibre/export", {"folder": str(out), "picked": [d["books"][0]["id"]]}, token=app.token)
+    assert app.job.done.wait(10) and call(base, "/api/job")[1]["result"]["files"] == 1
+    c = call(base, "/api/calibre")[1]
+    assert c["exported"] and c["folder"] == str(out)
+    status, r = call(base, "/api/calibre/clear", {}, token=app.token)
+    assert status == 200 and r["deleted"] == 2 and not out.exists()
+    assert call(base, "/api/calibre/clear", {}, token=app.token)[0] == 400
+    call(base, "/api/calibre/settings", {"scan_calibre": True}, token=app.token)
+    assert call(base, "/api/calibre")[1]["scan_calibre"] is True
+
+
+def test_calibre_options_are_only_on_their_page():
+    import re
+    from pathlib import Path
+
+    from shelfwise import server
+
+    html = (Path(server.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+    views = html.split('<section class="view" id="view-')[1:]
+    assert [v.split('"')[0] for v in views if "Calibre" in v] == ["calibre", "help"]

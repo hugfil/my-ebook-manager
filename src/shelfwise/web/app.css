@@ -777,3 +777,32 @@ button.link.t1:hover:enabled { text-decoration: none; }
 .topic code { font: 12px ui-monospace, Consolas, monospace; background: var(--line-soft); border-radius: var(--r-xs); padding: 1px 5px; }
 ::highlight(help) { background-color: var(--hl); }
 @media (max-width: 1000px) { .topic dl > div { grid-template-columns: 1fr; } }
+
+/* Calibre page */
+.cal-pick { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; }
+.cal-pick[hidden] { display: none; }
+.cal-pick .facets { position: static; height: 560px; max-height: none; box-shadow: none; }
+.cal-pick .facet-head { margin-top: 8px; }
+.cal-pick .facet-note { padding: 4px 8px; font-size: 12px; color: var(--muted); }
+#cal-partial { margin: 0 0 10px; }
+.cal-main { min-width: 0; height: 560px; display: flex; flex-direction: column; }
+.cal-main .toolbar { flex: none; margin-bottom: 10px; }
+.cal-books { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.cal-books > p, .cal-books > .link { margin: 12px 14px; }
+.cal-books .cards { padding: 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.cal-books .cards[hidden] { display: none; }
+.cal-books .card { cursor: pointer; box-shadow: none; }
+.cal-books table { table-layout: fixed; width: 100%; }
+.cal-books th:nth-child(1) { width: 40px; } .cal-books th:nth-child(3) { width: 27%; } .cal-books th:nth-child(4) { width: 136px; } .cal-books th:nth-child(5) { width: 84px; }
+.cal-books td { white-space: normal; overflow-wrap: anywhere; }
+.cal-books td.num { white-space: nowrap; }
+.cal-books td .badge { margin: 1px 4px 1px 0; }
+.cal-books td .cover { width: 38px; height: 56px; font-size: 18px; }
+.cal-books tr.selected, .cal-books tr.selected:hover { background: var(--accent-soft); }
+.cal-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (max-width: 1000px) { .cal-pick { grid-template-columns: 1fr; } .cal-pick .facets { height: auto; max-height: 220px; } }
+.cal-steps { margin: 0 0 14px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+#view-calibre code { overflow-wrap: anywhere; }
+.cal-know ul { margin: 0 0 10px; padding-left: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 6px 32px; color: var(--muted); }
+.cal-know li b { color: var(--text); }
+#view-calibre .toolbar select { width: 190px; }

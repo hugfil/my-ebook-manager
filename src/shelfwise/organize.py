@@ -49,7 +49,7 @@ from typing import Callable, Iterable
 from . import db
 from .metadata import DEFAULT_EXTENSIONS
 from .normalize import AUTHOR_SEP, split_authors
-from .volume import drive_roots, file_path, volume_mounts
+from .volume import calibre_library, drive_roots, file_path, volume_mounts
 
 DEFAULT_FOLDER_TEMPLATE = "{category}"
 DEFAULT_NAME_TEMPLATE = "{author} - {title}[ ({year})]"
@@ -681,6 +681,23 @@ class Plan:
         }
 
 
+_CALIBRE_BOOK_RE = re.compile(r" \(\d+\)$")
+
+
+def _in_calibre(rel_path: str, path: Path | None, seen: dict[Path, bool]) -> bool:
+    """Whether a scanned file belongs to a Calibre library: ``Author/Title (id)/file``. When its
+    drive is not connected that is judged by the folder's name alone, to be on the safe side."""
+    parts = rel_path.split("/")
+    if len(parts) < 3 or not _CALIBRE_BOOK_RE.search(parts[-2]):
+        return False
+    if path is None:
+        return True
+    top = path.parents[2]
+    if top not in seen:
+        seen[top] = (top / "metadata.db").is_file()
+    return seen[top]
+
+
 def _free_space(dest: Path) -> int | None:
     p = dest
     while not p.exists() and p != p.parent:
@@ -718,6 +735,9 @@ def build_plan(
     dest = Path(dest).expanduser()
     if dest.exists() and not dest.is_dir():
         raise OrganizeError(f"not a folder: {dest}")
+    if calibre_library(dest.absolute()):
+        raise OrganizeError(f"{calibre_library(dest.absolute())} is a Calibre library, which only Calibre may change. "
+                            "Choose another folder, and use the Calibre page to add books to it")
     saved_folder, saved_name = templates(conn)
     folder_tpl = saved_folder if folder_template is None else folder_template
     name_tpl = saved_name if name_template is None else name_template
@@ -1665,7 +1685,7 @@ def deletable(conn: sqlite3.Connection, dest: str | os.PathLike) -> dict:
 
     dest = Path(dest).expanduser()
     lib = library_id(dest)
-    out = {"dest": str(dest), "library": lib, "count": 0, "bytes": 0, "files": [], "not_in_library": 0}
+    out = {"dest": str(dest), "library": lib, "count": 0, "bytes": 0, "files": [], "not_in_library": 0, "in_calibre": 0}
     if not lib:
         return out
     in_lib: dict[str, str] = {}
@@ -1686,6 +1706,7 @@ def deletable(conn: sqlite3.Connection, dest: str | os.PathLike) -> dict:
     mounts = volume_mounts(conn, fresh=True)
     files = []
     outside: set[str] = set()
+    calibre_tops: dict[Path, bool] = {}
     for r in conn.execute(
         "SELECT f.*, v.name AS volume FROM files f JOIN volumes v ON v.id = f.volume_id "
         "WHERE f.missing = 0 ORDER BY v.name, f.rel_path"
@@ -1699,6 +1720,9 @@ def deletable(conn: sqlite3.Connection, dest: str | os.PathLike) -> dict:
         elif r["sha256"] in kept_for:
             reason, lib_file = "version you discarded; the kept version is in the library", in_lib[kept_for[r["sha256"]][0]]
         else:
+            continue
+        if _in_calibre(r["rel_path"], p, calibre_tops):
+            out["in_calibre"] += 1  # deleting it there would break Calibre's library
             continue
         files.append({
             "id": r["id"], "volume": r["volume"], "rel_path": r["rel_path"],

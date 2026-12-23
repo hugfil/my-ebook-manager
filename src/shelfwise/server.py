@@ -25,20 +25,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, bookinfo, covers, db
+from . import __version__, bookinfo, calibre, covers, db
 from . import categories as cats
 from . import lists as rl
 from . import organize as org
 from . import repeats
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
-from .scanner import ScanError, scan
+from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
 from .volume import file_path, volume_mounts
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 17
+API_LEVEL = 19
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -524,7 +524,7 @@ def _scan_job(folder: str, name: str | None):
         return {
             "volume": res.volume, "root": res.root, "added": res.added,
             "updated": res.updated, "moved": res.moved, "missing": res.missing,
-            "unchanged": res.unchanged, "errors": res.errors[:50],
+            "unchanged": res.unchanged, "errors": res.errors[:50], "calibre": res.calibre,
         }
     return run
 
@@ -587,6 +587,24 @@ class App:
                 return self._organize_get(conn, path, q)
         if path == "/api/browse":
             return browse(q.get("path"))
+        if path == "/api/calibre":
+            with self.connect() as conn:
+                return {"folder": calibre.default_folder(conn), "library": org.remembered_dest(conn),
+                        "exported": (Path(calibre.default_folder(conn)) / calibre.MARKER).is_file(),
+                        "scan_calibre": includes_calibre(conn)}
+        if path == "/api/calibre/books":
+            with self.connect() as conn:
+                books = calibre.choices(conn)
+            try:
+                lists = self.lists.all()
+            except rl.ListError:
+                lists = []  # the lists file cannot be read: the books are still there to choose
+            here = set().union(*(b["contents"] for b in books))
+            for b in books:
+                contents = set(b.pop("contents"))
+                b["lists"] = [x["id"] for x in lists if contents.intersection(x["shas"])]
+            return {"books": books, "lists": [
+                {"id": x["id"], "name": x["name"], "partial": not here.issuperset(x["shas"])} for x in lists]}
         if path == "/api/lists" or path.startswith("/api/lists/"):
             return self._lists_get(path)
         if path == "/api/share":
@@ -934,6 +952,31 @@ class App:
                            lambda conn, progress: org.update_library(conn, shas, progress=progress))
             self.job.done.wait(3)  # a few renames are done at once: the page then needs no second look
             return self.job.status()
+        if path == "/api/calibre/export":
+            folder = str(body.get("folder") or "").strip()
+            if not folder:
+                raise ApiError(400, "choose a folder for the export")
+            picked = {str(x) for x in body.get("picked") or []}
+            if not picked:
+                raise ApiError(400, "choose the books to export")
+            return self.job.start("calibre", "export for Calibre", lambda conn, progress: calibre.export(
+                conn, folder, picked, progress=progress))
+        if path == "/api/calibre/settings":
+            with self.connect() as conn:
+                db.set_setting(conn, SCAN_CALIBRE, "1" if body.get("scan_calibre") else "0")
+            return {"ok": True}
+        if path in ("/api/calibre/open", "/api/calibre/clear"):
+            if self.job.status().get("running"):
+                raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
+            with self.connect() as conn:
+                folder = calibre.default_folder(conn)
+            try:
+                if path.endswith("clear"):
+                    return calibre.clear(folder)
+            except org.OrganizeError as exc:
+                raise ApiError(400, str(exc))
+            open_path(folder, reveal=False)
+            return {"ok": True}
         if path.startswith("/api/repeats/"):
             return self._repeats_post(path, body)
         if path.startswith(("/api/organize/", "/api/consolidate")):

@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 17;
+const API_LEVEL = 19;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -231,8 +231,8 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp };
-const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help" };
+const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp, calibre: loadCalibre };
+const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help", calibre: "Calibre" };
 let VIEW = null;
 function show(view) {
   if (!VIEWS[view]) view = "home";
@@ -2453,6 +2453,7 @@ $("#report-csv").addEventListener("click", () => {
 
 let polling = null;
 let JOB_STARTED_HERE = false;
+let POLLED_RUNNING = false;  // a job was running when last asked
 async function startJob(path, body) {
   try {
     await api(path, body);
@@ -2469,7 +2470,8 @@ function jobLines(st) {
   const r = st.result || {};
   if (st.kind === "scan") {
     if (st.running) return [`Scanning … ${st.processed} files`, `new ${c.added || 0} · changed ${c.updated || 0} · unchanged ${(c.unchanged || 0) + (c.refreshed || 0)} · errors ${c.error || 0}`];
-    return [`Scan of “${r.volume}” finished.`, `added ${r.added} · updated ${r.updated} · moved ${r.moved} · missing ${r.missing} · unchanged ${r.unchanged} · errors ${r.errors.length}`];
+    return [`Scan of “${r.volume}” finished.`, `added ${r.added} · updated ${r.updated} · moved ${r.moved} · missing ${r.missing} · unchanged ${r.unchanged} · errors ${r.errors.length}`,
+      ...(r.calibre || []).map(p => `Calibre library left out: ${p} (see the Calibre page).`)];
   }
   if (st.kind === "lookup") {
     if (st.running) return [`Looking up online … ${st.processed} books`, `found ${c.found || 0} · not found ${c.not_found || 0} · errors ${c.error || 0}`];
@@ -2493,6 +2495,12 @@ function jobLines(st) {
     if (st.running) return [`Updating the library … ${st.processed} books`];
     return [r.renamed ? `${r.renamed === 1 ? "1 library copy" : `${r.renamed} library copies`} updated.` : "Nothing to update in the library.", `moved or renamed ${r.renamed} · failed ${r.failed}`,
       ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
+  }
+  if (st.kind === "calibre") {
+    if (st.running) return [`Exporting for Calibre … ${plural(c.exported || 0, "book")}`];
+    return [`${plural(r.books, "book")} ready for Calibre.`, `${plural(r.files, "file")} · ${size(r.bytes)} · in ${r.folder}`,
+      ...(r.unavailable ? [`${plural(r.unavailable, "book")} left out or incomplete, because a file cannot be read now (is its drive connected?): ${r.unavailable_titles.slice(0, 5).join(", ")}${r.unavailable > 5 ? "…" : ""}`] : []),
+      ...r.errors.slice(0, 5).map(([t, m]) => `Failed: ${t}: ${m}`)];
   }
   if (st.kind === "repeats") {
     const n = r.groups ? r.groups.filter(g => !g.kept).length : 0;
@@ -2540,12 +2548,13 @@ function renderJob(st) {
       st.running ? h("ul", {}, (st.recent || []).slice(-6).map(([ev, item]) => h("li", {}, `${ev}: ${item}`))) : null,
       errors.length ? h("ul", {}, errors.map(e => h("li", {}, e))) : null);
   }
-  for (const b of $$(".job-btn")) b.disabled = !!st.running;
+  POLLED_RUNNING = !!st.running;
+  for (const b of $$(".job-btn")) b.disabled = POLLED_RUNNING || (b.id === "cal-export" && !cal.picked.size);
   renderPill(st);
 }
 
 // The pill at the top shows a running job on every page; click it to go to its page.
-const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate", repeats: "dupes", aside: "dupes", purge: "dupes" };
+const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate", repeats: "dupes", aside: "dupes", purge: "dupes", calibre: "calibre" };
 let pillTimer = null;
 let JOB_SEEN = false;  // a job ran while this page was open (old results are not shown at load)
 function renderPill(st) {
@@ -2583,6 +2592,7 @@ async function pollJob() {
   const st = await api("/api/job");
   renderJob(st);
   if (!st.running && st.kind === "consolidate" && con.run) await finishCopy(st);
+  if (!st.running && st.kind === "calibre" && cal.waiting) await finishExport(st);
   if (!st.running && st.kind === "update" && UPDATING.shas.length) finishUpdate(st);
   if (!st.running && ["repeats", "aside", "purge"].includes(st.kind)) finishRepeats(st);
   if (!st.running && ["scan", "consolidate", "undo", "update"].includes(st.kind)) forgetRepeats();
@@ -2648,7 +2658,177 @@ function openBrowser(input) {
 }
 $("#browse-btn").addEventListener("click", () => openBrowser($("#scan-folder")));
 $("#browser").addEventListener("close", () => {
-  if ($("#browser").returnValue === "ok" && browsePath && browseInput) browseInput.value = browsePath;
+  if ($("#browser").returnValue !== "ok" || !browsePath || !browseInput) return;
+  const own = browseInput.dataset.subfolder;  // made inside the chosen folder
+  browseInput.value = own && !browsePath.endsWith(own) ? joinPath(browsePath, own) : browsePath;
+});
+
+// ------------------------------------------------------------------ Calibre
+// Its own page: choose books, export them to a folder, then what to do in Calibre.
+
+const cal = { books: [], lists: [], shown: [], picked: new Set(), at: "", look: "list", rows: 0 };
+try { cal.look = localStorage.getItem("shelfwise-cal-look") === "grid" ? "grid" : "list"; } catch (e) { /* storage off */ }
+const CAL_ROWS = 200;  // books drawn at once; the search and the selection cover every book
+const calError = msg => { $("#cal-error").hidden = !msg; $("#cal-error").textContent = msg || ""; };
+
+async function loadCalibre() {
+  try {
+    const [c, b] = await Promise.all([api("/api/calibre"), api("/api/calibre/books")]);
+    cal.books = b.books;
+    cal.lists = b.lists;
+    const ids = new Set(b.books.map(x => x.id));
+    cal.picked = new Set([...cal.picked].filter(id => ids.has(id)));
+    if (!$("#cal-folder").value) $("#cal-folder").value = c.folder;
+    $("#cal-scans").checked = c.scan_calibre;
+    $("#cal-gone").hidden = ids.size > 0;
+    $("#cal-pick").hidden = !ids.size;
+    $("#cal-gone").textContent = c.library ? `There are no books to show from your library folder, ${c.library}. If it is on an external disk, connect it and open this page again.`
+      : "You have no library folder yet. Copy books to one first, in Copy to library.";
+    showExport(c);
+    renderCalibre();
+  } catch (e) { toast(e.message, true); }
+}
+function showExport(c) {
+  $("#cal-add").hidden = $("#cal-replaces").hidden = !c.exported;
+  $("#cal-where").textContent = c.folder;
+}
+
+// what the column on the left can show: "" (all), "picked", "list:<id>", "cat:<path>", "none"
+function calFilter(at) {
+  const i = at.indexOf(":"), value = at.slice(i + 1);
+  if (at === "picked") return b => cal.picked.has(b.id);
+  if (at === "none") return b => !b.category;
+  if (at.startsWith("list:")) return b => b.lists.includes(value);
+  if (at.startsWith("cat:")) return b => b.category === value || b.category.startsWith(value + "/");
+  return () => true;
+}
+function renderCalFacets() {
+  const count = at => cal.books.filter(calFilter(at)).length;
+  const item = (at, label, cls = "") => h("button", { type: "button", class: "facet " + cls + (cal.at === at ? " on" : ""), title: label,
+    onclick: () => { cal.at = at; renderCalibre(); } }, h("span", { class: "name" }, label), h("span", { class: "n" }, count(at)));
+  const paths = new Set();  // every category with books here, and the levels above it
+  for (const b of cal.books) b.category.split("/").reduce((up, p) => { const path = up ? up + "/" + p : p; if (p) paths.add(path); return path; }, "");
+  const tree = [...paths].sort((x, y) => plain(x.replaceAll("/", "\u0001")).localeCompare(plain(y.replaceAll("/", "\u0001"))));
+  put($("#cal-facets"),
+    item("", "Whole library"), item("picked", "Selected"),
+    h("div", { class: "facet-head" }, "Your lists"), ...cal.lists.map(l => item("list:" + l.id, l.name)),
+    cal.lists.length ? null : h("div", { class: "facet-note" }, "None yet. Make one in Lists."),
+    h("div", { class: "facet-head" }, "Categories"),
+    ...tree.map(p => item("cat:" + p, p.split("/").pop(), "depth-" + Math.min(p.split("/").length - 1, 3))),
+    count("none") ? item("none", "No category", "warn") : null);
+}
+
+const CAL_SORT = {
+  title: b => plain(b.title), authors: b => b.authors ? plain(b.authors) : "\uffff", category: b => b.category ? plain(b.category) : "\uffff",
+};
+function renderCalibre(keep = false) {
+  const words = plain($("#cal-q").value).split(/\s+/).filter(Boolean), sort = $("#cal-sort").value;
+  cal.shown = cal.books.filter(calFilter(cal.at)).filter(b => { const t = plain(`${b.title} ${b.authors} ${b.category}`); return words.every(w => t.includes(w)); });
+  if (sort === "new") cal.shown.sort((x, y) => y.copied_at.localeCompare(x.copied_at));
+  else cal.shown.sort((x, y) => CAL_SORT[sort](x).localeCompare(CAL_SORT[sort](y)));
+  if (!keep) { cal.rows = CAL_ROWS; $("#cal-books").scrollTop = 0; }
+  $$("#cal-look button").forEach(b => mark(b, b.dataset.look === cal.look));
+  const grid = cal.look === "grid", some = cal.shown.slice(0, cal.rows);
+  $("#cal-table").hidden = grid;
+  $("#cal-grid").hidden = !grid;
+  $("#cal-none").hidden = cal.shown.length > 0;
+  const list = cal.at.startsWith("list:") && cal.lists.find(l => "list:" + l.id === cal.at), empty = list && !cal.books.some(calFilter(cal.at));
+  $("#cal-partial").hidden = !list || !list.partial || empty;
+  $("#cal-none").textContent = empty ? (list.partial ? "None of the books in this list are in your library folder. Copy them first, in Copy to library." : "This list is empty. Add books to it from the Library.")
+    : cal.at === "picked" && !words.length ? "Nothing selected yet. Choose a list or a category, and tick books." : "No books match.";
+  put($("#cal-grid"), ...(grid ? some.map(calCard) : []));
+  put($("#cal-list"), ...(grid ? [] : some.map(calRow)));
+  $("#cal-more").hidden = cal.shown.length <= cal.rows;
+  $("#cal-more").textContent = `Show more (${cal.shown.length - cal.rows} not shown)`;
+  countCalibre();
+}
+// a click anywhere on a book ticks it
+function calPickable(b, el, box) {
+  const paint = () => { box.checked = cal.picked.has(b.id); el.classList.toggle("selected", box.checked); };
+  el.addEventListener("click", e => {
+    if (e.target.tagName === "LABEL") return;  // it clicks its box, which comes here too
+    cal.picked.has(b.id) ? cal.picked.delete(b.id) : cal.picked.add(b.id);
+    paint();
+    countCalibre();
+  });
+  paint();
+  return el;
+}
+const calBox = b => h("input", { type: "checkbox", "aria-label": `Select ${b.title}` });
+const calNote = b => b.undecided ? h("span", { title: "The library has more than one version of it: choose in Duplicates" }, " · more than one version") : null;
+function calRow(b) {
+  const box = calBox(b);
+  return calPickable(b, h("tr", {}, h("td", { class: "pick" }, box),
+    h("td", { title: b.title }, withCover(b.id, b.title, h("div", { class: "cal-title" }, b.title), h("div", { class: "sub" }, b.authors || "—", calNote(b)))),
+    h("td", { class: "sub", title: b.category }, b.category.replaceAll("/", "/\u200b") || "—"), h("td", {}, b.formats.map(fmtBadge)), h("td", { class: "num" }, size(b.size))), box);
+}
+function calCard(b) {
+  const box = calBox(b);
+  return calPickable(b, h("li", { class: "card", title: [b.title, b.authors, b.category].filter(Boolean).join("\n") }, coverOf(b.id, b.title),
+    h("div", { class: "txt" }, h("div", { class: "ttl" }, h("span", { class: "t1" }, b.title)), h("div", { class: "t2" }, b.authors || "—")),
+    h("div", { class: "tags" }, h("label", { class: "pick" }, box), b.formats.map(fmtBadge))), box);
+}
+function countCalibre() {
+  const n = cal.picked.size, chosen = cal.books.filter(b => cal.picked.has(b.id));
+  const every = cal.shown.length > 0 && cal.shown.every(b => cal.picked.has(b.id));
+  renderCalFacets();
+  $("#cal-listed").textContent = `${plural(cal.shown.length, "book")} · ${plural(cal.shown.reduce((s, b) => s + b.formats.length, 0), "file")}`;
+  $("#cal-every").textContent = every ? "Unselect these" : `Select ${cal.shown.length === 1 ? "this book" : `all${cal.shown.length ? " " + cal.shown.length : ""}`}`;
+  $("#cal-every").disabled = !cal.shown.length;
+  $("#cal-clear-sel").hidden = !n;
+  $("#cal-export").disabled = !n || POLLED_RUNNING;
+  $("#cal-export").textContent = n ? `Export ${plural(n, "book")}` : "Export";
+  $("#cal-count").textContent = n ? `${plural(chosen.reduce((s, b) => s + b.formats.length, 0), "file")} · ${size(chosen.reduce((s, b) => s + b.size, 0))}` : "Select books above first.";
+}
+$("#cal-every").addEventListener("click", () => {
+  const every = cal.shown.every(b => cal.picked.has(b.id));
+  for (const b of cal.shown) every ? cal.picked.delete(b.id) : cal.picked.add(b.id);
+  renderCalibre(true);
+});
+$("#cal-clear-sel").addEventListener("click", () => { cal.picked.clear(); renderCalibre(true); });
+$("#cal-more").addEventListener("click", () => { cal.rows += CAL_ROWS; renderCalibre(true); });
+$("#cal-q").addEventListener("input", debounce(() => renderCalibre(), 200));
+$("#cal-sort").addEventListener("change", () => renderCalibre());
+$$("#cal-look button").forEach(b => b.addEventListener("click", () => {
+  cal.look = b.dataset.look;
+  try { localStorage.setItem("shelfwise-cal-look", cal.look); } catch (e) { /* storage off */ }
+  renderCalibre();
+}));
+
+$("#cal-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  calError("");
+  if (!cal.picked.size) return;
+  try {
+    await api("/api/calibre/export", { folder: $("#cal-folder").value.trim(), picked: [...cal.picked] });
+  } catch (err) { return calError(err.message); }
+  cal.waiting = true;
+  JOB_SEEN = true;
+  pollJob();
+});
+async function finishExport(st) {
+  cal.waiting = false;
+  if (st.result) { cal.picked.clear(); if (cal.at === "picked") cal.at = ""; }
+  if (VIEW !== "calibre") return;
+  renderCalibre();
+  showExport(await api("/api/calibre"));
+}
+$("#cal-clear").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/calibre/clear", {});
+    toast(`${plural(r.deleted, "exported file")} deleted.` + (r.kept ? ` ${plural(r.kept, "file")} changed since the export or in use: kept.` : ""));
+    $("#view-calibre .job-status").hidden = true;
+    showExport(await api("/api/calibre"));
+  } catch (e) { toast(e.message, true); }
+});
+$("#cal-open").addEventListener("click", () => api("/api/calibre/open", {}).catch(e => toast(e.message, true)));
+$("#cal-help").addEventListener("click", () => $("#page-help").click());
+$("#cal-browse").addEventListener("click", () => openBrowser($("#cal-folder")));
+$("#cal-scans").addEventListener("change", async e => {
+  try {
+    await api("/api/calibre/settings", { scan_calibre: e.target.checked });
+    toast(e.target.checked ? "The next scans also read Calibre libraries." : "The next scans leave Calibre libraries out.");
+  } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
 });
 
 // ------------------------------------------------------------------ settings

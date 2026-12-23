@@ -18,6 +18,7 @@
     <symbol id="i-categories" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></symbol>
     <symbol id="i-consolidate" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></symbol>
     <symbol id="i-drives" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13M7 16.5h.01"/></symbol>
+    <symbol id="i-calibre" viewBox="0 0 24 24"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M9 12h11m0 0l-4-4m4 4l-4 4"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-quit" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.8-2.7 2.3-2.7 4M12 17.3h.01"/></symbol>
@@ -40,6 +41,8 @@
       <button class="tab" data-view="drives"><svg><use href="#i-drives"/></svg>Drives &amp; scan</button>
       <button class="tab" data-view="settings"><svg><use href="#i-settings"/></svg>Settings</button>
       <button class="tab" data-view="help"><svg><use href="#i-help"/></svg>Help</button>
+      <div class="nav-group">Other programs</div>
+      <button class="tab" data-view="calibre"><svg><use href="#i-calibre"/></svg>Calibre</button>
     </nav>
     <div class="side-foot">
       <div class="stats" id="stats"></div>
@@ -536,6 +539,84 @@
         <h2>Drives in the catalog</h2>
         <div id="drive-list" class="drive-list"></div>
       </section>
+      <!-- Calibre: everything about it is on this page, apart from the other ones -->
+      <section class="view" id="view-calibre" hidden>
+        <div class="panel cal-know">
+          <h2>Good to know</h2>
+          <ul>
+            <li><b>One way only.</b> Books go from your archive to Calibre. Nothing comes back.</li>
+            <li><b>Calibre works on copies.</b> Read, convert and edit there: your archive stays as it is.</li>
+            <li><b>The export folder is temporary.</b> Delete it once Calibre has added the books.</li>
+            <li><b>Keep the two apart.</b> Calibre's library must be outside your library folder.</li>
+            <li><b>Do not open archive files in Calibre.</b> Its viewer can write notes inside an EPUB.</li>
+            <li><b>Later corrections do not follow.</b> Make them in Calibre too, for books it already has.</li>
+          </ul>
+          <button type="button" class="link" id="cal-help">More in Help</button>
+        </div>
+        <div class="panel">
+          <h2>1. Choose the books <span class="sub">from your library folder</span></h2>
+          <p class="hint" id="cal-gone" hidden></p>
+          <div class="cal-pick" id="cal-pick">
+            <nav class="facets" id="cal-facets" aria-label="Lists and categories"></nav>
+            <div class="cal-main">
+              <div class="toolbar">
+                <input type="search" id="cal-q" placeholder="Search title, author, category" aria-label="Search the books" autocomplete="off">
+                <select id="cal-sort" aria-label="Sort by" title="Sort by">
+                  <option value="title">Title</option>
+                  <option value="authors">Author</option>
+                  <option value="category">Category</option>
+                  <option value="new">Newest in library</option>
+                </select>
+                <div class="segmented" id="cal-look" role="radiogroup" aria-label="View">
+                  <button type="button" data-look="list" title="One line per book">List</button>
+                  <button type="button" data-look="grid" title="Large covers with the title underneath">Covers</button>
+                </div>
+              </div>
+              <div class="toolbar">
+                <button type="button" class="secondary" id="cal-every"></button>
+                <button type="button" class="link" id="cal-clear-sel" hidden>Clear selection</button>
+                <span class="sub push" id="cal-listed" role="status"></span>
+              </div>
+              <p class="hint" id="cal-partial" hidden>Some books in this list are not in your library folder, so they are not shown. To export them too, copy them first in Copy to library.</p>
+              <div class="cal-books" id="cal-books">
+                <table class="grid" id="cal-table"><thead><tr><th class="pick"></th><th>Title</th><th>Category</th><th>Formats</th><th class="num">Size</th></tr></thead><tbody id="cal-list"></tbody></table>
+                <ul class="cards" id="cal-grid" hidden></ul>
+                <p class="sub" id="cal-none" hidden></p>
+                <button type="button" class="link" id="cal-more" hidden></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <form class="panel" id="cal-form">
+          <h2>2. Export them to a folder</h2>
+          <label class="wiz-field">Folder for the export
+            <span class="row">
+              <input id="cal-folder" autocomplete="off" spellcheck="false" data-subfolder="Shelfwise for Calibre">
+              <button type="button" class="secondary" id="cal-browse">Browse…</button>
+            </span>
+          </label>
+          <p class="hint" id="cal-replaces" hidden>The last export is still in its folder. A new one there replaces it.</p>
+          <div class="row"><button class="job-btn" id="cal-export" disabled>Export</button> <span class="sub" id="cal-count"></span></div>
+          <div class="tpl-error" id="cal-error" role="alert" hidden></div>
+          <div class="job-status scan-status" data-kinds="calibre" hidden></div>
+        </form>
+        <div class="panel" id="cal-add" hidden>
+          <h2>3. Add them in Calibre</h2>
+          <ol class="cal-steps">
+            <li>In Calibre, click the arrow beside <b>Add books</b> and choose <b>Add from folders and sub-folders</b>.</li>
+            <li>Calibre asks if the files in a folder are formats of the same book: answer <b>Yes</b>.</li>
+            <li>Choose the folder <code id="cal-where"></code></li>
+            <li>When Calibre has added the books, delete the exported files here. Calibre has its own copies.</li>
+          </ol>
+          <div class="row"><button type="button" id="cal-open">Open folder</button> <button type="button" class="secondary job-btn" id="cal-clear">Delete exported files</button></div>
+        </div>
+        <div class="panel">
+          <h2>Scans and Calibre</h2>
+          <label class="toggle"><input type="checkbox" id="cal-scans">Scans also read Calibre libraries</label>
+          <p class="sub">Normally off: the copies Calibre has, also those it converted, would show up as more versions of your books. Turn it on to bring in books that you only have in Calibre.</p>
+        </div>
+      </section>
+
       <!-- Help: each topic is a panel of entries (term + explanation). The list of topics and
            the search are built from them in app.js, so a new entry only has to be added here. -->
       <section class="view" id="view-help" hidden>
@@ -673,11 +754,30 @@
               </dl>
             </article>
 
+            <article class="panel topic" id="help-calibre" data-page="calibre">
+              <h2>Calibre</h2>
+              <p>Calibre keeps a library of its own: it copies each book you add, and reads the details stored inside the file. What you corrected in Shelfwise is not inside the file, so Calibre would not see it. The <b>Calibre</b> page hands it over, together with a copy of the book. Use Shelfwise for your archive, without repeated books, and Calibre for reading, converting and your devices.</p>
+              <dl>
+                <div><dt>One way only</dt><dd>Books go from your archive to Calibre, and nothing comes back. Calibre works on its own copies, so what you read, convert, edit or delete there does not change your library folder or your original files.</dd></div>
+                <div><dt>Choose the books</dt><dd>The page lists the books that are in your library folder now, and no others. On the left, choose the whole library, one of <b>your lists</b> or a <b>category</b> (with its sub-categories). Books of a list that are not in the library folder must be copied there first, in <b>Copy to library</b>. See the books as a <b>List</b> or as <b>Covers</b>, and click them to select them.</dd></div>
+                <div><dt>Selecting many books</dt><dd><b>Select all</b> takes every book shown, for example a whole category or the result of a search. The selection stays when you go to another list or category, so you can add books from several. <b>Selected</b>, on the left, shows what will be exported. Sort by <b>Newest in library</b> to find the books you added last.</dd></div>
+                <div><dt>Export</dt><dd>It prepares a folder with a copy of each book and a small file with its title, authors, category, ISBN, publisher, year, language, description, series and cover.</dd></div>
+                <div><dt>Adding the books in Calibre</dt><dd>Click the arrow beside <b>Add books</b>, choose <b>Add from folders and sub-folders</b>, answer <b>Yes</b> to the question about formats of the same book, and choose the folder. The EPUB and the PDF of a book become one book in Calibre.</dd></div>
+                <div><dt>The export folder is temporary</dt><dd>Once Calibre has added the books, use <b>Delete exported files</b>. Calibre has its own copies by then, and your library folder and originals are not touched. Scans skip this folder.</dd></div>
+                <div><dt>Categories</dt><dd>They become tags, such as Literature.Science Fiction. To see them as a tree, in Calibre open <b>Preferences</b>, <b>Look &amp; feel</b>, <b>Tag browser</b>, <b>Hierarchy and searching</b>, and tick <b>Tags</b>.</dd></div>
+                <div><dt>Books changed later</dt><dd>Corrections you make in Shelfwise after the export do not reach books Calibre already has: exporting again only makes Calibre warn that the book is there. Make the correction in Calibre too.</dd></div>
+                <div><dt>Two versions in the same format</dt><dd>Calibre holds one file per format in a book, so a second EPUB becomes a book of its own. Choose between versions in <b>Duplicates</b> first; discarded ones are left out.</dd></div>
+                <div><dt>Keep the two libraries apart</dt><dd>Choose a folder for Calibre's library that is not inside your Shelfwise library folder. Only Calibre may add, rename or delete files in it. Shelfwise never copies books into it, does not suggest deleting its files, and leaves it out of scans, so books changed or converted in Calibre do not come back as new versions.</dd></div>
+                <div><dt>Do not open archive files in Calibre</dt><dd>Open and convert books from Calibre's own library, and do not add your library folder to it directly. Calibre's viewer can write notes inside an EPUB, which would change the file in your archive.</dd></div>
+                <div><dt>Scans also read Calibre libraries</dt><dd>Turn it on, and scan again, to bring in books you only have in Calibre. With it off, books of a Calibre library scanned earlier show as <b>Original missing</b> after the next scan of that drive.</dd></div>
+              </dl>
+            </article>
+
             <article class="panel topic" id="help-drives" data-page="drives">
               <h2>Drives &amp; scan</h2>
               <dl>
                 <div><dt>Scan a folder</dt><dd>Reads the folder and everything inside it. The first time, give the drive a name you will recognise, such as “WD Passport 2TB”. Book files are only read.</dd></div>
-                <div><dt>Which files are found</dt><dd>EPUB, PDF, MOBI, PRC, AZW, AZW3, KFX, FB2, DJVU, CBZ, CBR, LIT and CHM.</dd></div>
+                <div><dt>Which files are found</dt><dd>EPUB, PDF, MOBI, PRC, AZW, AZW3, KFX, FB2, DJVU, CBZ, CBR, LIT and CHM. Calibre libraries are left out, unless you choose otherwise on the <b>Calibre</b> page.</dd></div>
                 <div><dt>Rescan</dt><dd>Reads the folder again after you add, change or delete books. It is quick, because files that did not change are skipped. Files that moved are recognised, and files that are gone are marked as missing.</dd></div>
                 <div><dt>Stop</dt><dd>Ends a scan early. What was read is kept, and scanning again finishes the rest.</dd></div>
                 <div><dt>Connected, not connected</dt><dd>Whether the drive can be read now. Books on a drive that is not connected stay in the catalog, but cannot be opened or copied until you connect it.</dd></div>
@@ -703,7 +803,7 @@
             <article class="panel topic" id="help-safety">
               <h2>Your files and your data</h2>
               <dl>
-                <div><dt>What happens to your ebooks</dt><dd>Your original files are only read. The only place where Shelfwise writes, renames or removes book files is the library folder, and only through Copy to library, Update library copy and Undo.</dd></div>
+                <div><dt>What happens to your ebooks</dt><dd>Your original files are only read. Shelfwise writes, renames or removes book files only in the library folder (Copy to library, Update library copy, Repeated in library and Undo) and in the export folder of the Calibre page.</dd></div>
                 <div><dt>Where the data is kept</dt><dd>In the catalog file on this computer (its place is in Settings), with your lists and covers beside it. Updating or uninstalling Shelfwise does not remove it. To make a backup, quit Shelfwise and copy that folder.</dd></div>
                 <div><dt>What goes to the internet</dt><dd>Nothing, unless you use the online lookup. Then only the ISBN, or the title and first author, is sent.</dd></div>
                 <div><dt>Closing the page</dt><dd>Closing the browser tab does not stop Shelfwise. Use <b>Quit</b> at the bottom of the sidebar, and open it again from its shortcut.</dd></div>
@@ -746,6 +846,7 @@
                 <div><dt>Discard</dt><dd>A version you chose not to keep. It is left out of the library, and its file is not deleted.</dd></div>
                 <div><dt>Drive</dt><dd>A disk, USB stick or device you scanned, under the name you gave it.</dd></div>
                 <div><dt>Duplicate group</dt><dd>The versions that Shelfwise takes for the same book.</dd></div>
+                <div><dt>Export folder</dt><dd>On the Calibre page: a temporary folder of copies, with their details, for Calibre to add to its own library.</dd></div>
                 <div><dt>Format</dt><dd>The type of the file, such as EPUB, PDF or MOBI.</dd></div>
                 <div><dt>Identical copy</dt><dd>A file with exactly the same content as another, even if its name is different. No choice is needed between identical copies.</dd></div>
                 <div><dt>ISBN</dt><dd>The number that identifies an edition of a book. It is read from the file when it has one.</dd></div>

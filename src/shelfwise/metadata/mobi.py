@@ -13,6 +13,7 @@ from . import BookMeta, clean, parse_year
 
 EXTH_AUTHOR = 100
 EXTH_PUBLISHER = 101
+EXTH_DESCRIPTION = 103
 EXTH_ISBN = 104
 EXTH_SUBJECT = 105
 EXTH_PUBDATE = 106
@@ -65,6 +66,8 @@ def parse_mobi_header(head: bytes) -> BookMeta:
                     meta.authors.append(value)
                 elif rtype == EXTH_PUBLISHER and not meta.publisher:
                     meta.publisher = value
+                elif rtype == EXTH_DESCRIPTION and not meta.description:
+                    meta.description = value
                 elif rtype == EXTH_SUBJECT:
                     meta.add_subjects(value)
                 elif rtype == EXTH_ISBN:

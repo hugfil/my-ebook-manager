@@ -25,6 +25,13 @@ DRIVE_REMOTE = 4
 ID_CACHE_SECONDS = 5.0
 
 
+def calibre_library(path: str | os.PathLike) -> Path | None:
+    """The Calibre library that ``path`` is, or lies in. Calibre keeps ``metadata.db`` at its top,
+    and expects nobody else to add, rename or delete files in it."""
+    p = Path(path)
+    return next((f for f in (p, *p.parents) if (f / "metadata.db").is_file()), None)
+
+
 def mount_point(path: Path) -> Path:
     path = path.resolve()
     if sys.platform == "win32":
