@@ -1,9 +1,11 @@
 """Optional online lookup of book data, run only when the user asks for it.
 
-Only the ISBN, or the title and first author when there is no ISBN, is sent to
-Open Library (openlibrary.org) and, only when the user has set a Google API key
-and Open Library finds nothing, Google Books (googleapis.com). Google gives
-anonymous requests no quota, so without a key it is not asked at all. File names, paths and file contents never leave the computer.
+Only the ISBN, or the title and first author, is sent. The services are asked one
+after the other, until one knows the subject of the book: Open Library, the national
+library catalogs of Portugal (PORBASE, by ISBN only) and France (BnF) and, only when
+the user has set a Google API key, Google Books. Google gives anonymous requests no
+quota, so without a key it is not asked at all. File names, paths and file contents
+never leave the computer.
 Answers are cached in the catalog, so a book is looked up once.
 
 What comes back is used to suggest a category (subjects/genres) and to fill
@@ -27,6 +29,7 @@ from typing import Callable, Iterable
 from rapidfuzz import fuzz
 
 from . import __version__
+from . import library_catalogs as libs
 from .categories import categorize
 from .db import now_iso
 from .metadata import parse_year
@@ -35,7 +38,7 @@ from .normalize import author_surname, normalize_author, normalize_title, split_
 USER_AGENT = f"shelfwise/{__version__} (personal ebook catalog)"
 TIMEOUT = 15
 
-Fetch = Callable[[str], dict]
+Fetch = Callable[[str], dict | str]  # JSON, or the text of the library catalogs (XML)
 
 
 class LookupError_(Exception):
@@ -53,6 +56,10 @@ class SourceUnavailable(LookupError_):
 
 OPEN_LIBRARY = "openlibrary.org"
 GOOGLE_BOOKS = "www.googleapis.com"
+# asked in this order; the name is what the pages show
+NAMES = {"openlibrary": "Open Library", "porbase": "PORBASE", "bnf": "BnF", "googlebooks": "Google Books"}
+PORTUGUESE_ISBN = ("978972", "978989")  # better known by PORBASE, so asked there first
+SOURCE_HOSTS = {"openlibrary": OPEN_LIBRARY, "porbase": libs.PORBASE, "bnf": libs.BNF, "googlebooks": GOOGLE_BOOKS}
 GOOGLE_KEY_SETTING = "google_api_key"
 
 
@@ -106,11 +113,14 @@ def ssl_context() -> ssl.SSLContext:
     return _SSL_CONTEXT
 
 
-def http_get_json(url: str) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+def http_get(url: str) -> dict | str:
+    xml = urllib.parse.urlparse(url).netloc in libs.HOSTS
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT, "Accept": "application/xml" if xml else "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            text = resp.read().decode("utf-8")
+            return text if xml else json.loads(text)
     except urllib.error.HTTPError as exc:
         host = urllib.parse.urlparse(url).netloc
         if exc.code == 404:
@@ -221,6 +231,16 @@ def openlibrary_search(title: str, author: str | None, fetch: Fetch) -> dict | N
     }
 
 
+def bnf_search(title: str, author: str | None, fetch: Fetch) -> dict | None:
+    for variant in title_variants(title):
+        books = libs.bnf_search(variant, author, fetch)
+        # among several editions and adaptations: surely by this author, then with a subject
+        books.sort(key=lambda b: (not authors_agree(author, b["authors"]), not b["subjects"]))
+        if match := _best_match(title, author, books, lambda b: b["title"], lambda b: b["authors"]):
+            return match
+    return None
+
+
 def google_books(query: str, title: str | None, fetch: Fetch, key: str, author: str | None = None) -> dict | None:
     params = {"q": query, "maxResults": 5, "printType": "books", "key": key}
     items = fetch("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(params)).get("items", [])
@@ -315,70 +335,106 @@ class Sources:
     def __init__(self, google_key: str | None = None):
         self.google_key = google_key
         self.unavailable: dict[str, str] = {}  # host -> reason
+        self.failures: dict[str, int] = {}  # host -> errors in a row
 
-    def use_google(self) -> bool:
-        return bool(self.google_key) and GOOGLE_BOOKS not in self.unavailable
+    def names(self) -> list[str]:
+        """The services of this run, in the order they are asked."""
+        return [s for s in NAMES if s != "googlebooks" or self.google_key]
 
-    def use_openlibrary(self) -> bool:
-        return OPEN_LIBRARY not in self.unavailable
+    def use(self, name: str) -> bool:
+        return name in self.names() and SOURCE_HOSTS[name] not in self.unavailable
+
+    def failed(self, name: str, reason: str) -> None:
+        """Leave out a service that keeps failing while another one answers."""
+        host = SOURCE_HOSTS[name]
+        self.failures[host] = self.failures.get(host, 0) + 1
+        others = any(self.use(s) and self.failures.get(SOURCE_HOSTS[s]) == 0 for s in self.names() if s != name)
+        if self.failures[host] >= 3 and others:
+            self.unavailable[host] = f"{reason} (3 times in a row)"
 
     def any_left(self) -> bool:
-        return self.use_openlibrary() or self.use_google()
+        return any(self.use(s) for s in self.names())
 
 
 def look_up(
     isbn: str | None,
     title: str | None,
     authors: str | None,
-    fetch: Fetch = http_get_json,
+    fetch: Fetch = http_get,
     sources: Sources | None = None,
 ) -> tuple[str, str | None, dict | None]:
     """Return (query, provider, data).
 
-    Raises LookupError_ on network problems, and SourceUnavailable when every
-    service still in use refused the request (the book was not really looked up).
+    Raises LookupError_ when the book was not found and a service had a network problem, and SourceUnavailable when every
+    service that could find this book refused the request (it was not really looked up).
     """
     sources = sources or Sources()
+    failed: LookupError_ | None = None
+    answered = False
 
-    def ask(host: str, call):
+    def ask(name: str, call) -> dict | None:
+        nonlocal failed, answered
+        host = SOURCE_HOSTS[name]
         try:
-            return call()
+            data = call()
         except SourceUnavailable as exc:
             sources.unavailable[host] = str(exc)
             if not sources.any_left():
                 raise
             return None
-
-    def ol(call):
-        return ask(OPEN_LIBRARY, call) if sources.use_openlibrary() else None
-
-    def google(query: str, want_title: str | None, author: str | None = None):
-        if not sources.use_google():
+        except (LookupError_, ValueError) as exc:  # the others may still know the book
+            failed = exc if isinstance(exc, LookupError_) else LookupError_(f"{host}: {exc}")
+            sources.failed(name, str(failed))
             return None
-        return ask(GOOGLE_BOOKS, lambda: google_books(query, want_title, fetch, sources.google_key, author))
+        sources.failures[host] = 0
+        answered = True
+        return data
 
+    def first_that_knows(calls: dict) -> tuple[str | None, dict | None]:
+        """Ask one service after the other until the subject is known, joining what they say."""
+        provider, data = None, None
+        for name, call in calls.items():
+            if not sources.use(name):
+                continue
+            answer = ask(name, call)
+            if answer:
+                if provider is None or answer["subjects"]:
+                    provider = name
+                data = _merge(data, answer)
+                if data["subjects"]:
+                    break
+        return provider, data
+
+    query = ""
     if isbn:
         query = f"isbn:{isbn}"
-        data = ol(lambda: openlibrary_isbn(isbn, fetch))
-        if data and data["subjects"]:
-            return query, "openlibrary", data
-        g = google(f"isbn:{isbn}", None)
-        if g:
-            return query, "googlebooks", _merge(data, g)
+        calls = {
+            "openlibrary": lambda: openlibrary_isbn(isbn, fetch),
+            "porbase": lambda: libs.porbase_isbn(isbn, fetch),
+            "bnf": lambda: libs.bnf_isbn(isbn, fetch),
+            "googlebooks": lambda: google_books(query, None, fetch, sources.google_key),
+        }
+        if isbn.startswith(PORTUGUESE_ISBN):
+            calls = {"porbase": calls.pop("porbase"), **calls}
+        provider, data = first_that_knows(calls)
         if data:
-            return query, "openlibrary", data
+            return query, provider, data
     if title:
-        surname = author_surname(authors)
+        surname = author_surname(authors) or None
         query = f"title:{title}" + (f" author:{surname}" if surname else "")
-        data = ol(lambda: openlibrary_search(title, surname or None, fetch))
-        if data and data["subjects"]:
-            return query, "openlibrary", data
         q = f'intitle:"{title_variants(title)[-1]}"' + (f" inauthor:{surname}" if surname else "")
-        g = google(q, title, surname or None)
-        if g:
-            return query, "googlebooks", _merge(data, g)
-        return query, ("openlibrary" if data else None), data
-    return "", None, None
+        provider, data = first_that_knows({
+            "openlibrary": lambda: openlibrary_search(title, surname, fetch),
+            "bnf": lambda: bnf_search(title, surname, fetch),
+            "googlebooks": lambda: google_books(q, title, fetch, sources.google_key, surname),
+        })
+        if data:
+            return query, provider, data
+    if failed:
+        raise failed  # not "not found": a service that did not answer might have known it
+    if query and not answered:  # those still in use do not find books this way (PORBASE has no titles)
+        raise SourceUnavailable("; ".join(sources.unavailable), None, "; ".join(sources.unavailable.values()))
+    return query, None, None
 
 
 def _merge(first: dict | None, second: dict) -> dict:
@@ -472,7 +528,7 @@ def run_lookup(
     scope: str = "uncategorized",
     refresh: bool = False,
     limit: int | None = None,
-    fetch: Fetch = http_get_json,
+    fetch: Fetch = http_get,
     delay: float = 0.4,
     progress: Callable[[str, str], None] | None = None,
     google_key: str | None = None,
@@ -495,7 +551,7 @@ def run_lookup(
             # nothing left to ask: leave this book (and the rest) for a later run
             counts["stopped"] = "; ".join(sources.unavailable.values()).rstrip(".") + ". " + (
                 "Try again later." if sources.google_key else
-                "Google Books can be used instead: add a Google API key (Categories tab, Look up online, Google Books; or `shelfwise google-key`).")
+                "Google Books can be used instead: add a Google API key (Settings, Online lookup; or `shelfwise google-key`).")
             break
         except LookupError_ as exc:
             query, provider, data, status = "", None, {"error": str(exc)}, "error"
@@ -523,7 +579,7 @@ def run_lookup(
             break
         if delay and i + 1 < len(rows):
             time.sleep(delay)  # be polite to the free APIs
-    counts["sources"] = ["Open Library"] + (["Google Books"] if sources.google_key else [])
+    counts["sources"] = [NAMES[n] for n in sources.names()]
     if sources.unavailable:
         counts["skipped"] = list(sources.unavailable.values())
     return counts

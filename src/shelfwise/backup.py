@@ -6,6 +6,10 @@ page and (when asked) the covers. The ebooks are never in it: they stay on their
 Restoring replaces the catalog and the lists. What was here before is first saved
 in ``before-restore`` beside the catalog, as a backup like any other, so that a
 restore can be taken back.
+
+Automatic backups are made while the app is open, in the folder chosen for the
+backups, and only when that folder is there. The newest ``KEEP`` of them are kept;
+those the user made are never deleted.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import sqlite3
 import tempfile
 import zipfile
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import __version__, db
@@ -32,6 +36,11 @@ MANIFEST = "shelfwise-backup.json"
 FOLDER_NAME = "Shelfwise backups"
 SETTING = "backup_folder"
 BEFORE = "before-restore"
+COVERS = "backup_covers"  # whether the last backup made from the page had the covers
+EVERY = "backup_every"
+LAST = "backup_last"  # when the last one was made in the folder for backups
+INTERVALS = {"off": None, "day": timedelta(days=1), "week": timedelta(days=7)}
+KEEP = 5
 # the only other files a backup may hold; the same check keeps a restore inside the data folder
 _KEPT = re.compile(r"(?:covers|about)/v\d+/[0-9a-f]{2}/[0-9a-f]{64}\.(?:jpg|none|txt)")
 
@@ -69,18 +78,20 @@ def same_disk(folder: str, db_path: str | os.PathLike | None) -> bool:
 # ------------------------------------------------------------------ making one
 
 
-def make(conn: sqlite3.Connection, db_path, folder: str | os.PathLike, with_covers: bool = True, progress=None) -> dict:
+def make(conn: sqlite3.Connection, db_path, folder: str | os.PathLike, with_covers: bool = True, progress=None,
+         auto: bool = False) -> dict:
     """Write a new backup file in ``folder``. Earlier ones are left alone."""
     folder = Path(folder).expanduser()
     if not folder.is_absolute():
         raise BackupError("give the full path of the folder for the backups")
     data = data_folder(db_path)
     now = datetime.now()
-    target = folder / f"Shelfwise {now:%Y-%m-%d %H%M%S}.zip"
+    name = f"Shelfwise {now:%Y-%m-%d %H%M%S}" + (" auto" if auto else "")
+    target = folder / f"{name}.zip"
     n = 1
     while target.exists():
         n += 1
-        target = folder / f"Shelfwise {now:%Y-%m-%d %H%M%S} ({n}).zip"
+        target = folder / f"{name} ({n}).zip"
     part = target.with_name(target.name + ".part")
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -94,7 +105,7 @@ def make(conn: sqlite3.Connection, db_path, folder: str | os.PathLike, with_cove
             except FileNotFoundError:
                 lists = b'{"version": 1, "lists": []}'
             info.update(format=FORMAT, version=__version__, schema=db.SCHEMA_VERSION, created_at=db.now_iso(),
-                        computer=socket.gethostname(), covers=with_covers, lists=_count_lists(lists))
+                        computer=socket.gethostname(), covers=with_covers, lists=_count_lists(lists), auto=auto)
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr(MANIFEST, json.dumps(info, indent=1))
                 z.write(snapshot, "catalog.sqlite")
@@ -120,6 +131,78 @@ def make(conn: sqlite3.Connection, db_path, folder: str | os.PathLike, with_cove
         except OSError:
             pass
     return {"file": str(target), "size": target.stat().st_size, **info}
+
+
+# ------------------------------------------------------------------ by itself
+
+
+def save(conn: sqlite3.Connection, db_path, folder: str, with_covers: bool = True, progress=None) -> dict:
+    """A backup asked for by the user. Its folder and choice of covers are used by the automatic ones."""
+    db.set_setting(conn, SETTING, folder)
+    db.set_setting(conn, COVERS, "1" if with_covers else "0")
+    made = make(conn, db_path, folder, with_covers, progress)
+    db.set_setting(conn, LAST, made["created_at"])
+    return made
+
+
+def save_auto(conn: sqlite3.Connection, db_path, progress=None) -> dict:
+    folder = default_folder(conn)
+    made = make(conn, db_path, folder, db.get_setting(conn, COVERS) != "0", progress, auto=True)
+    db.set_setting(conn, LAST, made["created_at"])
+    mine = [b for b in find(folder) if b["auto"] and b["computer"] == socket.gethostname()]
+    for old in mine[KEEP:]:
+        try:
+            Path(old["file"]).unlink()
+        except OSError:
+            pass  # in use, or read-only: tried again after the next one
+    return made
+
+
+def every(conn: sqlite3.Connection) -> str:
+    chosen = db.get_setting(conn, EVERY)
+    return chosen if chosen in INTERVALS else "week"
+
+
+def set_every(conn: sqlite3.Connection, choice: str, folder: str = "") -> None:
+    if choice not in INTERVALS:
+        raise BackupError(f"choose one of: {', '.join(INTERVALS)}")
+    if choice != "off" and folder and folder != db.get_setting(conn, SETTING):
+        path = Path(folder).expanduser()
+        if not path.is_absolute():
+            raise BackupError("give the full path of the folder for the backups")
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise BackupError(f"cannot use {folder}: {exc.strerror or exc}") from exc
+        db.set_setting(conn, SETTING, str(path))
+    db.set_setting(conn, EVERY, choice)
+
+
+def _is_due(choice: str, last: str | None) -> bool:
+    if not INTERVALS[choice]:
+        return False
+    try:
+        passed = datetime.fromisoformat(db.now_iso()) - datetime.fromisoformat(last or "")
+    except (TypeError, ValueError):
+        return True
+    return passed >= INTERVALS[choice] or passed < timedelta(0)  # or the clock was wrong
+
+
+def status(conn: sqlite3.Connection) -> dict:
+    """How the automatic backups stand. ``due``: it is time for one. ``ready``: it can be made now."""
+    choice, saved, last = every(conn), db.get_setting(conn, SETTING), db.get_setting(conn, LAST)
+    folder = default_folder(conn) if saved else ""
+    due, reachable = _is_due(choice, last), False
+    if due and folder:  # only then: looking all the time would keep an external disk awake
+        reachable = os.path.isdir(folder)
+        now = db.now_iso()
+        here = [str(b["created_at"]) for b in find(folder) if b["computer"] == socket.gethostname()]
+        found = max((d for d in here if d <= now), default="")
+        if found > (last or ""):  # made by the command, or before this date was remembered
+            last = found
+            db.set_setting(conn, LAST, last)
+            due = _is_due(choice, last)
+    return {"every": choice, "folder": folder, "last": last, "due": due, "ready": due and reachable, "keep": KEEP}
 
 
 def _describe(conn: sqlite3.Connection) -> dict:
@@ -171,7 +254,7 @@ def find(folder: str | os.PathLike) -> list[dict]:
     for path in paths:
         try:
             info = read_manifest(path)
-            out.append({**{k: info.get(k) for k in ("created_at", "version", "computer", "files", "drives", "lists", "covers")},
+            out.append({**{k: info.get(k) for k in ("created_at", "version", "computer", "files", "drives", "lists", "covers", "auto")},
                         "file": str(path), "name": path.name, "size": path.stat().st_size, "newer": _newer(info)})
         except (BackupError, OSError):
             continue  # some other zip
@@ -216,6 +299,9 @@ def restore(conn: sqlite3.Connection, db_path, file: str | os.PathLike, store: L
                 mine = db.get_setting(conn, SETTING) if file.parent == (data / BEFORE).absolute() else str(file.parent)
                 if mine:
                     db.set_setting(new, SETTING, mine)
+                for key in (EVERY, LAST):  # this computer's own
+                    if (value := db.get_setting(conn, key)) is not None:
+                        db.set_setting(new, key, value)
                 conn.commit()
                 new.backup(conn)
             store.replace_all(lists)
