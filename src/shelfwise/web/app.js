@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 20;
+const API_LEVEL = 21;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -1494,7 +1494,8 @@ async function loadHome() {
     { done: scanned, title: "Scan your drives",
       text: scanned ? `${plural(vols.length, "drive")} in the catalog, ${connected} connected now. Last scan ${ago(last)}.`
         : "Scan a folder or a whole disk to start your catalog. Your files are only read.",
-      actions: [[scanned ? "Scan a folder" : "Scan your first folder", () => { show("drives"); $("#scan-folder").focus(); }]] },
+      actions: [[scanned ? "Scan a folder" : "Scan your first folder", () => { show("drives"); $("#scan-folder").focus(); }],
+        ...(scanned ? [] : [["Restore a backup", openBackups, true]])] },
     { done: scanned && !s.dupe_pending, title: "Choose between versions",
       text: s.dupe_pending ? `${plural(s.dupe_pending, "book")} ${s.dupe_pending === 1 ? "exists" : "exist"} in more than one version (e.g. EPUB and PDF).${ident}`
         : scanned ? `Nothing to decide.${ident}` : "Books found in more than one version show up here after a scan.",
@@ -2517,6 +2518,11 @@ function jobLines(st) {
       ...(r.unavailable ? [`${plural(r.unavailable, "book")} left out or incomplete, because a file cannot be read now (is its drive connected?): ${r.unavailable_titles.slice(0, 5).join(", ")}${r.unavailable > 5 ? "…" : ""}`] : []),
       ...r.errors.slice(0, 5).map(([t, m]) => `Failed: ${t}: ${m}`)];
   }
+  if (st.kind === "backup") return st.running ? ["Saving a backup …"] : [`Backup saved (${size(r.size)}).`, r.file];
+  if (st.kind === "restore") {
+    return st.running ? ["Restoring …"] : [`Backup of ${when(r.created_at)} restored: ${backupHolds(r)}.`,
+      ...(r.before ? ["What was here before was saved too: in the list below, it is marked “saved before a restore”."] : [])];
+  }
   if (st.kind === "repeats") {
     const n = r.groups ? r.groups.filter(g => !g.kept).length : 0;
     return [st.running ? `Checking the library … ${st.processed} files read` : `Library checked: ${n ? `${plural(n, "book")} more than once` : "no repeated files"}.`];
@@ -2569,7 +2575,7 @@ function renderJob(st) {
 }
 
 // The pill at the top shows a running job on every page; click it to go to its page.
-const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate", repeats: "dupes", aside: "dupes", purge: "dupes", calibre: "calibre" };
+const JOB_VIEW = { scan: "drives", lookup: "categories", categorize: "categories", consolidate: "consolidate", undo: "consolidate", update: "consolidate", repeats: "dupes", aside: "dupes", purge: "dupes", calibre: "calibre", backup: "settings", restore: "settings" };
 let pillTimer = null;
 let JOB_SEEN = false;  // a job ran while this page was open (old results are not shown at load)
 function renderPill(st) {
@@ -2608,6 +2614,12 @@ async function pollJob() {
   renderJob(st);
   if (!st.running && st.kind === "consolidate" && con.run) await finishCopy(st);
   if (!st.running && st.kind === "calibre" && cal.waiting) await finishExport(st);
+  if (!st.running && st.kind === "backup" && VIEW === "settings") loadBackups();
+  if (!st.running && st.kind === "restore" && st.result && JOB_STARTED_HERE) {
+    // everything on the page came from the old catalog: start it again, and say there how it went
+    try { sessionStorage.setItem("shelfwise-restored", "1"); } catch (e) { /* storage off */ }
+    return location.reload();
+  }
   if (!st.running && st.kind === "update" && UPDATING.shas.length) finishUpdate(st);
   if (!st.running && ["repeats", "aside", "purge"].includes(st.kind)) finishRepeats(st);
   if (!st.running && ["scan", "consolidate", "undo", "update"].includes(st.kind)) forgetRepeats();
@@ -2676,6 +2688,7 @@ $("#browser").addEventListener("close", () => {
   if ($("#browser").returnValue !== "ok" || !browsePath || !browseInput) return;
   const own = browseInput.dataset.subfolder;  // made inside the chosen folder
   browseInput.value = own && !browsePath.endsWith(own) ? joinPath(browsePath, own) : browsePath;
+  browseInput.dispatchEvent(new Event("change"));
 });
 
 // ------------------------------------------------------------------ Calibre
@@ -2852,6 +2865,7 @@ async function loadSettings() {
   const [cat, o] = await Promise.all([loadCategoryList(), api("/api/organize")]);
   renderGoogleKey(cat.lookup.google_key);
   loadRules();
+  loadBackups();
   const mine = o.presets.filter(p => !p.builtin);
   put($("#preset-list"), ...(mine.length ? mine.map(p => h("li", {},
     h("b", {}, p.name),
@@ -2866,6 +2880,39 @@ async function loadSettings() {
     h("dt", {}, "Contents"), h("dd", {}, `${plural(SUMMARY.books, "book")} · ${plural(SUMMARY.files, "file")} on ${plural(SUMMARY.volumes.length, "drive")}`),
     h("dt", {}, "Version"), h("dd", {}, "Shelfwise " + $(".version").textContent.replace(/^v/, "")));
 }
+
+// ------------------------------------------------------------------ backups
+
+const when = iso => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?";
+const backupHolds = b => [`${plural(b.files, "file")} on ${plural(b.drives, "drive")}`, b.lists ? plural(b.lists, "list") : ""].filter(Boolean).join(", ");
+async function loadBackups(folder = $("#backup-folder").value.trim()) {
+  const b = await api("/api/backup?" + new URLSearchParams({ folder }));
+  if (!$("#backup-folder").value) $("#backup-folder").value = b.folder;
+  $("#backup-same").hidden = !b.same_disk;
+  const row = (x, note) => h("li", {},
+    h("b", {}, when(x.created_at)),
+    h("span", { class: "sub", title: x.file }, [note, backupHolds(x), size(x.size), x.computer && `from ${x.computer}`].filter(Boolean).join(" · ")),
+    x.newer ? h("span", { class: "sub" }, `needs Shelfwise ${x.version}`)
+      : h("button", { type: "button", class: "link", onclick: () => restoreBackup(x) }, "Restore…"));
+  const rows = [...b.backups.map(x => row(x, "")), ...b.before.map(x => row(x, "saved before a restore"))];
+  put($("#backup-list"), ...(rows.length ? rows : [h("li", { class: "sub" },
+    !b.folder ? "Choose the folder where your backups are." : b.reachable ? "None in this folder yet." : "This folder is not there now. If it is on an external disk, connect it.")]));
+}
+async function restoreBackup(x) {
+  const now = SUMMARY.files || SUMMARY.volumes.length;
+  if (!await confirmBox(`It has ${backupHolds(x)}. ` + (now
+    ? "It replaces the catalog and the lists on this computer, so anything you did in Shelfwise after that date goes away.\n\nWhat is here now is saved first, so you can go back to it."
+    : "This computer has nothing in Shelfwise yet, so nothing is lost.") + "\n\nYour ebook files are not touched.",
+  { title: `Restore the backup of ${when(x.created_at)}?`, ok: "Restore", danger: !!now })) return;
+  startJob("/api/backup/restore", { file: x.file });
+}
+$("#backup-form").addEventListener("submit", e => {
+  e.preventDefault();
+  startJob("/api/backup", { folder: $("#backup-folder").value.trim(), covers: $("#backup-covers").checked });
+});
+$("#backup-folder").addEventListener("change", () => loadBackups());
+$("#backup-browse").addEventListener("click", () => openBrowser($("#backup-folder")));
+const openBackups = () => { show("settings"); setTimeout(() => $("#backup-panel").scrollIntoView({ behavior: "smooth" }), 300); };
 
 // ------------------------------------------------------------------ help
 // The text is in index.html. Here: the list of topics, the search, and the way from a page
@@ -2938,7 +2985,15 @@ window.addEventListener("unhandledrejection", e => toast(e.reason?.message || St
 loadSummary().then(() => {
   show(location.hash.slice(1) || "home");
   if (!CATINFO) loadCategoryList();  // review count in the sidebar
-  api("/api/job").then(st => { if (st.running) pollJob(); });
+  api("/api/job").then(st => {
+    if (st.running) return pollJob();
+    try {
+      if (!sessionStorage.getItem("shelfwise-restored")) return;
+      sessionStorage.removeItem("shelfwise-restored");
+    } catch (e) { return; }
+    JOB_SEEN = true;
+    if (st.kind === "restore") renderJob(st);
+  });
 });
 
 

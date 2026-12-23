@@ -718,6 +718,39 @@ def cmd_calibre(args, conn) -> int:
     return 1 if res["failed"] else 0
 
 
+def cmd_backup(args, conn) -> int:
+    from . import backup
+
+    try:
+        r = backup.make(conn, args.db, Path(args.folder).expanduser().absolute(), with_covers=not args.no_covers)
+    except backup.BackupError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Backup saved: {r['file']} ({human_size(r['size'])})")
+    return 0
+
+
+def cmd_restore(args, conn) -> int:
+    from . import backup
+
+    try:
+        info = backup.read_manifest(args.file)
+        if not args.yes:
+            print(f"Backup of {info.get('created_at')} from {info.get('computer')}: "
+                  f"{info.get('files')} files on {info.get('drives')} drives, {info.get('lists')} lists.")
+            if input("Replace the catalog and the lists on this computer with it? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Nothing changed.")
+                return 1
+        r = backup.restore(conn, args.db, args.file)
+    except backup.BackupError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Restored: {r['files']} files on {r['drives']} drives, {r['lists']} lists.")
+    if r["before"]:
+        print(f"What was here before is in {r['before']}")
+    return 0
+
+
 def cmd_consolidate(args, conn) -> int:
     try:
         dest = org.reachable_dest(conn, args.dest)
@@ -1025,6 +1058,16 @@ def build_parser() -> argparse.ArgumentParser:
     o = csub.add_parser("scans", help="whether scans read Calibre libraries too (default: off)")
     o.add_argument("state", nargs="?", choices=("on", "off"))
     s.set_defaults(func=cmd_calibre)
+
+    s = sub.add_parser("backup", help="save the catalog, lists and covers in one file (not the ebooks)")
+    s.add_argument("folder", help="where to save it, best on another disk")
+    s.add_argument("--no-covers", action="store_true", help="a smaller file; covers are read again from the books")
+    s.set_defaults(func=cmd_backup)
+
+    s = sub.add_parser("restore", help="replace the catalog and lists with those of a backup")
+    s.add_argument("file")
+    s.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
+    s.set_defaults(func=cmd_restore)
 
     s = sub.add_parser("export", help="export the catalog to .csv or .json")
     s.add_argument("output")

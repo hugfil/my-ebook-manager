@@ -529,6 +529,20 @@ shelfwise --db "F:\catalog.sqlite" scan "C:\Users\me\Downloads" --name "Laptop"
 
 The catalog contains your file names and paths, so it is ignored by git.
 
+### Backup and another computer
+
+**Settings, Backup and restore** saves the catalog, lists and covers (not the
+ebooks) in one zip file, in a folder you choose, and lists the backups found
+there to restore one. To continue on another computer, install Shelfwise there,
+connect the disk with the backup and restore it. The catalog and lists that a
+restore replaces are saved first in `before-restore`, beside the catalog. A
+backup holds your Google Books key, if you saved one.
+
+```bash
+shelfwise backup "F:\Shelfwise backups"
+shelfwise restore "F:\Shelfwise backups\Shelfwise 2026-12-23 153000.zip"
+```
+
 ### Duplicate kinds
 
 | Kind    | Meaning                                                       |
@@ -588,6 +602,8 @@ shelfwise book reset 12                # back to what the file says
 - [x] **Lists** on phones and tablets: a fixed address on the home network, with
   covers, and one file for away from home.
 - [x] **Export for Calibre** with your titles, authors, categories and covers.
+- [x] **Backup and restore** of the catalog, lists and covers, also to another
+  computer.
 - [x] **Covers** from the files themselves, beside every title.
 
 ## Development

@@ -274,6 +274,32 @@
               </form>
             </div>
           </div>
+          <div class="panel" id="backup-panel">
+            <h2>Backup and restore</h2>
+            <p class="hint">Saves in one file everything you did in Shelfwise: the catalog, categories, corrections, choices, lists and history. Use it if this computer fails, or to continue on another one. Your ebooks are not in it.</p>
+            <form id="backup-form">
+              <label class="wiz-field">Folder for the backups
+                <span class="row">
+                  <input id="backup-folder" placeholder="e.g. F:\Shelfwise backups" autocomplete="off" spellcheck="false">
+                  <button type="button" class="secondary" id="backup-browse">Browse…</button>
+                </span>
+              </label>
+              <p class="hint" id="backup-same" hidden>This folder is on the same disk as Shelfwise's own data. If that disk fails, you lose both: an external disk is safer.</p>
+              <div class="row">
+                <button type="submit" class="job-btn">Back up now</button>
+                <label class="toggle" title="Without covers the file is smaller. They are read again from your books, when their drives are connected"><input type="checkbox" id="backup-covers" checked>Include covers</label>
+              </div>
+            </form>
+            <div class="job-status scan-status" data-kinds="backup,restore" hidden></div>
+            <h3>Your backups</h3>
+            <ul class="preset-list" id="backup-list"></ul>
+            <details class="help">
+              <summary>Continue on another computer</summary>
+              <p>Back up here to an external disk. On the other computer, install Shelfwise, connect the disk, open this page, choose the folder with <b>Browse…</b> and press <b>Restore…</b>. Connect your library disk too: it is recognised, even with another letter. Books that are only on this computer's own disks stay in the catalog as not connected.</p>
+              <p>The two computers do not share changes afterwards, so keep working on only one of them.</p>
+              <p>If you saved a Google Books key, it is inside the backup: do not give the file to other people.</p>
+            </details>
+          </div>
           <div class="panel" id="rules-panel">
             <h2>Keyword rules <span class="sub" id="rule-count"></span></h2>
             <p class="hint">A keyword in a book's subjects, folder names or title suggests its category.</p>
@@ -814,6 +840,9 @@
                 <div><dt>Specific, Normal, Generic</dt><dd>The weight of a rule. A specific word beats a normal one, and a normal one beats a generic one. So “The Claude Bible” goes to AI because of “claude”, not to Religion because of “bible”.</dd></div>
                 <div><dt>Unless</dt><dd>Words that cancel a rule: “claude” unless “monet”.</dd></div>
                 <div><dt>Naming presets</dt><dd>The presets you saved in Copy to library, to delete those you no longer use.</dd></div>
+                <div><dt>Back up now</dt><dd>Saves the catalog, your lists and the covers in one new file, in the folder you choose. An external disk is best. Earlier backups are kept: delete the old ones yourself when you want. The ebooks are not in it, and neither are the theme and the column widths, which belong to the browser.</dd></div>
+                <div><dt>Restore…</dt><dd>Puts the catalog and lists back as they were on that date. What is there now is saved first, and appears in the same list as <b>saved before a restore</b>. Ebook files are never touched. A backup from a newer Shelfwise needs that version, or a later one.</dd></div>
+                <div><dt>Another computer</dt><dd>Install Shelfwise there, connect the disk with the backup, choose its folder in Settings and press <b>Restore…</b>. Then, in <b>Lists</b>, turn on phones and tablets again and scan the new QR code.</dd></div>
                 <div><dt>Catalog</dt><dd>Where the catalog file is on this computer, and the version of Shelfwise.</dd></div>
               </dl>
             </article>
@@ -822,7 +851,7 @@
               <h2>Your files and your data</h2>
               <dl>
                 <div><dt>What happens to your ebooks</dt><dd>Your original files are only read. Shelfwise writes, renames or removes book files only in the library folder (Copy to library, Update library copy, Repeated in library and Undo) and in the export folder of the Calibre page.</dd></div>
-                <div><dt>Where the data is kept</dt><dd>In the catalog file on this computer (its place is in Settings), with your lists and covers beside it. Updating or uninstalling Shelfwise does not remove it. To make a backup, quit Shelfwise and copy that folder.</dd></div>
+                <div><dt>Where the data is kept</dt><dd>In the catalog file on this computer (its place is in Settings), with your lists and covers beside it. Updating or uninstalling Shelfwise does not remove it. To keep a copy, use <b>Backup and restore</b> in Settings.</dd></div>
                 <div><dt>What goes to the internet</dt><dd>Nothing, unless you use the online lookup. Then only the ISBN, or the title and first author, is sent.</dd></div>
                 <div><dt>Closing the page</dt><dd>Closing the browser tab does not stop Shelfwise. Use <b>Quit</b> at the bottom of the sidebar, and open it again from its shortcut.</dd></div>
               </dl>

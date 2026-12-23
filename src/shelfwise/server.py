@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, bookinfo, calibre, covers, db
+from . import __version__, backup, bookinfo, calibre, covers, db
 from . import categories as cats
 from . import lists as rl
 from . import phone
@@ -39,7 +39,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 20
+API_LEVEL = 21
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -449,6 +449,12 @@ class JobStopped(Exception):
     """Raised inside a job when the user asked it to stop."""
 
 
+STOPPED = {  # jobs that do all or nothing
+    "backup": "no backup was made.",
+    "restore": "nothing was replaced. Your catalog and lists are as they were.",
+}
+
+
 class Jobs:
     """One background job at a time (scan, auto-categorize, online lookup) with
     progress the page can poll. A job can be stopped between two files/books:
@@ -506,9 +512,9 @@ class Jobs:
                 self.state.update(running=False, result=result)
         except JobStopped:
             with self.lock:
-                self.state.update(running=False, stopped=True, error=(
-                    "stopped before the end. What was done so far is kept; run it again to finish."))
-        except (ScanError, org.OrganizeError) as exc:
+                self.state.update(running=False, stopped=True, error=STOPPED.get(
+                    self.state["kind"], "stopped before the end. What was done so far is kept; run it again to finish."))
+        except (ScanError, org.OrganizeError, backup.BackupError) as exc:
             with self.lock:
                 self.state.update(running=False, error=str(exc))
         except Exception as exc:  # report, never kill the server
@@ -588,6 +594,13 @@ class App:
                 return self._organize_get(conn, path, q)
         if path == "/api/browse":
             return browse(q.get("path"))
+        if path == "/api/backup":
+            with self.connect() as conn:
+                folder = (q.get("folder") or "").strip() or backup.default_folder(conn)
+            return {"folder": folder, "reachable": bool(folder) and os.path.isdir(folder),
+                    "same_disk": bool(folder) and backup.same_disk(folder, self.db_path),
+                    "backups": backup.find(folder) if folder else [],
+                    "before": backup.find(backup.data_folder(self.db_path) / backup.BEFORE)}
         if path == "/api/calibre":
             with self.connect() as conn:
                 return {"folder": calibre.default_folder(conn), "library": org.remembered_dest(conn),
@@ -897,6 +910,21 @@ class App:
                 raise ApiError(400, "choose a folder to scan")
             name = (body.get("name") or "").strip() or None
             return self.job.start("scan", f"scan of {folder}", _scan_job(folder, name))
+        if path == "/api/backup":
+            folder = str(body.get("folder") or "").strip()
+            if not folder:
+                raise ApiError(400, "choose a folder for the backup")
+
+            def save(conn, progress):
+                db.set_setting(conn, backup.SETTING, folder)
+                return backup.make(conn, self.db_path, folder, bool(body.get("covers", True)), progress)
+            return self.job.start("backup", "backup", save)
+        if path == "/api/backup/restore":
+            file = str(body.get("file") or "").strip()
+            if not file:
+                raise ApiError(400, "choose a backup to restore")
+            return self.job.start("restore", "restore of a backup", lambda conn, progress: backup.restore(
+                conn, self.db_path, file, self.lists, progress))
         if path == "/api/open":
             if body.get("library_path"):
                 with self.connect() as conn:
