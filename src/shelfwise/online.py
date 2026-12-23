@@ -60,7 +60,7 @@ OPEN_LIBRARY = "openlibrary.org"
 GOOGLE_BOOKS = "www.googleapis.com"
 # asked in this order; the name is what the pages show
 NAMES = {"openlibrary": "Open Library", "porbase": "PORBASE", "bnf": "BnF", "googlebooks": "Google Books"}
-PORTUGUESE_ISBN = ("978972", "978989")  # better known by PORBASE, so asked there first
+PORTUGUESE_ISBN = ("978972", "978989")  # asked to PORBASE first; other ISBNs, last
 SOURCE_HOSTS = {"openlibrary": OPEN_LIBRARY, "porbase": libs.PORBASE, "bnf": libs.BNF, "googlebooks": GOOGLE_BOOKS}
 GOOGLE_KEY_SETTING = "google_api_key"
 
@@ -363,6 +363,7 @@ class Sources:
     def __init__(self, google_key: str | None = None):
         self.google_key = google_key
         self.unavailable: dict[str, str] = {}  # host -> reason
+        self.used_up: set[str] = set()  # hosts that answered 429: they may know a book another day
         self.failures: dict[str, int] = {}  # host -> errors in a row
         self.resting: dict[str, tuple[float, str]] = {}  # host -> (until when, reason)
 
@@ -374,7 +375,9 @@ class Sources:
         return name in self.names() and SOURCE_HOSTS[name] not in self.unavailable and not self.rests(name)
 
     def rests(self, name: str) -> str | None:
-        """The problem of a service that is being left alone for some minutes."""
+        """The problem of a service that is left alone for some minutes, or that answers no more today."""
+        if SOURCE_HOSTS[name] in self.used_up:
+            return "no more requests allowed for now (HTTP 429)"
         until, reason = self.resting.get(SOURCE_HOSTS[name], (0.0, ""))
         return reason if time.monotonic() < until else None
 
@@ -410,6 +413,9 @@ def look_up(
             data = call()
         except SourceUnavailable as exc:
             sources.unavailable[host] = str(exc)
+            if exc.code == 429:
+                sources.used_up.add(host)
+                failed = failed or exc
             if len(sources.unavailable) == len(sources.names()):
                 raise
             return None
@@ -427,8 +433,10 @@ def look_up(
         provider, data = None, None
         for name, call in calls.items():
             if not sources.use(name):
-                if reason := sources.rests(name):  # it may know the book: ask again another time
-                    failed = failed or LookupError_(f"{reason} (not asked about this book, after 3 failures in a row)")
+                if name in sources.names() and (reason := sources.rests(name)):  # it may know the book
+                    text = f"{NAMES[name]} was not asked about this book: {reason}"
+                    failed = failed or (SourceUnavailable(SOURCE_HOSTS[name], 429, text) if SOURCE_HOSTS[name] in sources.used_up
+                                        else LookupError_(text))
                 continue
             answer = ask(name, call)
             if answer:
@@ -452,6 +460,8 @@ def look_up(
         }
         if isbn.startswith(PORTUGUESE_ISBN):
             calls = {"porbase": calls.pop("porbase"), **calls}
+        else:  # it has few foreign books, and is slow
+            calls["porbase"] = calls.pop("porbase")
         provider, data = first_that_knows(calls)
         if data:
             return query, provider, data
@@ -466,12 +476,18 @@ def look_up(
         })
         if data and (i == 0 or authors_agree(authors, data["authors"])):
             return query, provider, data
-    if failed:
-        failed.others_answered = answered
-        raise failed  # not "not found": a service that did not answer might have known it
-    if query and not answered:  # those still in use do not find books this way (PORBASE has no titles)
+    if query and not answered and (failed is None or isinstance(failed, SourceUnavailable)):
+        # nobody was asked, or all refused; those still in use do not find books this way (PORBASE has no titles)
         raise SourceUnavailable("; ".join(sources.unavailable), None, "; ".join(sources.unavailable.values()))
+    if failed:  # not "not found": a service that did not answer might have known it
+        problem = LookupError_(str(failed))
+        problem.others_answered = answered
+        raise problem
     return query, None, None
+
+
+# matches good enough to fill in the empty fields of a book
+SURE = ("isbn", "title_author")
 
 
 def _merge(first: dict | None, second: dict) -> dict:
@@ -604,7 +620,8 @@ def run_lookup(
         counts["looked_up"] += 1
         if status == "found":
             counts["found"] += 1
-            counts["filled"] += apply_metadata(conn, r["sha256"], data)
+            if match_quality(r["title"], r["authors"], query, data) in SURE:  # "title": it may be another book
+                counts["filled"] += apply_metadata(conn, r["sha256"], data)
             categorize(conn, shas=[r["sha256"]])
         elif status == "not_found":
             counts["not_found"] += 1
@@ -616,6 +633,9 @@ def run_lookup(
             break
         if delay and i + 1 < len(rows):
             time.sleep(delay)  # be polite to the free APIs
+    if GOOGLE_BOOKS in sources.used_up:
+        counts["later"] = ("Google Books allows no more requests today. The books it might know were not marked "
+                           "as not found: look up again tomorrow to ask about them.")
     counts["sources"] = [NAMES[n] for n in sources.names()]
     if sources.unavailable:
         counts["skipped"] = list(sources.unavailable.values())

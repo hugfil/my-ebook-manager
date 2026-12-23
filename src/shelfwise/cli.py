@@ -436,6 +436,8 @@ def cmd_lookup(args, conn) -> int:
           f"{c['filled']} empty field(s) filled.")
     for reason in c.get("skipped", []):
         print(f"Skipped for the rest of the run: {reason}", file=sys.stderr)
+    if c.get("later"):
+        print(c["later"], file=sys.stderr)
     if c.get("stopped"):
         print(c["stopped"], file=sys.stderr)
         return 1

@@ -61,7 +61,8 @@ def test_other_isbns_go_on_until_one_knows():
     fetch = fetcher({libs.PORBASE: MISSING, libs.BNF: answer(BLINDNESS)}, calls)
     _, provider, data = look_up("9782020289528", None, None, fetch)
     assert provider == "bnf" and data["publisher"] == "Éd. du Seuil"
-    assert ["openlibrary" in calls[0], libs.PORBASE in calls[1], libs.BNF in calls[2]] == [True] * 3
+    assert ["openlibrary" in u for u in calls] == [True, False] and libs.BNF in calls[1]
+    assert look_up("9780520266780", None, None, fetcher({libs.PORBASE: answer(SAFFRON)}, []))[1] == "porbase"  # the last one
 
 
 def test_a_book_is_found_by_its_original_title(tmp_path):
@@ -117,7 +118,7 @@ def test_a_service_with_problems_does_not_hide_the_others():
     assert "timed out" in sources.rests("bnf") and not sources.unavailable
     # not waited for again so soon, but the book is not marked as not found
     calls = []
-    with pytest.raises(LookupError_, match="not asked about this book") as err:
+    with pytest.raises(LookupError_, match="was not asked about this book: .*timed out") as err:
         look_up(None, "Ulysses", None, fetcher({libs.BNF: down}, calls), sources)
     assert err.value.others_answered and all(libs.BNF not in u for u in calls)
     sources.resting[libs.BNF] = (0.0, "")  # some minutes later
@@ -152,9 +153,23 @@ def test_only_the_library_catalogs_answer_in_xml(monkeypatch):
 
 def test_a_refusing_library_is_left_out():
     sources = Sources()
-    fetch = fetcher({libs.BNF: SourceUnavailable(libs.BNF, 429)}, [])
+    fetch = fetcher({libs.BNF: SourceUnavailable(libs.BNF, 403)}, [])
     assert look_up(None, "Emma", None, fetch, sources)[2] is None
     assert not sources.use("bnf") and sources.use("openlibrary")
+
+
+def test_books_after_the_daily_limit_are_not_marked_as_not_found(conn, tmp_path):
+    for t in ("Dune", "Emma", "Ulysses", "Orlando", "Hamlet", "Candide", "Faust"):
+        make_epub(tmp_path / "lib" / f"{t}.epub", title=t, authors=["Someone"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    calls = []
+    fetch = fetcher({"googleapis": SourceUnavailable("www.googleapis.com", 429)}, calls)
+    c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
+    assert (c["errors"], c["not_found"]) == (7, 0) and "tomorrow" in c["later"] and "stopped" not in c
+    assert len([u for u in calls if "googleapis" in u]) == 1
+    google = {"items": [{"volumeInfo": {"title": "Emma", "authors": ["Someone"], "categories": ["Fiction"]}}]}
+    c = run_lookup(conn, fetch=fetcher({"googleapis": google}, []), delay=0, google_key="k")  # the next day
+    assert (c["total"], c["found"], c["not_found"]) == (7, 1, 6)
 
 
 def test_titles_as_they_come_from_files():
@@ -182,3 +197,18 @@ def test_title_and_author_exchanged_need_both_to_match():
     assert provider == "bnf" and online.match_quality(*swapped, query, data) == "title_author"
     data = {**data, "authors": []}
     assert online.match_quality(*swapped, query, data) is None
+
+
+def test_a_match_by_title_only_fills_nothing_in(conn, tmp_path):
+    make_epub(tmp_path / "lib" / "x.epub", title="Reason - March 2024", authors=[])
+    make_epub(tmp_path / "lib" / "y.epub", title="Emma", authors=["Jane Austen"])
+    scan(conn, tmp_path / "lib", name="Disk")
+    conn.execute("UPDATE files SET publisher = NULL, isbn = NULL, authors = CASE title WHEN 'Emma' THEN authors END")
+    answers = [{"title": t, "authors": [a], "publisher": "P", "categories": ["Philosophy"]}
+               for t, a in (("Reason", "Another One"), ("Emma", "Jane Austen"))]
+    google = {"items": [{"volumeInfo": v} for v in answers]}
+    c = run_lookup(conn, fetch=fetcher({"googleapis": google}, []), delay=0, google_key="k")
+    assert c["found"] == 2
+    assert dict(conn.execute("SELECT title, publisher FROM files").fetchall()) == {"Reason - March 2024": None, "Emma": "P"}
+    assert conn.execute("SELECT review FROM book_categories b JOIN files f USING (sha256) "
+                        "WHERE f.title LIKE 'Reason%'").fetchone()[0] == 1  # the category waits for a yes

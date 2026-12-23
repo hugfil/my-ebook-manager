@@ -201,11 +201,11 @@ def test_a_refusing_source_is_skipped_for_the_rest_of_the_run(conn, tmp_path):
     for name in ("Dune", "Emma", "Ulysses"):
         make_epub(tmp_path / "lib" / f"{name}.epub", title=name, authors=["Someone"])
     scan(conn, tmp_path / "lib", name="Disk")
-    fetch, calls = refusing("googleapis.com", 429)
+    fetch, calls = refusing("googleapis.com", 403)
     c = run_lookup(conn, fetch=fetch, delay=0, google_key="k")
     assert c["errors"] == 0 and c["not_found"] == 3 and "stopped" not in c
     assert len([u for u in calls if "googleapis" in u]) == 1  # asked once, then skipped
-    assert c["skipped"] and "429" in c["skipped"][0]
+    assert c["skipped"] and "403" in c["skipped"][0]
 
 
 def test_lookup_stops_when_every_source_refuses(conn, tmp_path):

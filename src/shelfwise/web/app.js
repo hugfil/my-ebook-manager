@@ -2507,6 +2507,7 @@ function jobLines(st) {
     return ["Online lookup finished" + (r.sources ? ` (${r.sources.join(", ")}).` : "."),
       `looked up ${r.looked_up} · found ${r.found} · not found ${r.not_found} · errors ${r.errors} · ${r.filled} empty fields filled`,
       ...(r.skipped || []).map(s => `Skipped for the rest of the run: ${s}`),
+      ...(r.later ? [r.later] : []),
       ...(r.stopped ? [`Stopped: ${r.stopped}`] : [])];
   }
   if (st.kind === "categorize") {

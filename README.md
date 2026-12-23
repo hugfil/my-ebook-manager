@@ -332,7 +332,7 @@ is sent. The services are asked one after the other, until one knows the subject
 | Service | Finds by | Good for |
 | --- | --- | --- |
 | Open Library | ISBN, title and author | books in English |
-| PORBASE (National Library of Portugal) | ISBN | editions published in Portugal; asked first for a Portuguese ISBN |
+| PORBASE (National Library of Portugal) | ISBN | editions published in Portugal; asked first for a Portuguese ISBN, last for others |
 | BnF (National Library of France) | ISBN, title and author | literature by its original title, also in Portuguese; many technical books |
 | Google Books, with your key | ISBN, title and author | everything else |
 
@@ -340,7 +340,8 @@ The libraries classify by number (UDC, Dewey); Shelfwise turns the number into
 words for the keyword rules. A title found in BnF gives only the topic, because
 the rest is about another edition. A service that fails three times in a row while
 others answer is left alone for three minutes. The books it might have known are
-not marked as not found, so the next lookup asks about them again.
+not marked as not found, so the next lookup asks about them again. The same goes
+for Google Books after its limit of requests for the day (HTTP 429).
 Before asking, the name of a site at the start of a title is left out, an ISBN
 in the title is used, and "Title by Author" or an exchanged title and author are
 understood. Your titles in the catalog do not change. File names,
@@ -349,7 +350,8 @@ so by default each book is looked up once; books whose lookup
 failed are tried again next time. To ask again (e.g. after adding a Google
 key), choose "ask again if not found" or "ask again for all" under
 Categories → Options in the UI, or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
-that are empty locally (publisher, year, pages, language); data read from the
+that are empty locally (publisher, year, pages, language) when the ISBN, or the
+title and the author, match; data read from the
 files is never overwritten. Results from a title search are only used when the
 title really matches: every word of the title counts ("Claude Bible" is not
 "The Bible") and, when both sides name authors, the author must match too. The
