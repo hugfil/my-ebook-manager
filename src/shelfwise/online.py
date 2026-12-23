@@ -313,14 +313,18 @@ def _best_match(title: str, author: str | None, items: list, get_title, get_auth
 _SITE_RE = re.compile(r"^\W*(?:www\.[\w-]+\.[a-z]{2,4}|[a-z0-9-]{3,}\.(?:st|info|ws|cc))\b[\s._-]*(?=\w)", re.I)
 
 
+def strip_site(text: str | None) -> str:
+    """The text without the name of a site in front of it."""
+    return _SITE_RE.sub("", text or "").strip()
+
+
 def readings(title: str | None, authors: str | None) -> list[tuple[str, str | None]]:
     """What the title and author of a book may really be, best first.
 
     Titles that come from file names often carry the name of a site, or the author
     ("Title by Ann One"), and some files have the title and the author exchanged.
     """
-    title = _SITE_RE.sub("", title or "").strip()
-    authors = _SITE_RE.sub("", authors or "").strip() or None
+    title, authors = strip_site(title), strip_site(authors) or None
     if not title:
         return []
     if not authors and (m := re.fullmatch(r"(.+\S)\s+by\s+(.+)", title, re.I)) and looks_like_names(m.group(2)):

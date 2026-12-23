@@ -79,6 +79,25 @@ def set_info(conn: sqlite3.Connection, shas: Iterable[str], title=UNSET, authors
     return len(shas)
 
 
+def set_many(conn: sqlite3.Connection, values: dict[str, dict]) -> int:
+    """Set by hand a different title and/or authors for each content: {sha256: {"title", "authors"}}.
+
+    A field that is not given, or is empty, is left as it is.
+    """
+    now = db.now_iso()
+    for sha, v in values.items():
+        conn.execute(
+            "INSERT INTO book_edits (sha256, title, authors, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(sha256) DO UPDATE SET title = COALESCE(excluded.title, title), "
+            "authors = COALESCE(excluded.authors, authors), updated_at = excluded.updated_at",
+            (sha, clean(v.get("title")), join_authors(clean(v.get("authors"))), now),
+        )
+    apply_edits(conn, values)
+    _recategorize(conn, list(values))
+    conn.commit()
+    return len(values)
+
+
 def reset(conn: sqlite3.Connection, shas: Iterable[str]) -> int:
     """Forget manual title and author: back to what the file (or its name) says."""
     shas = sorted(set(shas))

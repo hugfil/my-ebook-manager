@@ -109,7 +109,10 @@
               <summary class="button secondary" title="Choose which columns to show, and the covers">Columns</summary>
               <div class="menu"></div>
             </details>
-            <button type="button" class="secondary push" id="lib-to-list" title="Put every book that matches the search and filters into a list">Save as list…</button>
+            <span class="push row-inline">
+              <button type="button" class="secondary" id="lib-fixes" title="Site names, dashes, or title and author mixed up. You choose what to correct" hidden></button>
+              <button type="button" class="secondary" id="lib-to-list" title="Put every book that matches the search and filters into a list">Save as list…</button>
+            </span>
           </div>
         </div>
         <input type="hidden" id="lib-category" value="">
@@ -129,7 +132,7 @@
           </div>
         </div>
         <div class="actionbar" id="bulk" hidden>
-          <b id="bulk-count"></b>
+          <span class="bulk-n"><b id="bulk-count"></b> <button type="button" class="link" id="bulk-away" title="See every selected book, also from other searches"></button></span>
           <button type="button" class="danger" id="bulk-forget" title="Forget the records of the selected missing files" hidden>Remove from catalog…</button>
           <button type="button" id="bulk-setcat">Set category…</button>
           <span class="bulk-list">
@@ -226,7 +229,7 @@
         <div class="cat-grid">
           <div class="panel" id="review-panel">
             <h2>To review <span class="sub" id="review-count"></span></h2>
-            <p class="hint"><b>Accept</b> keeps the category, <b>Reject</b> never suggests it again for that book.</p>
+            <p class="hint"><b>Accept</b> keeps the category, <b>Reject</b> stops suggesting it for that book. You can undo both.</p>
             <details class="help">
               <summary>How this works</summary>
               <p>Guesses are not applied silently: a generic word (e.g. “bible”, “handbook”), an ordinary keyword in the title, or an online match without an author to confirm it waits here. Accepted categories become yours. After a Reject the next best guess, if any, takes its place. To choose another category, tick the books and type it below, or open the book.</p>
@@ -236,9 +239,9 @@
               <button type="button" id="review-accept">Accept selected</button>
               <button type="button" class="secondary" id="review-reject">Reject selected</button>
               <input id="review-category" placeholder="Category for the selected books" autocomplete="off">
-              <button type="submit" class="secondary">Set</button>
+              <button type="submit" class="secondary" id="review-set">Set</button>
             </form>
-            <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th></th><th>Book</th><th>Suggested category</th><th>Why</th><th>Online match</th><th></th></tr></thead><tbody id="review-list"></tbody></table></div>
+            <div class="table-wrap review-wrap"><table class="grid"><thead><tr><th><span class="unseen">Select</span></th><th>Book</th><th>Why</th><th>Online match</th><th><span class="unseen">Accept or reject</span></th></tr></thead><tbody id="review-list"></tbody></table></div>
           </div>
           <div class="panel">
             <h2>Categories</h2>
@@ -710,7 +713,8 @@
                 <div><dt>Columns</dt><dd>Drag the edge of a heading to change the column's width, or double-click the edge to fit the longest text. The <b>Columns</b> menu hides and shows columns and the small covers. <b>Reset columns</b> brings everything back.</dd></div>
                 <div><dt>Green books</dt><dd>A green bar and background mean the book was already copied to the library folder.</dd></div>
                 <div><dt>Original missing</dt><dd>Shows only the files that the last scan did not find: they were deleted, or moved out of the scanned folder. <b>Remove from catalog…</b> forgets their records. It never deletes files.</dd></div>
-                <div><dt>Selecting books</dt><dd>Tick books to open the bar at the bottom, which acts on all of them: <b>Set category…</b>, <b>Add to list</b> and <b>Copy to library…</b>. The × clears the selection.</dd></div>
+                <div><dt>Selecting books</dt><dd>Tick books to open the bar at the bottom, which acts on all of them: <b>Set category…</b>, <b>Add to list</b> and <b>Copy to library…</b>. The selection stays when you search again, so you can gather books from several searches: the bar says how many are not on the page, and shows them all. The × clears the selection.</dd></div>
+                <div><dt>Clean up titles</dt><dd>Appears when some titles have the name of a site in front, the author inside, title and author exchanged, or dashes instead of spaces. It shows each one before and after, and corrects only those you tick. <b>Keep</b> leaves a title as it is for good. Only the catalog changes; for books already copied, a notice then offers <b>Update library copies</b>.</dd></div>
                 <div><dt>More (for selected books)</dt><dd><b>Look up online</b> asks for their details again. <b>Title from file name</b> replaces wrong titles with the file's name. <b>Set author…</b> gives them all the same author. <b>Use automatic category</b> forgets the category you set.</dd></div>
                 <div><dt>Changing books already in the library</dt><dd>When a change to several books gives their library copies another name or folder, a notice at the top offers <b>Update library copies</b>. <b>Not now</b> leaves them as they are; the next copy that includes those books updates them too.</dd></div>
                 <div><dt>Save as list…</dt><dd>Puts every book that matches the search and filters into a new list.</dd></div>
@@ -781,7 +785,8 @@
               <dl>
                 <div><dt>Where suggestions come from</dt><dd>In this order: subjects stored inside the file, an online lookup (only if you use it), the names of the folders, and keywords in the title.</dd></div>
                 <div><dt>Find categories</dt><dd>Suggests a category for the books that need one. It also runs after each scan. Categories you set yourself are never changed.</dd></div>
-                <div><dt>To review</dt><dd>Suggestions that are not certain wait here. <b>Accept</b> makes the category yours. <b>Reject</b> never suggests it again for that book, and the next best guess takes its place.</dd></div>
+                <div><dt>To review</dt><dd>Suggestions that are not certain wait here. <b>Accept</b> makes the category yours. <b>Reject</b> stops suggesting it for that book, and the next best guess takes its place. The books are grouped by suggested category: <b>Accept all</b> takes a whole group.</dd></div>
+                <div><dt>Undo</dt><dd>After you accept, reject or set a category, <b>Undo</b> appears for a few seconds. Later, open the book: <b>Allow again</b> lets a rejected category be suggested, and <b>Use automatic</b> gives up one you accepted.</dd></div>
                 <div><dt>Several at once</dt><dd>Tick books and use <b>Accept selected</b> or <b>Reject selected</b>, or choose another category for them and press <b>Set</b>.</dd></div>
                 <div><dt>Also ask online</dt><dd>Asks Open Library, PORBASE (National Library of Portugal), BnF (National Library of France) and, if you added a key in Settings, Google Books. Only the ISBN, or the title and first author, is sent. When the ISBN, or the title and the author, match, it also fills in an empty publisher, year, language or number of pages.</dd></div>
                 <div><dt>Options</dt><dd><b>Recalculate automatic categories</b> applies rules you changed. The other two choose which books to ask online about, and whether to ask again about those already looked up.</dd></div>
@@ -968,7 +973,14 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast" hidden></div>
+  <!-- A list to look through, over the page (openSheet) -->
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <header><h3 id="sheet-title"></h3><form method="dialog"><button class="close icon-btn" aria-label="Close">×</button></form></header>
+    <div id="sheet-body"></div>
+    <footer id="sheet-foot"></footer>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="/app.js"></script>
 </body>
 </html>

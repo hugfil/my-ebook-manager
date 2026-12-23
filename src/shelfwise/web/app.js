@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 22;
+const API_LEVEL = 23;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -42,13 +42,24 @@ async function api(path, body) {
 }
 
 let toastTimer;
-function toast(msg, isError = false) {
+// undo: the id an edit was answered with, for a button that takes that edit back
+function toast(msg, isError = false, undo = null) {
   const t = $("#toast");
-  t.textContent = msg;
+  put(t, msg, undo ? h("button", { type: "button", class: "link", onclick: () => undoEdit(undo) }, "Undo") : null);
   t.className = "toast" + (isError ? " err" : "");
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), isError ? 6000 : 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), undo ? 12000 : isError ? 6000 : 3000);
+}
+async function undoEdit(id) {
+  try {
+    offerUpdate(await api("/api/undo", { id }));
+    toast("Undone.");
+    CATS = [];
+    if (!$("#drawer").hidden && drawerId) openDrawer(drawerId);
+    await VIEWS[VIEW]();
+    if (VIEW !== "categories") loadCategoryList();
+  } catch (e) { toast(e.message, true); }
 }
 
 // A text field with a list to choose from. Opening it shows the whole list with the
@@ -231,7 +242,7 @@ function fillSelect(sel, values) {
 
 // ------------------------------------------------------------------ navigation
 
-const VIEWS = { home: loadHome, library: loadLibrary, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp, calibre: loadCalibre };
+const VIEWS = { home: loadHome, library: () => { loadFixes(); return loadLibrary(); }, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp, calibre: loadCalibre };
 const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help", calibre: "Calibre" };
 let VIEW = null;
 function show(view) {
@@ -434,7 +445,7 @@ const withCover = (sha, title, ...text) => h("div", { class: "with-cover" }, cov
 // "Files" shows one per file. Both can be seen as a list (a table) or as large covers.
 // A selection is kept as the file ids behind each entry.
 
-const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, mode: "books", look: "list", sel: new Map(), rep: new Map(), page: [] };
+const lib = { sort: "title", dir: "asc", offset: 0, limit: 100, mode: "books", look: "list", sel: new Map(), rep: new Map(), names: new Map(), page: [] };
 try { lib.mode = localStorage.getItem("shelfwise-lib-mode") === "files" ? "files" : "books"; } catch (e) { /* storage off */ }
 try { lib.look = localStorage.getItem("shelfwise-lib-look") === "grid" ? "grid" : "list"; } catch (e) { /* storage off */ }
 const selIds = () => [...new Set([...lib.sel.values()].flat())];
@@ -475,6 +486,16 @@ function setLibCovers(on) {
   libCovers = on;
   try { localStorage.setItem("shelfwise-lib-covers", on ? "on" : "off"); } catch (e) { /* storage off */ }
 }
+// A larger window over the page, for a list to look through: its heading, its body and
+// its buttons. It closes with Esc, with × and with closeSheet().
+function openSheet(title, body, foot) {
+  $("#sheet-title").textContent = title;
+  put($("#sheet-body"), body);
+  put($("#sheet-foot"), foot);
+  if (!$("#sheet").open) $("#sheet").showModal();
+}
+const closeSheet = () => $("#sheet").close();
+
 const mark = (b, on) => { b.classList.toggle("on", on); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); };
 const colShown = col => !colPrefs[lib.mode].hidden.includes(colKey(col));
 const clampCol = w => Math.round(Math.max(COL_MIN, Math.min(COL_MAX, w)));
@@ -641,6 +662,71 @@ function libCard(f, entry) {
   return card;
 }
 
+// ---- titles that can be cleaned up: proposed in one window, changed only when chosen
+const FIX_KINDS = {
+  site: ["A site's name in front", "The name of the site the file came from is removed."],
+  author: ["The author inside the title", "The author goes to its own field."],
+  swapped: ["Title and author exchanged", "Each goes to its place."],
+  dashes: ["Dashes instead of spaces", "The words are separated again."],
+};
+let fixes = [];
+async function loadFixes() {
+  try { fixes = (await api("/api/titles/fixes")).items; } catch (e) { fixes = []; }
+  $("#lib-fixes").hidden = !fixes.length;
+  $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
+}
+function showFixes() {
+  const picked = new Set(fixes.filter(p => p.sure));
+  const go = h("button", { type: "button", onclick: async () => {
+    go.disabled = true;
+    try {
+      const r = await api("/api/titles/fix", { shas: [...picked].flatMap(p => p.shas) });
+      closeSheet();
+      offerUpdate(r);
+      toast(`${plural(picked.size, "title")} corrected.`, false, r.undo);
+      loadLibrary(); loadFixes();
+    } catch (e) { closeSheet(); toast(e.message, true); }
+  } });
+  const count = () => { go.disabled = !picked.size; go.textContent = `Correct ${plural(picked.size, "title")}`; };
+  const keep = async p => {
+    try { await api("/api/titles/keep", { shas: p.shas }); } catch (e) { closeSheet(); return toast(e.message, true); }
+    fixes = fixes.filter(x => x !== p);
+    picked.delete(p);
+    $("#lib-fixes").hidden = !fixes.length;
+    $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
+    draw(); count();
+  };
+  const body = h("div", { class: "fixes" });
+  const who = (title, authors, cls) => [h("div", { class: cls }, title), h("div", { class: "sub" }, authors || "—")];
+  const draw = () => put(body,
+    h("p", { class: "hint" }, "Tick the titles to correct. Only the catalog changes: your files stay as they are. A line without a tick is a guess, so look at it first. ",
+      h("b", {}, "Keep"), " leaves a title as it is and does not propose it again."),
+    Object.entries(FIX_KINDS).map(([kind, [name, what]]) => {
+      const rows = fixes.filter(p => p.kind === kind);
+      if (!rows.length) return null;
+      const sync = () => { all.checked = rows.every(p => picked.has(p)); count(); };
+      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), "aria-label": `Correct ${p.title}`,
+        onchange: e => { e.target.checked ? picked.add(p) : picked.delete(p); sync(); } }));
+      const all = h("input", { type: "checkbox", checked: rows.every(p => picked.has(p)), onchange: () => {
+        rows.forEach((p, i) => { boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
+        count();
+      } });
+      return h("section", {},
+        h("label", { class: "check fix-kind" }, all, h("b", {}, `${name} (${rows.length})`), h("span", { class: "sub" }, what)),
+        h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Keep")))),
+          h("tbody", {}, rows.map((p, i) => h("tr", {},
+            h("td", { class: "pick" }, boxes[i]),
+            h("td", { title: p.filename }, who(p.title, p.authors, "was")),
+            h("td", {}, who(p.new_title, p.new_authors, "t1")),
+            h("td", {}, h("button", { type: "button", class: "link", title: "The title is right as it is", onclick: () => keep(p) }, "Keep"))))))));
+    }),
+    fixes.length ? null : h("p", {}, "No title to clean up."));
+  draw(); count();
+  openSheet("Clean up titles", body, [h("button", { type: "button", class: "secondary", onclick: closeSheet }, "Close"), go]);
+}
+$("#lib-fixes").addEventListener("click", showFixes);
+
 async function loadLibrary() {
   if (!CATS.length) await loadCategoryList();
   renderFacets();
@@ -656,7 +742,10 @@ async function loadLibrary() {
   $("#lib-grid").hidden = $("#lib-sort").hidden = !grid;
   const tbody = $("#lib-table tbody");
   lib.page = data.items.map(f => ({ key: books ? "b:" + f.key : "f:" + f.id, ids: books ? f.file_ids : [f.id] }));
-  data.items.forEach((f, i) => lib.rep.set(lib.page[i].key, f.id));
+  data.items.forEach((f, i) => {
+    lib.rep.set(lib.page[i].key, f.id);
+    lib.names.set(lib.page[i].key, { title: f.title || f.filename, authors: f.authors, sha256: f.sha256 });
+  });
   lib.total = books ? data.files : data.total;
   $("#lib-missing-note").hidden = !missing || !data.items.length;
   $("#missing-forget-all").textContent = lib.total === 1 ? "Remove it from catalog…" : `Remove all ${lib.total} from catalog…`;
@@ -745,22 +834,42 @@ function renderBulk() {
   const n = lib.sel.size;
   $("#bulk").hidden = n === 0;
   $("#bulk-count").textContent = `${plural(n, selWord())} selected`;
+  const away = selAway();
+  $("#bulk-away").textContent = away ? `${away} not on this page: show` : "Show";
+  $("#bulk-away").classList.toggle("away", away > 0);
   const missing = $("#lib-missing").checked;  // there is nothing to copy of a missing file
   $("#bulk-forget").hidden = !missing;
   $("#bulk-consolidate").hidden = missing;
   if (n && !$("#bulk-list").options.length) fillListSelect();
 }
+// The selection stays when you search again, so books can be gathered from several
+// searches. What is ticked but not in view is always counted, and shown on request.
+const selAway = () => { const here = new Set(lib.page.map(r => r.key)); return [...lib.sel.keys()].filter(k => !here.has(k)).length; };
+const awayNote = () => { const n = selAway(); return n ? `${n} of them ${n === 1 ? "is" : "are"} not on the page you are looking at.\n\n` : ""; };
+function showSelection() {
+  const drop = key => { lib.sel.delete(key); loadLibrary(); lib.sel.size ? showSelection() : closeSheet(); };
+  const clear = () => { clearSel(); loadLibrary(); closeSheet(); };
+  openSheet(`${plural(lib.sel.size, selWord())} selected`,
+    h("ul", { class: "picked-list" }, [...lib.sel.keys()].map(key => {
+      const b = lib.names.get(key);
+      return h("li", {}, withCover(b.sha256, b.title, h("div", { class: "t1" }, b.title), h("div", { class: "sub" }, b.authors || "—")),
+        h("button", { type: "button", class: "icon-btn", title: "Take out of the selection", "aria-label": `Take ${b.title} out of the selection`, onclick: () => drop(key) }, "×"));
+    })),
+    [h("button", { type: "button", class: "secondary", onclick: clear }, "Clear the selection"), h("button", { type: "button", onclick: closeSheet }, "Done")]);
+}
+$("#bulk-away").addEventListener("click", showSelection);
 async function bulk(path, body, msg) {
   try {
-    offerUpdate(await api(path, { file_ids: selIds(), ...body }));
-    toast(msg);
+    const r = await api(path, { file_ids: selIds(), ...body });
+    offerUpdate(r);
+    toast(msg, false, r.undo);
     clearSel();
     await loadCategoryList();
     loadLibrary();
   } catch (e) { toast(e.message, true); }
 }
 $("#bulk-setcat").addEventListener("click", async () => {
-  const category = await promptBox("Use / for sub-categories. It is kept after rescans and wins over automatic suggestions.", "",
+  const category = await promptBox(awayNote() + "Use / for sub-categories. It is kept after rescans and wins over automatic suggestions.", "",
     { title: `Category for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Development/Java", categories: true, ok: "Set category" });
   if (!category || !category.trim()) return;
   bulk("/api/category/set", { category: category.trim() }, `Category set to ${category.trim()}.`);
@@ -769,7 +878,7 @@ $("#bulk-auto").addEventListener("click", () => bulk("/api/category/clear", {}, 
 $("#bulk-none").addEventListener("click", () => { clearSel(); loadLibrary(); });
 $("#bulk-filename").addEventListener("click", async () => {
   const n = lib.sel.size;
-  if (!await confirmBox(`Each book takes its title (and its author, when the name has one, e.g. “Title - Author”) from its own file name. You can undo it per book in its details.`,
+  if (!await confirmBox(awayNote() + `Each book takes its title (and its author, when the name has one, e.g. “Title - Author”) from its own file name. You can undo it per book in its details.`,
     { title: `Use the file name as the title of ${plural(n, selWord())}?`, ok: "Use file names" })) return;
   try {
     const r = await api("/api/book/use-filename", { file_ids: selIds() });
@@ -779,7 +888,7 @@ $("#bulk-filename").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 $("#bulk-author").addEventListener("click", async () => {
-  const a = await promptBox("Several authors: Author 1 & Author 2. Leave empty to forget authors you set before.", "",
+  const a = await promptBox(awayNote() + "Several authors: Author 1 & Author 2. Leave empty to forget authors you set before.", "",
     { title: `Author for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Isaac Asimov", ok: "Set author" });
   if (a === null) return;
   bulk("/api/book/info", { authors: a }, a.trim() ? `Author set to ${a.trim()}.` : "Back to the files' own authors.");
@@ -1007,7 +1116,13 @@ function bookInfoBox(f, refresh) {
   const authors = h("input", { value: f.authors || "", placeholder: "Several: Author 1 & Author 2", "aria-label": "Authors" });
   const g = f.filename_guess || {};
   const save = async (path, body, msg) => {
-    try { recheckNotice(await api(path, { shas: [f.sha256], whole_book: true, ...body })); toast(msg); refresh(); }
+    try {
+      const r = await api(path, { shas: [f.sha256], whole_book: true, ...body });
+      recheckNotice(r);
+      toast(msg, false, r.undo);
+      refresh();
+      if (VIEW === "library") loadFixes();
+    }
     catch (e) { toast(e.message, true); }
   };
   const form = h("form", { class: "info-edit", hidden: true, onsubmit: e => {
@@ -1028,7 +1143,9 @@ function bookInfoBox(f, refresh) {
   return h("div", { class: "info-box" }, link, form);
 }
 
+let drawerId = null;
 async function openDrawer(id) {
+  drawerId = id;
   const f = await api("/api/files/" + id);
   const main = [
     ["Publisher", f.publisher], ["ISBN", f.isbn], ["Language", f.language], ["Pages", f.pages],
@@ -1043,7 +1160,13 @@ async function openDrawer(id) {
   const catField = combo(catInput, categoryItems).el;
   const refresh = () => { openDrawer(id); if (VIEW === "library") loadLibrary(); };
   const saveCat = async (path, body, msg) => {
-    try { recheckNotice(await api(path, { shas: [f.sha256], whole_book: true, ...body })); toast(msg); await loadCategoryList(); refresh(); }
+    try {
+      const r = await api(path, { shas: [f.sha256], whole_book: true, ...body });
+      recheckNotice(r);
+      toast(msg, false, r.undo);
+      await loadCategoryList(); refresh();
+      if (VIEW === "categories") loadCategories();
+    }
     catch (e) { toast(e.message, true); }
   };
   // add to a list straight from the panel
@@ -1085,6 +1208,8 @@ async function openDrawer(id) {
       h("form", { class: "row", onsubmit: e => { e.preventDefault(); const c = catInput.value.trim(); if (c) saveCat("/api/category/set", { category: c }, "Category saved."); } },
         catField, h("button", {}, "Set"),
         f.category_source === "manual" ? h("button", { type: "button", class: "secondary", onclick: () => saveCat("/api/category/clear", {}, "Back to automatic.") }, "Use automatic") : null),
+      f.rejected.length ? h("div", { class: "sub" }, `You rejected: ${f.rejected.join(", ")}. `,
+        h("button", { type: "button", class: "link", onclick: () => saveCat("/api/review/allow", {}, "It can be suggested again.") }, "Allow again")) : null,
       h("button", { type: "button", class: "link", onclick: () => lookupOne(f) }, f.online_status ? "Look up online again" : "Look up online")),
     main.length ? h("dl", {}, main.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
     h("h3", { class: "drawer-h" }, plural(nFiles, "file"), f.versions.length ? ` · ${plural(f.versions.length + 1, "version")}` : ""),
@@ -1599,38 +1724,65 @@ async function loadReview() {
   for (const sha of [...reviewSel]) if (!REVIEW.some(i => i.sha256 === sha)) reviewSel.delete(sha);
   $("#review-count").textContent = d.total ? plural(d.total, "book") + (d.total > REVIEW.length ? `, first ${REVIEW.length} shown` : "") : "nothing to review";
   $("#review-bulk").hidden = !REVIEW.length;
-  $("#review-all").checked = REVIEW.length > 0 && reviewSel.size === REVIEW.length;
-  put($("#review-list"), ...REVIEW.map(i => {
-    return h("tr", {},
-      h("td", {}, h("input", { type: "checkbox", checked: reviewSel.has(i.sha256),
-        onchange: e => { e.target.checked ? reviewSel.add(i.sha256) : reviewSel.delete(i.sha256); $("#review-all").checked = reviewSel.size === REVIEW.length; } })),
-      h("td", {}, withCover(i.sha256, i.title || i.filename,
-        h("button", { class: "link", onclick: () => openDrawer(i.id) }, i.title || i.filename),
-        i.authors ? h("div", { class: "sub" }, i.authors) : null)),
-      h("td", {}, h("span", { class: "cat" }, i.category)),
-      h("td", { class: "sub" }, `${SOURCE_LABEL[i.source] || i.source}${i.detail ? ": " + i.detail : ""}`),
-      h("td", { class: "sub" }, i.online ? onlineMatchText(i.online) : "—"),
-      h("td", { class: "review-actions" },
-        h("button", { onclick: () => reviewAction("/api/review/accept", [i.sha256], "Accepted.") }, "Accept"),
-        h("button", { class: "secondary", onclick: () => reviewAction("/api/review/reject", [i.sha256], "Rejected.") }, "Reject")));
-  }));
+  // one group for each suggested category (the server sorts by it)
+  const groups = new Map();
+  for (const i of REVIEW) groups.set(i.category, [...(groups.get(i.category) || []), i]);
+  put($("#review-list"), ...[...groups].flatMap(([category, items]) => [reviewGroup(category, items), ...items.map(reviewRow)]));
+  renderReviewSel();
+}
+function reviewGroup(category, items) {
+  const shas = items.map(i => i.sha256), all = items.length > 1 ? ` all ${items.length}` : "";
+  return h("tr", { class: "group" },
+    h("td", {}, h("input", { type: "checkbox", dataset: { group: category }, "aria-label": `Select all of ${category}`,
+      onchange: e => { shas.forEach(s => e.target.checked ? reviewSel.add(s) : reviewSel.delete(s)); renderReviewSel(); } })),
+    h("td", {}, h("b", {}, category), h("span", { class: "sub" }, ` ${plural(items.length, "book")}`)),
+    h("td", { colspan: 3, class: "group-actions" },
+      h("button", { onclick: () => reviewAction("/api/review/accept", shas, `${plural(shas.length, "book")} accepted in ${category}.`) }, "Accept" + all),
+      h("button", { class: "secondary", onclick: () => reviewAction("/api/review/reject", shas, `${category} rejected for ${plural(shas.length, "book")}.`) }, "Reject" + all)));
+}
+function reviewRow(i) {
+  const name = i.title || i.filename;
+  return h("tr", {},
+    h("td", {}, h("input", { type: "checkbox", dataset: { sha: i.sha256 }, "aria-label": `Select ${name}`,
+      onchange: e => { e.target.checked ? reviewSel.add(i.sha256) : reviewSel.delete(i.sha256); renderReviewSel(); } })),
+    h("td", {}, withCover(i.sha256, name,
+      h("button", { class: "link", onclick: () => openDrawer(i.id) }, name),
+      i.authors ? h("div", { class: "sub" }, i.authors) : null)),
+    h("td", { class: "sub" }, `${SOURCE_LABEL[i.source] || i.source}${i.detail ? ": " + i.detail : ""}`),
+    h("td", { class: "sub" }, i.online ? onlineMatchText(i.online) : "—"),
+    h("td", { class: "review-actions" },
+      h("button", { class: "secondary", onclick: () => reviewAction("/api/review/accept", [i.sha256], `Accepted: ${i.category}.`) }, "Accept"),
+      h("button", { class: "secondary", onclick: () => reviewAction("/api/review/reject", [i.sha256], `Rejected: ${i.category}.`) }, "Reject")));
+}
+// the ticks and the buttons above the list, after anything is ticked
+function renderReviewSel() {
+  const n = reviewSel.size;
+  $("#review-all").checked = REVIEW.length > 0 && n === REVIEW.length;
+  $$("#review-list input[data-sha]").forEach(c => (c.checked = reviewSel.has(c.dataset.sha)));
+  $$("#review-list input[data-group]").forEach(c => (c.checked = REVIEW.every(i => i.category !== c.dataset.group || reviewSel.has(i.sha256))));
+  for (const [id, what] of [["#review-accept", "Accept selected"], ["#review-reject", "Reject selected"]]) {
+    $(id).disabled = !n;
+    $(id).textContent = n ? `${what} (${n})` : what;
+  }
+  $("#review-set").disabled = !n;
 }
 async function reviewAction(path, shas, msg, extra = {}) {
   if (!shas.length) return toast("Select at least one book.", true);
   try {
-    offerUpdate(await api(path, { shas, ...extra }));
+    const r = await api(path, { shas, ...extra });
+    offerUpdate(r);
     shas.forEach(s => reviewSel.delete(s));
-    toast(msg); CATS = []; loadCategories();
+    toast(msg, false, r.undo); CATS = []; loadCategories();
   } catch (e) { toast(e.message, true); }
 }
 combo($("#review-category"), categoryItems);
 $("#review-all").addEventListener("change", e => {
   reviewSel.clear();
   if (e.target.checked) REVIEW.forEach(i => reviewSel.add(i.sha256));
-  $$("#review-list input[type=checkbox]").forEach(c => (c.checked = e.target.checked));
+  renderReviewSel();
 });
-$("#review-accept").addEventListener("click", () => reviewAction("/api/review/accept", [...reviewSel], "Accepted."));
-$("#review-reject").addEventListener("click", () => reviewAction("/api/review/reject", [...reviewSel], "Rejected; the next best suggestion, if any, is shown."));
+$("#review-accept").addEventListener("click", () => reviewAction("/api/review/accept", [...reviewSel], `${plural(reviewSel.size, "book")} accepted.`));
+$("#review-reject").addEventListener("click", () => reviewAction("/api/review/reject", [...reviewSel], `${plural(reviewSel.size, "suggestion")} rejected.`));
 $("#review-bulk").addEventListener("submit", e => {
   e.preventDefault();
   const category = $("#review-category").value.trim();

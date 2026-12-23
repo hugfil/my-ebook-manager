@@ -31,7 +31,7 @@ from . import categories as cats
 from . import lists as rl
 from . import phone
 from . import organize as org
-from . import repeats
+from . import repeats, titles, undo
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
 from .online import google_key_source, match_quality, run_lookup, set_google_api_key
 from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
@@ -40,7 +40,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 22
+API_LEVEL = 23
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -335,6 +335,8 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict:
         }
     d["full_path"] = full_path(r, volume_mounts(conn))
     d["edited"] = bookinfo.edits(conn, [r["sha256"]]).get(r["sha256"])
+    d["rejected"] = [c[0] for c in conn.execute(
+        "SELECT category FROM category_rejections WHERE sha256 = ? ORDER BY category", (r["sha256"],))]
     d["filename_guess"] = bookinfo.filename_guess(r["rel_path"])
     d["copies"] = [
         {"id": c["id"], "volume": c["volume"], "rel_path": c["rel_path"]}
@@ -474,6 +476,7 @@ class Jobs:
         self.db_path = db_path
         self.lock = threading.Lock()
         self.state: dict = {"running": False}
+        self.changes = 0  # jobs started that can change titles, authors or categories
         self.stop_requested = threading.Event()
         self.done = threading.Event()
         self.done.set()
@@ -493,6 +496,7 @@ class Jobs:
                 "running": True, "kind": kind, "label": label, "auto": auto, "processed": 0,
                 "counts": {}, "recent": [], "result": None, "error": None,
             }
+            self.changes += kind in ("scan", "categorize", "lookup", "restore")
             self.stop_requested.clear()
             self.done.clear()
         threading.Thread(target=self._run, args=(fn,), daemon=True).start()
@@ -623,6 +627,7 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts
         self.job = Jobs(db_path)
+        self.last_edit: tuple[str, dict, int] | None = None  # what "Undo" takes back: (id, snapshot, job.changes)
         self.auto = AutoBackup(db_path, self.job)
         self.on_quit = None  # set by serve(): stops the server
         self.lists = rl.ListStore(rl.lists_file(db_path))
@@ -658,6 +663,9 @@ class App:
         if path == "/api/rules":
             with self.connect() as conn:
                 return {"rules": cats.list_rules(conn)}
+        if path == "/api/titles/fixes":
+            with self.connect() as conn:
+                return {"items": titles.find_fixes(conn)}
         if path == "/api/review":
             with self.connect() as conn:
                 return cats.review_queue(conn)
@@ -932,13 +940,33 @@ class App:
         self.job.done.wait(3)  # usually done at once: the page then needs no second look
         return self.job.status()
 
+    def _undoable(self, conn: sqlite3.Connection, shas: list[str], name: str, edit) -> dict:
+        """Make an edit that "Undo" can take back; the answer has its id in ``undo``."""
+        snap = undo.snapshot(conn, shas)
+        self.last_edit = None
+        result = {name: edit()}
+        job = self.job.status()
+        if not job.get("running") or job.get("auto"):  # a scan or lookup may be changing the same books
+            self.last_edit = (secrets.token_hex(8), snap, self.job.changes)
+            result["undo"] = self.last_edit[0]
+        return _with_library(conn, shas, result)
+
+    def _undo(self, conn: sqlite3.Connection, body: dict) -> dict:
+        last = self.last_edit
+        if last is None or last[0] != body.get("id") or last[2] != self.job.changes:
+            raise ApiError(409, "this can no longer be undone: something else was changed since")
+        self.last_edit = None
+        return _with_library(conn, last[1]["shas"], {"restored": undo.restore(conn, last[1])})
+
     def _edit_categories(self, conn: sqlite3.Connection, path: str, body: dict):
         if path == "/api/category/set":
             shas = _book_shas(conn, body)
-            return _with_library(conn, shas, {"books": cats.set_manual(conn, shas, body.get("category") or "")})
+            return self._undoable(conn, shas, "books", lambda: cats.set_manual(conn, shas, body.get("category") or ""))
         if path == "/api/category/clear":
             shas = _book_shas(conn, body)
-            return _with_library(conn, shas, {"cleared": cats.clear_manual(conn, shas)})
+            return self._undoable(conn, shas, "cleared", lambda: cats.clear_manual(conn, shas))
+        if path.startswith("/api/categories/"):
+            self.last_edit = None  # the categories an undo would bring back may not exist any more
         if path == "/api/categories/add":
             return {"path": cats.add_category(conn, body.get("path") or "")}
         if path == "/api/categories/rename":
@@ -950,10 +978,14 @@ class App:
             shas = cats.books_in(conn, old)
             return _with_library(conn, shas, {"uncategorized": cats.remove_category(conn, old)})
         if path == "/api/review/accept":
-            return {"accepted": cats.accept_suggestions(conn, _shas(conn, body))}
+            shas = _shas(conn, body)
+            return self._undoable(conn, shas, "accepted", lambda: cats.accept_suggestions(conn, shas))
         if path == "/api/review/reject":
             shas = _shas(conn, body)
-            return _with_library(conn, shas, {"rejected": cats.reject_suggestions(conn, shas)})
+            return self._undoable(conn, shas, "rejected", lambda: cats.reject_suggestions(conn, shas))
+        if path == "/api/review/allow":
+            shas = _book_shas(conn, body)
+            return self._undoable(conn, shas, "allowed", lambda: cats.allow_rejected(conn, shas))
         if path == "/api/rules/add":
             cats.add_rule(conn, body.get("keyword") or "", body.get("category") or "",
                           _int(body.get("priority", 0)), body.get("unless"))
@@ -1099,11 +1131,19 @@ class App:
                 return {"removed": db.forget_missing(conn, ids)}
         if path.startswith("/api/lists/"):
             return self._lists_post(path, body)
-        if path in ("/api/book/info", "/api/book/use-filename", "/api/book/reset"):
+        if path in ("/api/book/info", "/api/book/use-filename", "/api/book/reset",
+                    "/api/titles/fix", "/api/titles/keep", "/api/undo"):
             if self.job.status().get("running"):
                 raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
             with self.connect() as conn:
+                if path == "/api/undo":
+                    return self._undo(conn, body)
                 shas = _shas(conn, body)
+                if path == "/api/titles/fix":
+                    return self._undoable(conn, shas, "changed", lambda: titles.apply_fixes(conn, shas))
+                self.last_edit = None
+                if path == "/api/titles/keep":
+                    return {"kept": titles.keep_titles(conn, shas)}
                 if path.endswith("use-filename"):
                     return _with_library(conn, shas, bookinfo.use_filename(conn, shas))
                 if path.endswith("reset"):
@@ -1115,7 +1155,7 @@ class App:
                 if len(shas) > 1 and "title" in fields and fields["title"].strip():
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
                 shas = _book_shas(conn, body, shas)
-                return _with_library(conn, shas, {"changed": bookinfo.set_info(conn, shas, **fields)})
+                return self._undoable(conn, shas, "changed", lambda: bookinfo.set_info(conn, shas, **fields))
         if path in ("/api/phone/start", "/api/phone/new-address", "/api/phone/stop"):
             try:
                 if path.endswith("stop"):

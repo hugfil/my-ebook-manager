@@ -487,7 +487,7 @@ def cmd_category(args, conn) -> int:
 def cmd_book(args, conn) -> int:
     from . import bookinfo
 
-    shas = _file_shas(conn, args.file_ids)
+    shas = _file_shas(conn, args.file_ids) if args.action != "clean-titles" else []
     try:
         if args.action == "set":
             fields = {k: getattr(args, k) for k in ("title", "authors") if getattr(args, k) is not None}
@@ -503,6 +503,20 @@ def cmd_book(args, conn) -> int:
             r = bookinfo.use_filename(conn, shas)
             print(f"{r['changed']} book(s) now use their file name"
                   + (f"; {r['skipped']} skipped (no usable name)." if r["skipped"] else "."))
+        elif args.action == "clean-titles":
+            from . import titles
+
+            found = titles.find_fixes(conn)
+            for p in found:
+                was, now = (f"{t}{' · ' + a if a else ''}" for t, a in (
+                    (p["title"], p["authors"]), (p["new_title"], p["new_authors"])))
+                print(f"  {'' if p['sure'] else '? '}{was}\n      -> {now}")
+            sure = [sha for p in found if p["sure"] for sha in p["shas"]]
+            print(f"{len(found)} title(s) could be corrected" + ("; ? marks a guess." if found else "."))
+            if args.apply:
+                print(f"{titles.apply_fixes(conn, sure)} file(s) corrected. Guesses are left for you, in the Library.")
+            elif found:
+                print("Nothing was changed. Use --apply to correct those without a ?.")
         elif args.action == "reset":
             bookinfo.reset(conn, shas)
             print(f"{len(shas)} book(s) back to their own metadata.")
@@ -907,6 +921,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--authors", help='several authors separated by " & "')
     b = bsub.add_parser("from-filename", help="use each book's own file name as its title (and author)")
     b.add_argument("file_ids", type=int, nargs="+")
+    b = bsub.add_parser("clean-titles", help="show titles with a site's name, dashes, or the author mixed in")
+    b.add_argument("--apply", action="store_true", help="correct those that are not guesses")
     b = bsub.add_parser("reset", help="forget manual title/author: back to the file's metadata")
     b.add_argument("file_ids", type=int, nargs="+")
     s.set_defaults(func=cmd_book)
