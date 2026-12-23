@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__, bookinfo, calibre, covers, db
 from . import categories as cats
 from . import lists as rl
+from . import phone
 from . import organize as org
 from . import repeats
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
@@ -38,7 +39,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 19
+API_LEVEL = 20
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -540,7 +541,7 @@ class App:
         self.job = Jobs(db_path)
         self.on_quit = None  # set by serve(): stops the server
         self.lists = rl.ListStore(rl.lists_file(db_path))
-        self.share: rl.ShareServer | None = None
+        self.phone = phone.PhoneShare(db_path, self.lists)
 
     @contextmanager
     def connect(self):
@@ -607,8 +608,8 @@ class App:
                 {"id": x["id"], "name": x["name"], "partial": not here.issuperset(x["shas"])} for x in lists]}
         if path == "/api/lists" or path.startswith("/api/lists/"):
             return self._lists_get(path)
-        if path == "/api/share":
-            return self.share_status(q.get("id"))
+        if path == "/api/phone":
+            return self.phone.status()
         raise ApiError(404, "not found")
 
     # ---------------------------------------------------------------- reading lists
@@ -624,7 +625,7 @@ class App:
     def _lists_get(self, path: str):
         try:
             if path == "/api/lists":
-                return {"lists": [rl.summary(x) for x in self.lists.all()], "share": self.share_status()}
+                return {"lists": [rl.summary(x) for x in self.lists.all()], "phone": self.phone.status()}
             item = self.lists.get(path.rsplit("/", 1)[1])
         except rl.ListError as exc:
             raise ApiError(404, str(exc))
@@ -636,8 +637,10 @@ class App:
             item = self.lists.get(list_id)
         except rl.ListError as exc:
             raise ApiError(404, str(exc))
-        books, _ = self._list_books(item)
-        return rl.render_html(item["name"], books).encode("utf-8"), f"{rl.slug(item['name'])}.html"
+        return phone.saved_page(self.db_path, [item], item["name"]), f"{rl.slug(item['name'])}.html"
+
+    def export_shelf(self) -> tuple[bytes, str]:
+        return phone.saved_page(self.db_path, self.lists.on_phone()), "Shelfwise.html"
 
     def _list_shas(self, body: dict) -> list[str]:
         """Books chosen in the Library: ticked files, or everything matching the filters."""
@@ -666,6 +669,8 @@ class App:
                 item = self.lists.remove(list_id, [str(x) for x in body.get("shas", [])])
             elif path == "/api/lists/rename":
                 item = self.lists.rename(list_id, body.get("name") or "")
+            elif path == "/api/lists/phone":
+                item = self.lists.show_on_phone(list_id, bool(body.get("on")))
             elif path == "/api/lists/delete":
                 if not self.lists.delete(list_id):
                     raise ApiError(404, "no list with that id")
@@ -675,28 +680,6 @@ class App:
         except rl.ListError as exc:
             raise ApiError(400, str(exc))
         return rl.summary(item)
-
-    def share_status(self, list_id: str | None = None) -> dict:
-        if self.share is None or not self.share.running:
-            return {"running": False}
-        return self.share.status(list_id)
-
-    def start_share(self, list_id: str) -> dict:
-        try:
-            self.lists.get(list_id)
-        except rl.ListError as exc:
-            raise ApiError(404, str(exc))
-        if self.share is None or not self.share.running:
-            try:
-                self.share = rl.ShareServer(self.db_path, self.lists)
-            except OSError as exc:
-                raise ApiError(500, str(exc))
-        return self.share.status(list_id)
-
-    def stop_share(self) -> None:
-        if self.share is not None:
-            self.share.stop()
-            self.share = None
 
     def _organize_get(self, conn: sqlite3.Connection, path: str, q: dict):
         if path == "/api/organize":
@@ -902,7 +885,7 @@ class App:
                 if not body.get("force"):
                     raise ApiError(409, f"please wait: {self.job.status().get('label')} is still running")
                 self.job.stop()  # stop the scan (or other job) cleanly before quitting
-            self.stop_share()
+            self.phone.close()
             threading.Timer(0.3, self.on_quit).start()  # answer first, then stop
             return {"stopping": True}
         if path == "/api/job/stop":
@@ -1022,11 +1005,15 @@ class App:
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
                 shas = _book_shas(conn, body, shas)
                 return _with_library(conn, shas, {"changed": bookinfo.set_info(conn, shas, **fields)})
-        if path == "/api/share/start":
-            return self.start_share(str(body.get("id") or ""))
-        if path == "/api/share/stop":
-            self.stop_share()
-            return {"running": False}
+        if path in ("/api/phone/start", "/api/phone/new-address", "/api/phone/stop"):
+            try:
+                if path.endswith("stop"):
+                    self.phone.turn_off()
+                else:
+                    self.phone.start(fresh=path.endswith("new-address"))
+            except OSError as exc:
+                raise ApiError(500, f"cannot save the setting: {exc}")
+            return self.phone.status()
         if path == "/api/settings/google-key":
             with self.connect() as conn:
                 try:
@@ -1137,11 +1124,14 @@ def make_handler(app: App):
                 return self._send(200, (WEB_DIR / name).read_bytes(), ctype)
             if url.path.startswith("/cover/"):
                 return self._cover(url.path[len("/cover/"):])
-            if url.path.startswith("/export/list/") and url.path.endswith(".html"):
+            if url.path == "/export/lists.html" or (url.path.startswith("/export/list/") and url.path.endswith(".html")):
                 try:
-                    page, filename = app.export_list(url.path[len("/export/list/"):-5])
+                    page, filename = (app.export_shelf() if url.path == "/export/lists.html"
+                                      else app.export_list(url.path[len("/export/list/"):-5]))
                 except ApiError as exc:
                     return self._send(exc.status, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                except (rl.ListError, sqlite3.Error, OSError) as exc:
+                    return self._send(500, f"cannot make the page: {exc}".encode("utf-8"), "text/plain; charset=utf-8")
                 return self._send(200, page, "text/html; charset=utf-8", filename)
             if url.path.startswith("/api/"):
                 q = {k: v[-1] for k, v in parse_qs(url.query).items()}
@@ -1321,6 +1311,10 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     print("Press Ctrl+C to stop.")
     app.on_quit = httpd.shutdown
     state = _write_state(db_path, httpd.server_address[1], app.token)
+    try:
+        app.phone.resume()
+    except OSError as exc:  # the lists on phones are not worth stopping for
+        print(f"Phones and tablets cannot connect: {exc}", file=sys.stderr)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
@@ -1329,7 +1323,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
-        app.stop_share()
+        app.phone.close()
         httpd.server_close()
         if state is not None:
             try:

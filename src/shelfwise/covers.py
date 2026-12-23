@@ -52,8 +52,8 @@ def folder(db_path: str | os.PathLike | None) -> Path:
     return base.parent / "covers" / f"v{VERSION}"
 
 
-def cover(db_path: str | os.PathLike | None, sha: str) -> bytes | None:
-    """The cover of a content as JPEG; None when the book has none.
+def cover(db_path: str | os.PathLike | None, sha: str, connect=db.connect) -> bytes | None:
+    """The cover of a content as JPEG; None when the book has none. ``connect`` opens the catalog.
 
     Raises :class:`NotNow` when no copy of the book can be read now.
     """
@@ -66,7 +66,7 @@ def cover(db_path: str | os.PathLike | None, sha: str) -> bytes | None:
     except OSError:
         if none.exists():
             return None
-    conn = db.connect(db_path)
+    conn = connect(db_path)
     try:
         path = _readable_copy(conn, sha)
     finally:
@@ -158,6 +158,11 @@ def _small_jpeg(raw: bytes, box: tuple[int, int] = BOX) -> bytes | None:
             return _encode(im, box)
     except Exception:  # not an image Pillow can read (its errors include OSError)
         return None
+
+
+def smaller(cover_jpeg: bytes, box: tuple[int, int]) -> bytes:
+    """A stored cover made to fit ``box``, for pages that carry their covers inside."""
+    return _small_jpeg(cover_jpeg, box) or cover_jpeg
 
 
 def _encode(im, box: tuple[int, int]) -> bytes:

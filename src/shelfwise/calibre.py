@@ -50,7 +50,7 @@ MARKER = CALIBRE_EXPORT  # lists the files of an export; scans skip a folder tha
 SETTING = "calibre_folder"
 COVER_BOX = (1200, 1800)
 MAX_NAME = 70  # of a book's folder and files: Windows paths stop at 260 characters
-_WITH_EXTRAS = ("epub", "mobi", "azw", "azw3", "fb2")  # formats that can hold a description or a series
+WITH_EXTRAS = ("epub", "mobi", "azw", "azw3", "fb2")  # formats that can hold a description or a series
 
 Progress = Callable[[str, str], None]
 
@@ -255,7 +255,7 @@ def _extras(paths: list[Path]) -> BookMeta:
     """Description and series, which the catalog does not keep, from the files themselves."""
     out = BookMeta()
     for p in paths:
-        if FORMATS.get(p.suffix.lower()) in _WITH_EXTRAS:
+        if FORMATS.get(p.suffix.lower()) in WITH_EXTRAS:
             meta = extract(p)
             out.description = out.description or meta.description
             if meta.series and not out.series:
