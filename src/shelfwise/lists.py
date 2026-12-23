@@ -63,6 +63,13 @@ class ListStore:
         tmp.write_text(json.dumps({"version": 1, "lists": lists}, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
 
+    def replace_all(self, data: bytes) -> None:
+        """The whole file from a backup (backup.py, which checks it)."""
+        with self.lock:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, self.path)
+
     def all(self) -> list[dict]:
         with self.lock:
             return sorted(self._load(), key=lambda x: x["name"].lower())

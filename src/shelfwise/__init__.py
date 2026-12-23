@@ -1,3 +1,3 @@
 """Local-only ebook catalog: scan disks, record where every ebook lives, find duplicates."""
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
