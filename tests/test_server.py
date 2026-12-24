@@ -444,7 +444,7 @@ def test_name_preview_shows_the_chosen_books(server):
     _, files = call(base, "/api/files?volume=B")
     scope = urllib.parse.quote(_json.dumps({"kind": "selection", "file_ids": [files["items"][0]["id"]]}))
     _, d = call(base, f"/api/organize/preview?folder=&name=%7Btitle%7D&limit=50&scope={scope}")
-    assert d["books"] == 1 and d["scope"] == "the Library selection"
+    assert d["books"] == 1 and d["scope"] == "your selection"
     assert [e["current"].split(":")[0] for e in d["examples"]] == ["B"]
     _, d = call(base, "/api/organize/preview?folder=&name=%7Btitle%7D")
     assert d["scope"] is None and len(d["examples"]) == 2

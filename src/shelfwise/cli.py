@@ -514,7 +514,7 @@ def cmd_book(args, conn) -> int:
             sure = [sha for p in found if p["sure"] for sha in p["shas"]]
             print(f"{len(found)} title(s) could be corrected" + ("; ? marks a guess." if found else "."))
             if args.apply:
-                print(f"{titles.apply_fixes(conn, sure)} file(s) corrected. Guesses are left for you, in the Library.")
+                print(f"{titles.apply_fixes(conn, sure)} file(s) corrected. Guesses are left for you, in All books.")
             elif found:
                 print("Nothing was changed. Use --apply to correct those without a ?.")
         elif args.action == "reset":
@@ -638,7 +638,7 @@ def _print_plan(plan, limit: int) -> None:
     if s["style"] != "as written":
         print(f"Style: {s['style']}")
     print(
-        f"{s['books']} books: copy {s['copy']}, already there {s['present']}, "
+        f"{s['books']} books: copy {s['copy']}, already in library {s['present']}, "
         f"rename in the library {s['rename']}, same-size file to check {s['adopt']}, "
         f"not reachable {s['unavailable']}"
     )
@@ -810,7 +810,7 @@ def cmd_consolidate(args, conn) -> int:
 
             res = org.run_plan(conn, plan, progress=progress)
             print(f"Run {res['run_id']}: copied {res['copied']}, renamed {res['renamed']}, "
-                  f"already there {res['present'] + res['adopted']}, not reachable {res['unavailable']}, "
+                  f"already in library {res['present'] + res['adopted']}, not reachable {res['unavailable']}, "
                   f"failed {res['failed']}")
             for src, err in res["errors"][:20]:
                 print(f"  error: {src}: {err}", file=sys.stderr)

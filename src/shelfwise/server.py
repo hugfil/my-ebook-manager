@@ -33,14 +33,14 @@ from . import phone
 from . import organize as org
 from . import repeats, titles, undo
 from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
-from .online import google_key_source, match_quality, run_lookup, set_google_api_key
+from .online import google_key_source, match_quality, problems, run_lookup, set_google_api_key
 from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
 from .volume import file_path, volume_mounts
 
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 23
+API_LEVEL = 24
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -399,6 +399,7 @@ def category_summary(conn: sqlite3.Connection) -> dict:
         "lookup": {
             "done": {r[0]: r[1] for r in looked},
             "pending": pending_counts(conn),
+            "problems": {k: len(v) for k, v in problems(conn).items()},
             "google_key": google_key_source(conn),
         },
     }
@@ -663,6 +664,9 @@ class App:
         if path == "/api/rules":
             with self.connect() as conn:
                 return {"rules": cats.list_rules(conn)}
+        if path == "/api/lookup/problems":
+            with self.connect() as conn:
+                return problems(conn)
         if path == "/api/titles/fixes":
             with self.connect() as conn:
                 return {"items": titles.find_fixes(conn)}
@@ -835,7 +839,7 @@ class App:
                 return {r[0] for r in rows}, f"drive “{value}”"
             if kind == "selection":
                 shas = set(_shas(conn, {"file_ids": scope.get("file_ids") or []}))
-                return shas, "the Library selection"
+                return shas, "your selection"
         raise ApiError(400, "unknown choice of books to copy")
 
     def _keep_in_lists(self, plan) -> None:
