@@ -965,7 +965,7 @@ function showCategoryInLibrary(path) {
 // ------------------------------------------------------------------ reading lists
 // Lists are stored apart from the catalog; nothing here changes books or files.
 
-const lists = { all: [], current: null, setup: false };
+const lists = { all: [], current: null, setup: false, phone: null, device: null };
 
 function libraryFilter() {
   return { q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
@@ -1027,7 +1027,7 @@ async function loadLists() {
   put($("#list-index"), lists.all.length ? lists.all.map(l => h("li", {
       class: l.id === lists.current ? "on" : null,
       onclick: () => { lists.current = l.id; loadLists(); } },
-    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book") + (l.on_phone ? "" : " · hidden"))))
+    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book"))))
     : h("li", { class: "empty" }, "No lists yet."));
   $("#list-panel").hidden = !lists.current;
   if (lists.current) await loadList();
@@ -1038,7 +1038,6 @@ async function loadList() {
   const l = await api("/api/lists/" + encodeURIComponent(lists.current));
   $("#list-name").textContent = l.name;
   $("#list-count").textContent = plural(l.books, "book");
-  $("#list-on-phone").checked = l.on_phone;
   $("#list-download").href = `/export/list/${encodeURIComponent(l.id)}.html`;
   put($("#list-books"), l.items.length ? l.items.map(b => h("tr", {},
       h("td", { title: b.title }, withCover(b.sha256, b.title, b.title)),
@@ -1081,47 +1080,106 @@ $("#list-delete").addEventListener("click", async () => {
     listAction("/api/lists/delete", {}, "List deleted.");
 });
 
-$("#list-on-phone").addEventListener("change", e => listAction("/api/lists/phone", { on: e.target.checked },
-  e.target.checked ? "Your devices show this list." : "Your devices no longer show this list."));
+// ---- phones and tablets: each device shows the lists chosen for it
+
+const deviceNow = () => lists.phone.devices.find(d => d.id === lists.device);
+const pressToggle = (id, on, text, onchange) => h("label", { class: "toggle" },
+  h("input", { type: "checkbox", id, checked: on ? "" : null, onchange: e => onchange(e.target.checked) }), text);
 
 function renderPhone(st) {
-  const n = lists.all.filter(l => l.on_phone).length;
-  $("#phone-state").textContent = st.running ? `On · ${plural(n, "list")} shown` : st.on ? "Not working" : "Off";
+  lists.phone = st;
+  const focus = document.activeElement && document.activeElement.id;
+  if (!deviceNow()) { lists.device = st.devices.length ? st.devices[0].id : null; lists.setup = false; }
+  const d = deviceNow();
+  $("#phone-state").textContent = st.running ? "On" : st.on ? "Not working" : "Off";
   $("#phone-intro").hidden = st.running;
   $("#phone-error").hidden = !st.error;
   $("#phone-error").textContent = st.error || "";
-  $("#phone-on").hidden = st.running;
-  $("#phone-on").textContent = st.on ? "Try again" : "Show QR code";
   $("#phone-off").hidden = !st.on;
-  $("#phone-new").hidden = !st.on;
-  $("#phone-setup").hidden = !st.running;
-  $("#phone-setup").textContent = lists.setup ? "Hide QR code" : "Show QR code";
-  $("#phone-setup").setAttribute("aria-expanded", lists.setup);
-  $("#phone-out").hidden = !st.running || !lists.setup;
+  put($("#devices"), ...st.devices.map(x => h("button", { type: "button", id: "device-" + x.id, class: x === d ? "on" : null, "aria-pressed": String(x === d),
+    onclick: () => { lists.device = x.id; renderPhone(lists.phone); } }, x.name, h("span", { class: "sub" }, plural(x.lists.length, "list")))));
+  $("#devices").hidden = !st.devices.length;
+  $("#device").hidden = !d;
+  if (d) renderDevice(st, d);
+  $("#phone-out").hidden = !d || !st.running || !lists.setup;
+  renderListDevices();
   clearTimeout(lists.phoneTimer);  // Shelfwise keeps trying by itself: show when it works
   if (st.on && !st.running) lists.phoneTimer = setTimeout(() => {
     if (!$("#view-lists").hidden) api("/api/phone").then(renderPhone).catch(() => {});
   }, 4000);
-  if (!st.running) return;
-  $("#phone-qr").src = st.qr || "";
-  $("#phone-qr").hidden = !st.qr;
-  $("#phone-url").textContent = st.url;
-  $("#phone-others").textContent = st.others.length ? "If that does not open, try: " + st.others.join("  ·  ") : "";
+  if (focus && document.activeElement === document.body && $("#" + CSS.escape(focus))) $("#" + CSS.escape(focus)).focus();
 }
-async function phoneAction(path, msg) {
+
+function renderDevice(st, d) {
+  $("#device-label").textContent = `Lists on “${d.name}”`;
+  put($("#device-lists"),
+    ...lists.all.map(l => pressToggle(`device-list-${l.id}`, d.lists.includes(l.id), l.name, on => changeDevice(d.id, { lists: { [l.id]: on } }))),
+    pressToggle("device-new", d.new, "Lists made later", on => changeDevice(d.id, { new: on })));
+  $("#device-hint").textContent = !lists.all.length ? "You have no lists yet. Create one below."
+    : !d.lists.length ? "Press the lists this device shows." : "The device shows changes the next time it opens the page.";
+  $("#phone-setup").textContent = !st.running && st.on ? "Try again" : st.running && lists.setup ? "Hide QR code" : "Show QR code";
+  $("#phone-setup").classList.toggle("secondary", st.running && lists.setup);
+  $("#phone-setup").setAttribute("aria-expanded", st.running && lists.setup);
+  $("#device-save").href = `/export/device/${encodeURIComponent(d.id)}.html`;
+  $("#phone-new").hidden = !st.on;
+  if (!st.running) return;
+  $("#phone-for").textContent = `Once, on “${d.name}”`;
+  $("#phone-qr").src = d.qr || "";
+  $("#phone-qr").alt = `QR code with the address of “${d.name}”`;
+  $("#phone-qr").hidden = !d.qr;
+  $("#phone-url").textContent = d.url;
+  $("#phone-others").textContent = d.others.length ? "If that does not open, try: " + d.others.join("  ·  ") : "";
+}
+
+// the same choice, seen from the open list
+function renderListDevices() {
+  $("#list-devices").hidden = !lists.phone.devices.length;
+  put($("#list-devices"), ...(lists.phone.devices.length ? [h("span", { class: "sub" }, "Show on"),
+    ...lists.phone.devices.map(d => pressToggle(`list-device-${d.id}`, d.lists.includes(lists.current), d.name,
+      on => changeDevice(d.id, { lists: { [lists.current]: on } })))] : []));
+}
+
+async function phoneAction(path, body = {}, msg = "") {
   try {
-    const st = await api(path, {});
+    const st = await api(path, body);
+    if (st.added) lists.device = st.added;
     renderPhone(st);
     if (msg && !st.error) toast(msg);
-  } catch (e) { toast(e.message, true); }
+    return st;
+  } catch (e) {
+    toast(e.message, true);
+    if (lists.phone) renderPhone(lists.phone);  // the buttons go back to what is saved
+    return null;
+  }
 }
-$("#phone-on").addEventListener("click", () => { lists.setup = true; phoneAction("/api/phone/start"); });
-$("#phone-off").addEventListener("click", () => { lists.setup = false; phoneAction("/api/phone/stop", "Your devices can no longer see the lists. Turning it on again uses the same address."); });
-$("#phone-setup").addEventListener("click", async () => { lists.setup = !lists.setup; renderPhone(await api("/api/phone")); });
-$("#phone-new").addEventListener("click", async () => {
-  if (!await confirmBox("The icons on your phones and tablets stop working. Set up each device again with the new code.", { title: "Make a new address?", ok: "New address" })) return;
+const changeDevice = (id, what, msg) => phoneAction("/api/phone/device", { id, ...what }, msg);
+
+$("#device-add").addEventListener("click", async () => {
+  const name = await promptBox("Then choose its lists and scan its QR code with it.", "", { title: "Name of the device", placeholder: "e.g. Phone 1, Tablet", ok: "Add" });
+  if (name === null) return;
+  if (await phoneAction("/api/phone/device/add", { name })) { lists.setup = true; phoneAction("/api/phone/start"); }
+});
+$("#device-rename").addEventListener("click", async () => {
+  const d = deviceNow(), name = await promptBox("", d.name, { title: "Rename the device", ok: "Save" });
+  if (name !== null) changeDevice(d.id, { name }, "Device renamed.");
+});
+$("#device-remove").addEventListener("click", async () => {
+  const d = deviceNow();
+  if (await confirmBox("Its icon stops working. Your lists stay.", { title: `Remove “${d.name}”?`, ok: "Remove device", danger: true }))
+    phoneAction("/api/phone/device/remove", { id: d.id }, "Device removed.");
+});
+$("#phone-off").addEventListener("click", () => { lists.setup = false; phoneAction("/api/phone/stop", {}, "Your devices can no longer see the lists. Turning it on again uses the same addresses."); });
+$("#phone-setup").addEventListener("click", () => {
+  if (lists.phone.running) { lists.setup = !lists.setup; return renderPhone(lists.phone); }
   lists.setup = true;
-  phoneAction("/api/phone/new-address", "New address made.");
+  phoneAction("/api/phone/start");
+});
+$("#phone-new").addEventListener("click", async () => {
+  const d = deviceNow(), all = !lists.phone.running;  // the port cannot be used: another one, for every device
+  if (!await confirmBox(all ? "The icons on all your phones and tablets stop working. Set up each device again with its new code."
+    : `The icon on “${d.name}” stops working. Set it up again with the new code. Other devices are not affected.`, { title: all ? "Make new addresses?" : "Make a new address?", ok: all ? "New addresses" : "New address" })) return;
+  lists.setup = true;
+  phoneAction("/api/phone/new-address", all ? {} : { id: d.id }, all ? "New addresses made." : "New address made.");
 });
 
 // ------------------------------------------------------------------ file drawer

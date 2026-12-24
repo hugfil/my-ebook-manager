@@ -438,6 +438,13 @@ select.weight.w-1 { color: var(--muted); }
 .share-out p { margin: 0 0 8px; }
 .share-out ol { margin: 0 0 8px; padding-left: 20px; }
 .phone-panel { margin-bottom: 16px; }
+.devices { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.devices .segmented { flex-wrap: wrap; }
+.devices .segmented .sub { margin-left: 6px; color: inherit; font-weight: 400; }
+.device-label { margin: 0 0 8px; font-weight: 500; }
+#device .toggle, .show-on .toggle { max-width: 100%; overflow-wrap: anywhere; }
+#device .list-actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.show-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .phone-panel .error { color: var(--discard); }
 .share-out code { user-select: all; overflow-wrap: anywhere; }
 .list-wrap { max-height: 60vh; }

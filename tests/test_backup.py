@@ -12,6 +12,7 @@ from test_server import call, server  # noqa: F401 (fixture)
 from shelfwise import backup, bookinfo, db
 from shelfwise.cli import main
 from shelfwise.lists import ListStore, lists_file
+from shelfwise.phone import PhoneShare
 from shelfwise.scanner import scan
 
 SHA = "ab" * 32
@@ -37,6 +38,7 @@ def here(tmp_path):
     cover.parent.mkdir(parents=True)
     cover.write_bytes(b"jpeg")
     (dbp.parent / "phone.json").write_text(json.dumps({"on": True, "port": 8790, "secret": "s" * 16}))
+    PhoneShare(dbp, ListStore(lists_file(dbp))).add_device("Tablet")
     yield conn, dbp
     conn.close()
 
@@ -61,8 +63,10 @@ def test_backup_goes_to_another_computer(here, tmp_path):
     assert (other.parent / "covers" / "v1" / "ab" / f"{SHA}.jpg").read_bytes() == b"jpeg"
     phone = json.loads((other.parent / "phone.json").read_text())
     assert phone["secret"] == "s" * 16 and phone["on"] is False  # not on the network before asked to
+    share = PhoneShare(other, ListStore(lists_file(other)))
+    assert share.devices() == PhoneShare(dbp, ListStore(lists_file(dbp))).devices() and share.devices()[1]["name"] == "Tablet"
     assert backup.default_folder(conn2) == str(tmp_path / "usb")
-    assert sorted(p.name for p in other.parent.iterdir()) == ["catalog.sqlite", "covers", "lists.json", "phone.json"]
+    assert sorted(p.name for p in other.parent.iterdir()) == ["catalog.sqlite", "covers", "devices.json", "lists.json", "phone.json"]
     conn2.close()
 
 

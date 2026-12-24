@@ -353,20 +353,32 @@
             <span class="sub" id="phone-state"></span>
             <span class="list-actions"><button type="button" class="link" id="phone-off" hidden>Turn off</button></span>
           </div>
-          <p class="hint" id="phone-intro">See your lists, with covers and details, from an icon on your phone or tablet. It stays up to date by itself: scan one QR code, once for each device. Works on your home Wi-Fi while Shelfwise is open; nothing goes through the internet.</p>
+          <p class="hint" id="phone-intro">See your lists, with covers and details, from an icon on your phone or tablet. It stays up to date by itself: scan its QR code once. Each device can show its own lists. Works on your home Wi-Fi while Shelfwise is open; nothing goes through the internet.</p>
           <p class="error" id="phone-error" hidden></p>
-          <div class="share-actions">
-            <button type="button" id="phone-on">Show QR code</button>
-            <button type="button" id="phone-setup" class="secondary" aria-expanded="false" hidden>Show QR code</button>
-            <button type="button" id="phone-new" class="secondary" title="The address used until now stops working on every device" hidden>New address…</button>
-            <a class="button secondary" href="/export/lists.html" download title="The lists shown on your devices, with covers and details, in one file for when you are away from home">Save one file with all lists</a>
+          <div class="devices">
+            <div class="segmented" id="devices" role="group" aria-label="Device"></div>
+            <button type="button" class="secondary" id="device-add">Add a device…</button>
+          </div>
+          <div id="device">
+            <p class="device-label" id="device-label"></p>
+            <div class="share-actions" id="device-lists"></div>
+            <p class="hint" id="device-hint"></p>
+            <div class="share-actions">
+              <button type="button" id="phone-setup" aria-expanded="false">Show QR code</button>
+              <a class="button secondary" id="device-save" href="#" download title="The lists of this device, with covers and details, in one file for when you are away from home">Save as one file</a>
+              <button type="button" class="secondary" id="phone-new" hidden>New address…</button>
+              <span class="list-actions">
+                <button type="button" class="link" id="device-rename">Rename</button>
+                <button type="button" class="link danger-link" id="device-remove">Remove device</button>
+              </span>
+            </div>
           </div>
           <div id="phone-out" class="share-out" hidden>
             <img id="phone-qr" alt="QR code with the address of your lists" width="180" height="180">
             <div>
-              <p><b>Once for each device</b></p>
+              <p><b id="phone-for"></b></p>
               <ol>
-                <li>Connect it to the same Wi-Fi as this computer and scan the code with its camera.</li>
+                <li>Connect the device to the same Wi-Fi as this computer and scan the code with its camera.</li>
                 <li>In the browser's menu (on an iPhone or iPad, <b>Share</b>), choose <b>Add to Home Screen</b>.</li>
               </ol>
               <p>From then on, open the icon. There is nothing to send again.</p>
@@ -399,7 +411,7 @@
               </span>
             </div>
             <div class="share-actions">
-              <label class="toggle"><input type="checkbox" id="list-on-phone">Show on phones and tablets</label>
+              <span class="show-on" id="list-devices" role="group" aria-label="Show this list on"></span>
               <a class="button secondary" id="list-download" href="#" download title="One file with this list, its covers and details, to open on any device">Save list as a file</a>
             </div>
             <div class="table-wrap list-wrap"><table class="grid"><thead><tr><th>Title</th><th>Authors</th><th>Category</th><th class="num">Year</th><th>Format</th><th></th></tr></thead><tbody id="list-books"></tbody></table></div>
@@ -752,13 +764,15 @@
               <p>A list is a selection of books, to see on your phone or tablet or to copy together.</p>
               <dl>
                 <div><dt>Making a list</dt><dd>In All books, tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. You can also create an empty list here and fill it later.</dd></div>
-                <div><dt>Phones and tablets</dt><dd>Press <b>Show QR code</b>, scan it with the device and add the page to its home screen, once for each device. The icon then always shows your lists as they are now. The device must be on your home Wi-Fi, and Shelfwise open on this computer. It stays on the next time you open Shelfwise, until you press <b>Turn off</b>.</dd></div>
-                <div><dt>On the device</dt><dd><b>My shelf</b> has all your lists, with search, sorting, covers and the details of each book. <b>New</b> marks books added since that device last opened the list.</dd></div>
+                <div><dt>Phones and tablets</dt><dd>Press <b>Show QR code</b>, scan it with the device and add the page to its home screen, once for each device. The icon then always shows the lists of that device as they are now. The device must be on your home Wi-Fi, and Shelfwise open on this computer. It stays on the next time you open Shelfwise, until you press <b>Turn off</b>.</dd></div>
+                <div><dt>Different lists on each device</dt><dd>Press <b>Add a device…</b>, give it a name, such as Phone 1 or Tablet, press the lists it shows and scan its own QR code with it. You can add as many as you want, and a list can be on several. To change the lists later, do it here: the device shows them the next time it opens the page. <b>Lists made later</b> also shows every new list there.</dd></div>
+                <div><dt>My devices</dt><dd>The first address, which shows all your lists until you choose. Every phone or tablet that scanned its code sees the same lists. Rename it if you use it on one device only.</dd></div>
+                <div><dt>On the device</dt><dd><b>My shelf</b> has the lists of that device, with search, sorting, covers and the details of each book. <b>New</b> marks books added since that device last opened the list.</dd></div>
                 <div><dt>Download ebook</dt><dd>On the device, open a book to copy the book itself there. It comes from your library folder, or from where it was scanned when it is not there. That drive must be connected to this computer. If the browser warns about the download, choose to keep the file: it comes from your own computer.</dd></div>
-                <div><dt>Show on phones and tablets</dt><dd>Turn it off in a list to keep that list out of your devices.</dd></div>
-                <div><dt>Away from home</dt><dd><b>Save one file with all lists</b> makes a single page with everything inside, covers too, which opens without any network. Copy it to the device by cable, or use <b>Save a copy</b> on the device. It does not update itself: replace it when your lists change.</dd></div>
-                <div><dt>New address…</dt><dd>Makes the icons on every device stop working, for example if someone else has the address. Scan the new code to set up your devices again.</dd></div>
-                <div><dt>What devices can do</dt><dd>Only read. They see the lists you show, at a secret address on your home network, and cannot change the catalog or your files.</dd></div>
+                <div><dt>Show on</dt><dd>In a list, press the devices that show it.</dd></div>
+                <div><dt>Away from home</dt><dd><b>Save as one file</b> makes a single page with the lists of that device and everything inside, covers too, which opens without any network. Copy it to the device by cable, or use <b>Save a copy</b> on the device. It does not update itself: replace it when your lists change.</dd></div>
+                <div><dt>New address…</dt><dd>Makes the icon of that device stop working, for example if someone else has the address. Scan the new code to set it up again. <b>Remove device</b> also stops its icon. The other devices are not affected.</dd></div>
+                <div><dt>What devices can do</dt><dd>Only read. They see the lists you choose, at a secret address on your home network, and cannot change the catalog or your files. There is no password: whoever has the address of a device can open its lists while on your network.</dd></div>
                 <div><dt>Removing</dt><dd>Removing a book from a list, or deleting a list, does not remove any book from the catalog.</dd></div>
               </dl>
             </article>
@@ -860,7 +874,7 @@
                 <div><dt>Back up now</dt><dd>Saves the catalog, your lists and the covers in one new file, in the folder you choose. An external disk is best. The backups you make this way are kept: delete the old ones yourself when you want. The ebooks are not in it, and neither are the theme and the column widths, which belong to the browser.</dd></div>
                 <div><dt>Automatic backup</dt><dd>Every week, unless you choose every day or <b>Off</b>. It is made while Shelfwise is open, in the folder of your last backup and with the same choice of covers. If the disk is not connected it waits, and Home reminds you. The newest five are kept and older automatic ones are deleted. Those you make with <b>Back up now</b> stay. If you start another task meanwhile, the backup gives way and is made later.</dd></div>
                 <div><dt>Restore…</dt><dd>Puts the catalog and lists back as they were on that date. What is there now is saved first, and appears in the same list as <b>saved before a restore</b>. Ebook files are never touched. A backup from a newer Shelfwise needs that version, or a later one.</dd></div>
-                <div><dt>Another computer</dt><dd>Install Shelfwise there, connect the disk with the backup, choose its folder in Settings and press <b>Restore…</b>. Then, in <b>Lists</b>, turn on phones and tablets again and scan the new QR code.</dd></div>
+                <div><dt>Another computer</dt><dd>Install Shelfwise there, connect the disk with the backup, choose its folder in Settings and press <b>Restore…</b>. Then, in <b>Lists</b>, press <b>Show QR code</b> and scan the code of each device again.</dd></div>
                 <div><dt>Catalog</dt><dd>Where the catalog file is on this computer, and the version of Shelfwise.</dd></div>
               </dl>
             </article>

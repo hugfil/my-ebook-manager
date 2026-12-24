@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 import os
+import re
 import secrets
 import socket
 import sqlite3
@@ -710,7 +711,10 @@ class App:
         if path == "/api/lists" or path.startswith("/api/lists/"):
             return self._lists_get(path)
         if path == "/api/phone":
-            return self.phone.status()
+            try:
+                return self.phone.status()
+            except rl.ListError as exc:
+                raise ApiError(500, str(exc))
         raise ApiError(404, "not found")
 
     # ---------------------------------------------------------------- reading lists
@@ -740,8 +744,12 @@ class App:
             raise ApiError(404, str(exc))
         return phone.saved_page(self.db_path, [item], item["name"]), f"{rl.slug(item['name'])}.html"
 
-    def export_shelf(self) -> tuple[bytes, str]:
-        return phone.saved_page(self.db_path, self.lists.on_phone()), "Shelfwise.html"
+    def export_shelf(self, device_id: str) -> tuple[bytes, str]:
+        try:
+            device = self.phone.device(device_id)
+        except rl.ListError as exc:
+            raise ApiError(404, str(exc))
+        return self.phone.saved(device), "Shelfwise.html"
 
     def _list_shas(self, body: dict) -> list[str]:
         """Books chosen in the Library: ticked files, or everything matching the filters."""
@@ -758,6 +766,37 @@ class App:
         with self.connect() as conn:
             return _shas(conn, body)
 
+    def _phone_post(self, path: str, body: dict):
+        device_id = str(body.get("id") or "")
+        added = None
+        try:
+            if path == "/api/phone/stop":
+                self.phone.turn_off()
+            elif path == "/api/phone/start":
+                self.phone.start()
+            elif path == "/api/phone/new-address":  # of one device, or of all of them (also another port)
+                if device_id:
+                    self.phone.new_secret(device_id)
+                else:
+                    self.phone.start(fresh=True)
+            elif path == "/api/phone/device/add":
+                added = self.phone.add_device(str(body.get("name") or ""))["id"]
+            elif path == "/api/phone/device/remove":
+                self.phone.remove_device(device_id)
+            elif path == "/api/phone/device":
+                chosen = body.get("lists")
+                self.phone.change_device(
+                    device_id, name=str(body["name"] or "") if "name" in body else None,
+                    lists={str(k): bool(v) for k, v in chosen.items()} if isinstance(chosen, dict) else None,
+                    new=bool(body["new"]) if "new" in body else None)
+            else:
+                raise ApiError(404, "not found")
+            return {**self.phone.status(), **({"added": added} if added else {})}
+        except rl.ListError as exc:
+            raise ApiError(400, str(exc))
+        except OSError as exc:
+            raise ApiError(500, f"cannot save the setting: {exc}")
+
     def _lists_post(self, path: str, body: dict):
         list_id = str(body.get("id") or "")
         try:
@@ -770,8 +809,6 @@ class App:
                 item = self.lists.remove(list_id, [str(x) for x in body.get("shas", [])])
             elif path == "/api/lists/rename":
                 item = self.lists.rename(list_id, body.get("name") or "")
-            elif path == "/api/lists/phone":
-                item = self.lists.show_on_phone(list_id, bool(body.get("on")))
             elif path == "/api/lists/delete":
                 if not self.lists.delete(list_id):
                     raise ApiError(404, "no list with that id")
@@ -1160,15 +1197,8 @@ class App:
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
                 shas = _book_shas(conn, body, shas)
                 return self._undoable(conn, shas, "changed", lambda: bookinfo.set_info(conn, shas, **fields))
-        if path in ("/api/phone/start", "/api/phone/new-address", "/api/phone/stop"):
-            try:
-                if path.endswith("stop"):
-                    self.phone.turn_off()
-                else:
-                    self.phone.start(fresh=path.endswith("new-address"))
-            except OSError as exc:
-                raise ApiError(500, f"cannot save the setting: {exc}")
-            return self.phone.status()
+        if path.startswith("/api/phone/"):
+            return self._phone_post(path, body)
         if path == "/api/settings/google-key":
             with self.connect() as conn:
                 try:
@@ -1279,10 +1309,9 @@ def make_handler(app: App):
                 return self._send(200, (WEB_DIR / name).read_bytes(), ctype)
             if url.path.startswith("/cover/"):
                 return self._cover(url.path[len("/cover/"):])
-            if url.path == "/export/lists.html" or (url.path.startswith("/export/list/") and url.path.endswith(".html")):
+            if export := re.fullmatch(r"/export/(list|device)/(\w+)\.html", url.path):
                 try:
-                    page, filename = (app.export_shelf() if url.path == "/export/lists.html"
-                                      else app.export_list(url.path[len("/export/list/"):-5]))
+                    page, filename = (app.export_list if export[1] == "list" else app.export_shelf)(export[2])
                 except ApiError as exc:
                     return self._send(exc.status, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                 except (rl.ListError, sqlite3.Error, OSError) as exc:
@@ -1467,7 +1496,7 @@ def serve(db_path: str | None, host: str = "127.0.0.1", port: int = 8765, open_b
     state = _write_state(db_path, httpd.server_address[1], app.token)
     try:
         app.phone.resume()
-    except OSError as exc:  # the lists on phones are not worth stopping for
+    except (OSError, rl.ListError) as exc:  # the lists on phones are not worth stopping for
         print(f"Phones and tablets cannot connect: {exc}", file=sys.stderr)
     app.auto.begin()
     if open_browser:

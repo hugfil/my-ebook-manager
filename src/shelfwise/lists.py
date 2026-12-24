@@ -26,6 +26,17 @@ class ListError(ValueError):
     pass
 
 
+def clean_name(name: str, items: list[dict], skip: str | None = None, what: str = "list") -> str:
+    name = " ".join((name or "").split())
+    if not name:
+        raise ListError(f"give the {what} a name")
+    if len(name) > MAX_NAME:
+        raise ListError(f"the name is too long (at most {MAX_NAME} characters)")
+    if any(x["name"].lower() == name.lower() and x["id"] != skip for x in items):
+        raise ListError(f"there is already a {what} called {name}")
+    return name
+
+
 def lists_file(db_path: str | os.PathLike | None) -> Path:
     return Path(db_path or db.default_db_path()).expanduser().parent / "lists.json"
 
@@ -87,21 +98,10 @@ class ListStore:
             self._save(lists)
             return result
 
-    @staticmethod
-    def _clean_name(name: str, lists: list[dict], skip: str | None = None) -> str:
-        name = " ".join((name or "").split())
-        if not name:
-            raise ListError("give the list a name")
-        if len(name) > MAX_NAME:
-            raise ListError(f"the name is too long (at most {MAX_NAME} characters)")
-        if any(x["name"].lower() == name.lower() and x["id"] != skip for x in lists):
-            raise ListError(f"there is already a list called {name}")
-        return name
-
     def create(self, name: str, shas: list[str] = ()) -> dict:
         def run(lists):
             now = db.now_iso()
-            item = {"id": secrets.token_hex(4), "name": self._clean_name(name, lists),
+            item = {"id": secrets.token_hex(4), "name": clean_name(name, lists),
                     "created_at": now, "updated_at": now, "shas": sorted(set(shas))}
             lists.append(item)
             return item
@@ -118,20 +118,13 @@ class ListStore:
         return self._change(run)
 
     def rename(self, list_id: str, name: str) -> dict:
-        return self._edit(list_id, lambda x, lists: x.update(name=self._clean_name(name, lists, skip=list_id)))
+        return self._edit(list_id, lambda x, lists: x.update(name=clean_name(name, lists, skip=list_id)))
 
     def add(self, list_id: str, shas: list[str]) -> dict:
         return self._edit(list_id, lambda x, _: x.update(shas=sorted(set(x["shas"]) | set(shas))))
 
     def remove(self, list_id: str, shas: list[str]) -> dict:
         return self._edit(list_id, lambda x, _: x.update(shas=sorted(set(x["shas"]) - set(shas))))
-
-    def show_on_phone(self, list_id: str, on: bool) -> dict:
-        """Whether phones and tablets show this list. They show every list unless told otherwise."""
-        return self._edit(list_id, lambda x, _: x.update(on_phone=bool(on)))
-
-    def on_phone(self) -> list[dict]:
-        return [x for x in self.all() if x.get("on_phone", True)]
 
     def replace_shas(self, mapping: dict[str, str]) -> int:
         """A book's file changed (new hash): keep it in the lists it was in."""
@@ -156,7 +149,7 @@ class ListStore:
 
 
 def summary(item: dict) -> dict:
-    return {"id": item["id"], "name": item["name"], "books": len(item["shas"]), "on_phone": item.get("on_phone", True),
+    return {"id": item["id"], "name": item["name"], "books": len(item["shas"]),
             "created_at": item["created_at"], "updated_at": item["updated_at"]}
 
 
