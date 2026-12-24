@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 23;
+const API_LEVEL = 24;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -243,7 +243,7 @@ function fillSelect(sel, values) {
 // ------------------------------------------------------------------ navigation
 
 const VIEWS = { home: loadHome, library: () => { loadFixes(); return loadLibrary(); }, dupes: loadDupes, categories: loadCategories, lists: loadLists, consolidate: loadConsolidate, drives: loadDrives, settings: loadSettings, help: loadHelp, calibre: loadCalibre };
-const TITLES = { home: "Home", library: "Library", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help", calibre: "Calibre" };
+const TITLES = { home: "Home", library: "All books", dupes: "Duplicates", categories: "Categories", lists: "Lists", consolidate: "Copy to library", drives: "Drives & scan", settings: "Settings", help: "Help", calibre: "Calibre" };
 let VIEW = null;
 function show(view) {
   if (!VIEWS[view]) view = "home";
@@ -632,12 +632,12 @@ function libHead() {
   put($("#lib-table thead"), h("tr", {}, h("th", { class: "pick" }, all),
     ...LIB_COLS[lib.mode].filter(colShown).map(col => {
       const [sort, label, cls] = col;
-      const th = h("th", { class: cls + (sort === lib.sort ? " sorted" + (lib.dir === "desc" ? " desc" : "") : ""), "data-sort": sort, "data-col": colKey(col) },
-        h("span", { class: "col-name" }, label), columnEdge(colKey(col)));
+      const th = h("th", { "aria-sort": sort === lib.sort ? (lib.dir === "asc" ? "ascending" : "descending") : null, class: cls + (sort === lib.sort ? " sorted" + (lib.dir === "desc" ? " desc" : "") : ""), "data-sort": sort, "data-col": colKey(col) },
+        sort ? h("button", { type: "button", class: "link col-name" }, label) : h("span", { class: "col-name" }, label), columnEdge(colKey(col)));
       if (sort) th.addEventListener("click", () => {
         if (lib.sort === sort) lib.dir = lib.dir === "asc" ? "desc" : "asc";
         else { lib.sort = sort; lib.dir = ["size", "year"].includes(sort) ? "desc" : "asc"; }
-        reloadLibrary();
+        reloadLibrary().then(() => $(`#lib-table th[data-sort="${sort}"] .col-name`)?.focus({ preventScroll: true }));
       });
       return th;
     }), h("th", { class: "fill" })));
@@ -646,7 +646,7 @@ function libHead() {
   renderColumnMenu();
 }
 
-const copiedText = when => when ? "Already copied to the library folder (" + new Date(when).toLocaleString() + ")" : "";
+const copiedText = when => when ? "In the library folder since " + new Date(when).toLocaleString() : "";
 const fmtBadge = f => h("span", { class: "badge fmt-" + f }, f);
 
 // one book (or file) as a large cover with its title underneath
@@ -655,10 +655,10 @@ function libCard(f, entry) {
   const card = h("li", { class: "card" + (f.in_library ? " copied" : "") + (lib.sel.has(entry.key) ? " selected" : "") },
     coverOf(f.sha256, name),
     h("div", { class: "txt" },
-      h("div", { class: "ttl" }, h("button", { type: "button", class: "link t1", title: [name, f.authors, f.category, f.filename].filter(Boolean).join("\n"), onclick: () => openDrawer(f.id) }, name)),
+      h("div", { class: "ttl" }, h("button", { type: "button", class: "link t1", dataset: { open: f.id }, title: [name, f.authors, f.category, f.filename].filter(Boolean).join("\n"), onclick: () => openDrawer(f.id) }, name)),
       h("div", { class: "t2" }, [f.authors, f.year].filter(Boolean).join(" · ") || "—")),
     h("div", { class: "tags" }, h("label", { class: "pick" }, selectBox(entry, () => card)), books ? f.formats.map(fmtBadge) : fmtBadge(f.format),
-      f.in_library ? h("span", { class: "pill keep", title: copiedText(f.in_library) }, "copied") : null));
+      f.in_library ? h("span", { class: "pill keep", title: copiedText(f.in_library) }, "in library") : null));
   return card;
 }
 
@@ -740,6 +740,7 @@ async function loadLibrary() {
   $$("#lib-look button").forEach(b => mark(b, b.dataset.look === lib.look));
   $("#lib-list").hidden = $("#lib-columns").hidden = grid;
   $("#lib-grid").hidden = $("#lib-sort").hidden = !grid;
+  $("#lib-clear").hidden = !libFiltered();
   const tbody = $("#lib-table tbody");
   lib.page = data.items.map(f => ({ key: books ? "b:" + f.key : "f:" + f.id, ids: books ? f.file_ids : [f.id] }));
   data.items.forEach((f, i) => {
@@ -758,8 +759,9 @@ async function loadLibrary() {
     const msg = SUMMARY && SUMMARY.files === 0
       ? "The catalog is empty. Go to “Drives & scan” to scan your first folder."
       : `No ${selWord()}s match.`;
-    if (grid) put($("#lib-grid"), h("div", { class: "empty cards-empty" }, msg));
-    else put(tbody, h("tr", {}, h("td", { colspan: 10, class: "empty" }, msg)));
+    const none = [msg, libFiltered() ? h("div", {}, h("button", { type: "button", class: "secondary", onclick: clearFilters }, "Clear search and filters")) : null];
+    if (grid) put($("#lib-grid"), h("div", { class: "empty cards-empty" }, none));
+    else put(tbody, h("tr", { class: "none" }, h("td", { colspan: 10, class: "empty" }, none)));
   } else if (grid) {
     put($("#lib-grid"),
       h("div", { class: "grid-head" }, h("label", { class: "check" }, selectAllBox(), "Select all on this page")),
@@ -769,18 +771,19 @@ async function loadLibrary() {
       const { key } = lib.page[i], box = selectBox(lib.page[i], () => tr);
       // the full text of what a narrow column cuts, plus the file name
       const tip = [f.title, f.authors, f.filename, copiedText(f.in_library)].filter(Boolean).join("\n");
-      const name = f.title || f.filename, titled = (...text) => libCovers ? withCover(f.sha256, name, ...text) : text;
+      const name = f.title || f.filename, open = h("button", { type: "button", class: "link t1", dataset: { open: f.id } }, name);  // a click reaches the row
+      const titled = (...text) => libCovers ? withCover(f.sha256, name, ...text) : text;
       const cells = (books ? [
         h("td", { class: "c-title", title: tip },
-          titled(h("div", { class: "t1" }, name), h("div", { class: "t2" }, f.authors || "—"))),
+          titled(open, h("div", { class: "t2" }, f.authors || "—"))),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
         h("td", {}, h("span", { class: "fmts" }, f.formats.map(fmtBadge)),
           f.files > f.versions ? h("span", { class: "sub copies", title: "identical copies in the catalog" }, ` ×${f.files}`) : null),
         h("td", { class: "sub", title: f.volumes.join(", ") }, f.volumes.join(" · ")),
-        h("td", { title: copiedText(f.in_library) }, f.in_library ? h("span", { class: "pill keep" }, "copied") : h("span", { class: "sub" }, "—")),
+        h("td", { title: copiedText(f.in_library) }, f.in_library ? h("span", { class: "pill keep" }, "in library") : h("span", { class: "sub" }, "—")),
       ] : [
-        h("td", { title: tip }, titled(name)),
+        h("td", { title: tip }, titled(open)),
         h("td", { title: f.authors || "" }, f.authors || h("span", { class: "sub" }, "—")),
         h("td", {}, categoryCell(f)),
         h("td", { class: "num" }, f.year || ""),
@@ -789,7 +792,7 @@ async function loadLibrary() {
         h("td", { title: f.volume }, f.volume),
         h("td", { class: "num" }, f.copies > 1 ? h("span", { class: "badge warn" }, "×" + f.copies) : ""),
       ]).filter((_, n) => colShown(LIB_COLS[lib.mode][n]));
-      const tr = h("tr", { onclick: () => openDrawer(f.id), class: (f.in_library ? "copied" : "") + (lib.sel.has(key) ? " selected" : "") },
+      const tr = h("tr", { dataset: { id: f.id }, onclick: () => openDrawer(f.id), class: (f.in_library ? "copied" : "") + (lib.sel.has(key) ? " selected" : "") },
         h("td", { class: "pick" }, box), ...cells, h("td", { class: "fill" }));
       return tr;
     }));
@@ -805,7 +808,7 @@ async function loadLibrary() {
   renderBulk();
 }
 
-// category tree on the left of the Library
+// category tree on the left of All books
 function renderFacets() {
   const cur = $("#lib-category").value;
   const d = CATINFO || { books: 0, review: 0, uncategorized: 0 };
@@ -916,8 +919,31 @@ const libTop = () => {
   $("#lib-list").scrollTop = 0;
   if ($(".lib-main").getBoundingClientRect().top < 0) scrollTo(0, 0);
 };
-const reloadLibrary = () => { lib.offset = 0; libTop(); loadLibrary(); };
+const libFiltered = () => { const f = libraryFilter(); return !!(f.q || f.volume || f.format || f.category || f.copied || f.missing === "1"); };
+function clearFilters() {
+  if ($("#lib-missing").checked) clearSel();  // the same as turning it off by hand
+  $("#lib-missing").checked = false;
+  for (const id of ["#lib-q", "#lib-volume", "#lib-format", "#lib-copied", "#lib-category"]) $(id).value = "";
+  reloadLibrary();
+  $("#lib-q").focus();
+}
+$("#lib-clear").addEventListener("click", clearFilters);
+const reloadLibrary = () => { lib.offset = 0; libTop(); return loadLibrary(); };
 $("#lib-missing").addEventListener("change", clearSel);  // what was ticked is not in the other list
+// ↓ and ↑ go from the search to the list and from one book to the next; Space ticks
+$("#lib-q").addEventListener("keydown", e => {
+  const first = $(".lib-main [data-open]");
+  if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+});
+$("#lib-table").addEventListener("keydown", e => {
+  if (!e.target.dataset.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  const row = e.target.closest("tr");
+  if (e.key === " ") { e.preventDefault(); $(".pick input", row).click(); }
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  const next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+  (next ? $("[data-open]", next) : e.key === "ArrowUp" ? $("#lib-q") : null)?.focus();
+});
 $("#lib-q").addEventListener("input", debounce(reloadLibrary, 250));
 for (const id of ["#lib-volume", "#lib-format", "#lib-copied", "#lib-missing"]) $(id).addEventListener("change", reloadLibrary);
 function setLibMode(mode) {
@@ -1022,7 +1048,7 @@ async function loadList() {
       h("td", {}, h("span", { class: "badge" }, b.format)),
       h("td", {}, h("button", { class: "link danger-link", title: "Remove from this list (the book stays in the catalog)",
         onclick: () => listAction("/api/lists/remove", { shas: [b.sha256] }, "Removed from the list.") }, "Remove"))))
-    : h("tr", {}, h("td", { colspan: 6, class: "empty" }, "This list is empty. Add books from the Library.")));
+    : h("tr", {}, h("td", { colspan: 6, class: "empty" }, "This list is empty. Add books in All books.")));
   $("#list-gone").hidden = !l.not_in_catalog;
   $("#list-gone").textContent = `${plural(l.not_in_catalog, "book")} of this list ${l.not_in_catalog === 1 ? "is" : "are"} no longer in the catalog (the drive was removed).`;
 }
@@ -1143,10 +1169,41 @@ function bookInfoBox(f, refresh) {
   return h("div", { class: "info-box" }, link, form);
 }
 
-let drawerId = null;
+// The books of the page the panel was opened from, for the previous and next buttons.
+// The order is the one at that moment, so a book that leaves the list (accepted, for
+// example) does not break the way.
+let drawerId = null, drawerOrder = [], drawerFrom = null;
+const pageOrder = () => VIEW === "library" ? lib.page.map(r => lib.rep.get(r.key)) : VIEW === "categories" ? REVIEW.map(i => i.id) : [];
+function closeDrawer() {
+  if ($("#drawer").hidden) return;
+  $("#drawer").hidden = true;
+  markOpen(null);
+  const back = $(`.view:not([hidden]) [data-open="${drawerId}"]`) || (drawerFrom?.isConnected ? drawerFrom : null);
+  back?.focus({ preventScroll: true });
+}
+function markOpen(id) {
+  for (const el of $$("#lib-table tr.open")) el.classList.remove("open");
+  const row = id && VIEW === "library" ? $(`#lib-table tr[data-id="${id}"]`) : null;
+  if (row) { row.classList.add("open"); row.scrollIntoView({ block: "nearest" }); }
+}
+function stepDrawer(by) {
+  const at = drawerOrder.indexOf(drawerId), id = at < 0 ? null : drawerOrder[at + by];
+  if (id) openDrawer(id);
+}
+$("#drawer-prev").addEventListener("click", () => stepDrawer(-1));
+$("#drawer-next").addEventListener("click", () => stepDrawer(1));
 async function openDrawer(id) {
+  const fresh = $("#drawer").hidden, same = drawerId === id;
   drawerId = id;
   const f = await api("/api/files/" + id);
+  if (drawerId !== id) return;  // another book was opened meanwhile
+  if (fresh || !drawerOrder.includes(id)) drawerOrder = pageOrder();
+  if (fresh) drawerFrom = document.activeElement;
+  const at = drawerOrder.indexOf(id);
+  $("#drawer-prev").hidden = $("#drawer-next").hidden = at < 0;
+  $("#drawer-prev").disabled = at < 1;
+  $("#drawer-next").disabled = at >= drawerOrder.length - 1;
+  if (!same) $("#drawer").scrollTop = 0;
   const main = [
     ["Publisher", f.publisher], ["ISBN", f.isbn], ["Language", f.language], ["Pages", f.pages],
     ["Subjects", f.subjects], ["Online subjects", (f.online_subjects || []).join("; ")],
@@ -1223,13 +1280,21 @@ async function openDrawer(id) {
       h("dl", {}, tech.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))),
   );
   $("#drawer").hidden = false;
+  markOpen(id);
+  if (fresh || document.activeElement === document.body) $("#drawer").focus({ preventScroll: true });
 }
-$("#drawer-close").addEventListener("click", () => ($("#drawer").hidden = true));
+$("#drawer-close").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", e => {
+  if ($("#drawer").hidden || typing(e) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  if (!drawerOrder.includes(drawerId)) return;
+  e.preventDefault();
+  stepDrawer(e.key === "ArrowRight" ? 1 : -1);
+});
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || $("dialog[open]") || e.target.closest?.("option")) return;  // an open drop-down closes itself
   const menus = $$("details.more[open]");  // Esc closes an open menu first, then the panel
   if (menus.length) menus.forEach(d => (d.open = false));
-  else $("#drawer").hidden = true;
+  else closeDrawer();
 });
 
 // ------------------------------------------------------------------ duplicates
@@ -1610,11 +1675,10 @@ async function loadHome() {
     kpi(books.toLocaleString(), `${books === 1 ? "book" : "books"} in ${plural(s.files, "file")}`),
     kpi(vols.length, `${vols.length === 1 ? "drive" : "drives"} · ${connected} connected now`),
     kpi(c.books ? `${Math.floor(categorized * 100 / c.books)}%` : "—", "categorized", meter(c.books ? categorized / c.books : 0)),
-    kpi(inLib.toLocaleString(), `${inLib === 1 ? "book" : "books"} already in the library folder`, meter(books ? inLib / books : 0, "keep")));
+    kpi(inLib.toLocaleString(), `${inLib === 1 ? "book" : "books"} in the library folder`, meter(books ? inLib / books : 0, "keep")));
   const scanned = vols.length > 0;
   const last = vols.map(v => v.last_scan_at).filter(Boolean).sort().pop();
   const ident = s.dupe_identical ? ` ${plural(s.dupe_identical, "group")} of identical copies need nothing from you.` : "";
-  const reviewCats = () => { show("categories"); setTimeout(() => $("#review-panel").scrollIntoView({ behavior: "smooth" }), 300); };
   const steps = [
     { done: scanned, title: "Scan your drives",
       text: scanned ? `${plural(vols.length, "drive")} in the catalog, ${connected} connected now. Last scan ${ago(last)}.`
@@ -1659,6 +1723,7 @@ async function renderBackupNote(scanned) {
   put(box, h("span", {}, text), h("button", { type: "button", class: "secondary", onclick: openBackups }, b && b.folder ? "Backup settings" : "Choose a folder"));
 }
 
+const reviewCats = () => { show("categories"); setTimeout(() => $("#review-panel").scrollIntoView({ behavior: "smooth" }), 300); };
 function setDupeStatusQuiet(status) {
   dupes.status = status;
   dupes.idx = 0;
@@ -1681,6 +1746,9 @@ async function loadCategories() {
     ].map(([k, l]) => `${src[k] || 0} ${l}`).join(" · ")));
   const lk = d.lookup;
   LOOKUP_PENDING = lk.pending;
+  const troubled = lk.problems.failed + lk.problems.changed;
+  $("#lookup-problems").hidden = !troubled;
+  $("#lookup-problems").textContent = `Lookup problems (${troubled})`;
   updateLookupButton();
   $("#lookup-done").textContent = Object.keys(lk.done).length
     ? "Already looked up: " + Object.entries(lk.done).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(" · ")
@@ -1746,7 +1814,7 @@ function reviewRow(i) {
     h("td", {}, h("input", { type: "checkbox", dataset: { sha: i.sha256 }, "aria-label": `Select ${name}`,
       onchange: e => { e.target.checked ? reviewSel.add(i.sha256) : reviewSel.delete(i.sha256); renderReviewSel(); } })),
     h("td", {}, withCover(i.sha256, name,
-      h("button", { class: "link", onclick: () => openDrawer(i.id) }, name),
+      h("button", { class: "link", dataset: { open: i.id }, onclick: () => openDrawer(i.id) }, name),
       i.authors ? h("div", { class: "sub" }, i.authors) : null)),
     h("td", { class: "sub" }, `${SOURCE_LABEL[i.source] || i.source}${i.detail ? ": " + i.detail : ""}`),
     h("td", { class: "sub" }, i.online ? onlineMatchText(i.online) : "—"),
@@ -1894,6 +1962,31 @@ $("#lookup-again").addEventListener("change", updateLookupButton);
 async function confirmLookup(n) {
   return n <= 100 || await confirmBox(`It takes about ${Math.ceil(n * 0.6 / 60)} minute(s); you can keep using the app.`, { title: `Look up ${n} books online?`, ok: "Look up" });
 }
+// what the online lookup could not settle, to ask only about those again
+async function showProblems() {
+  let d;
+  try { d = await api("/api/lookup/problems"); } catch (e) { return toast(e.message, true); }
+  const again = async items => {
+    closeSheet();
+    if (!await confirmLookup(items.length)) return;
+    if (await startJob("/api/lookup", { file_ids: items.map(i => i.id) })) toast(`Asking again about ${plural(items.length, "book")}; the progress is shown at the top.`);
+  };
+  const part = (name, what, items) => !items.length ? null : h("section", { class: "problems" },
+    h("div", { class: "problems-head" },
+      h("div", {}, h("b", {}, `${name} (${items.length})`), h("div", { class: "sub" }, what)),
+      h("button", { type: "button", onclick: () => again(items) }, `Ask again (${items.length})`)),
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Book"), h("th", {}, "What happened"))),
+      h("tbody", {}, items.map(i => h("tr", {},
+        h("td", {}, h("div", { class: "t1" }, i.title), h("div", { class: "sub" }, i.authors || "—")),
+        h("td", { class: "sub" }, i.reason)))))));
+  openSheet("Lookup problems", h("div", {},
+    part("Failed", "A service did not answer, so nobody knows yet whether the book is there.", d.failed),
+    part("Not found, worth another try", "They were asked about with another title or author than they have now.", d.changed),
+    d.failed.length + d.changed.length ? null : h("p", {}, "No problems left.")),
+    [h("button", { type: "button", class: "secondary", onclick: closeSheet }, "Close")]);
+}
+$("#lookup-problems").addEventListener("click", showProblems);
 let LOOKUP_DRAWER = null;  // file id whose drawer reopens when its lookup ends
 async function lookupOne(f) {
   LOOKUP_DRAWER = f.id;
@@ -1953,7 +2046,7 @@ async function removeDrive(v) {
 
 // ------------------------------------------------------------------ consolidate (rename + copy to the library)
 
-const ACTION_LABEL = { copy: "Copy", rename: "Update", adopt: "Check", unavailable: "Not reachable", present: "Already there" };
+const ACTION_LABEL = { copy: "Copy", rename: "Update", adopt: "Check", unavailable: "Not reachable", present: "In library" };
 const con = { loaded: false, plan: null, filter: "todo", report: null, lastInput: null, step: 1, history: false,
   dropped: new Set(), picked: null, folders: null, open: new Map(), run: null };
 
@@ -1966,7 +2059,7 @@ function wizGo(n) {
   }
   if (n > 2 && noSelection()) {  // never fall back to copying everything
     n = 2;
-    toast("No books selected. Tick books in the Library, or choose other books here.", true);
+    toast("No books selected. Tick books in All books, or choose other books here.", true);
   }
   con.step = n;
   for (const p of $$(".wiz-step")) p.hidden = +p.dataset.step !== n;
@@ -2017,11 +2110,11 @@ function planScope() {
 const dropPlan = () => { $("#plan-out").hidden = $("#plan-done").hidden = true; con.plan = null; };
 for (const id of ["#plan-scope", "#plan-skip"]) $(id).addEventListener("change", () => { dropPlan(); loadPicked(); });
 
-// The books ticked in the Library, minus the versions taken out here (con.dropped). The
-// Library keeps whole books ticked: an edit made there must reach every version.
+// The books ticked in All books, minus the versions taken out here (con.dropped). The
+// selection keeps whole books ticked: an edit made there must reach every version.
 const copyIds = () => $("#lib-missing").checked ? [] : selIds().filter(id => !con.dropped.has(id));
 const noSelection = () => $("#plan-scope").value === "selection" && !copyIds().length;
-const selectionLabel = () => `Selected in the Library (${copyIds().length ? plural(lib.sel.size, selWord()) : "none"})`;
+const selectionLabel = () => `Selected in All books (${copyIds().length ? plural(lib.sel.size, selWord()) : "none"})`;
 function dropFromCopy(ids) {
   for (const id of ids) con.dropped.add(id);
   for (const [key, all] of [...lib.sel]) {
@@ -2034,7 +2127,7 @@ function dropFromCopy(ids) {
 }
 
 const BOOK_STATE = {
-  there: ["keep", "in the library", "Already in this library: it is not copied again. If you changed its details, its file there is moved or renamed"],
+  there: ["keep", "in library", "In this library already: it is not copied again. If you changed its details, its file there is moved or renamed"],
   discarded: ["discard", "left out", "You marked this version to discard in Duplicates"],
   undecided: ["", "left out", "In a duplicate group you have not decided"],
 };
@@ -2046,8 +2139,8 @@ async function loadPicked() {
   $("#step2-next").disabled = noSelection();
   if (noSelection()) {
     return put(box, h("div", { class: "picked-none" }, h("b", {}, "No books selected"),
-      h("p", {}, "Tick books in the Library, then press “Copy to library…” in the bar at the bottom."),
-      h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Go to the Library")));
+      h("p", {}, "Tick books in All books, then press “Copy to library…” in the bar at the bottom."),
+      h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Go to All books")));
   }
   let d;
   try {
@@ -2067,7 +2160,7 @@ async function loadPicked() {
       h("div", {}, h("h3", {}, mine ? `${plural(books, selWord())} selected` : plural(d.total, "book")), h("p", { class: "sub" }, facts.join(" · "))),
       mine ? h("div", { class: "row" },
         con.dropped.size ? h("button", { type: "button", class: "link", onclick: () => { con.dropped.clear(); dropPlan(); dropFromCopy([]); loadPicked(); } }, "Put removed versions back") : null,
-        h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Change in the Library")) : null),
+        h("button", { type: "button", class: "secondary", onclick: () => show("library") }, "Change in All books")) : null),
     h("div", { class: "table-wrap picked-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {}, h("th", {}, "Title"), h("th", {}, "Format"), h("th", { class: "num" }, "Size"), h("th", {}, "Category"), h("th", {}, "Where"), h("th", {}, ""), mine ? h("th", { class: "x" }) : null)),
       h("tbody", {}, ...d.books.map(b => {
@@ -2433,7 +2526,7 @@ async function previewTemplates() {
       names.copying ? `${plural(names.copying, "book")} to copy` : null,
       names.renaming ? `${names.renaming} already in the library to move or rename` : null,
       names.copying || names.renaming ? `into ${plural(n, "folder")}` : "Nothing to copy or update",
-      names.staying ? `${names.staying} already there` : null].filter(Boolean).join(" · ");
+      names.staying ? `${names.staying} already in the library` : null].filter(Boolean).join(" · ");
     renderTree(!first);
   } catch (e) {
     if (call !== namesCall) return;
@@ -2509,17 +2602,24 @@ function renderPlan() {
   if (!s.library) notes.push(["", "This folder is not a library yet: it is created on the first run."]);
   if (!s.enough_space) notes.push(["bad", "Not enough free space for this run."]);
   if (s.skipped_discarded) notes.push(["", `${plural(s.skipped_discarded, "version")} you marked to discard ${s.skipped_discarded === 1 ? "is" : "are"} left out.`]);
-  if (s.skipped_undecided) notes.push(["warn", `${plural(s.skipped_undecided, "version")} in undecided duplicate groups ${s.skipped_undecided === 1 ? "is" : "are"} left out.`]);
-  else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied. Decide them in Duplicates, or turn on “Leave out…” in step 2.`]);
-  if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review (Categories → To review).`]);
-  if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now: the drive is not connected, or the file was moved or changed since the last scan (the reason is in the Not reachable list). Connect the drive or scan it again, then Refresh.`]);
+  if (s.skipped_undecided) notes.push(["warn", `${plural(s.skipped_undecided, "version")} in undecided duplicate groups ${s.skipped_undecided === 1 ? "is" : "are"} left out.`,
+    ["Decide them", () => { setDupeStatusQuiet("pending"); show("dupes"); }],
+    ["Copy them too", () => { $("#plan-skip").checked = false; makePlan(); }]]);
+  else if (s.undecided) notes.push(["warn", `${plural(s.undecided, "book")} ${s.undecided === 1 ? "is" : "are"} in duplicate groups you have not decided: every version is copied.`,
+    ["Decide them", () => { setDupeStatusQuiet("pending"); show("dupes"); }],
+    ["Leave them out", () => { $("#plan-skip").checked = true; makePlan(); }]]);
+  if (s.review) notes.push(["warn", `${plural(s.review, "book")} use${s.review === 1 ? "s" : ""} a category still waiting for review.`, ["Review them", reviewCats]]);
+  if (s.unavailable) notes.push(["warn", `${plural(s.unavailable, "book")} cannot be read now: the drive is not connected, or the file was moved or changed since the last scan . Connect the drive or scan it again, then Refresh.`,
+    ["See why", () => { con.filter = "unavailable"; renderPlan(); $("#plan-filter").scrollIntoView({ block: "nearest" }); }],
+    ["Open Drives & scan", () => show("drives")]]);
   if (s.refreshed) notes.push(["", `${plural(s.refreshed, "file")} changed since the last scan (e.g. opened in Calibre) and ${s.refreshed === 1 ? "was" : "were"} read again; category, title and lists were kept.`]);
   if (s.renamed_for_conflict) notes.push(["", `${plural(s.renamed_for_conflict, "name")} got a number because another book or file had the same name.`]);
   if (s.extras) notes.push(["", `${plural(s.extras, "file")} in the library ${s.extras === 1 ? "is" : "are"} no longer wanted (discarded since). ${s.extras === 1 ? "It is" : "They are"} left there.`]);
-  put($("#plan-notes"), ...notes.map(([cls, t]) => h("li", { class: cls }, t)));
+  put($("#plan-notes"), ...notes.map(([cls, t, ...actions]) => h("li", { class: cls }, t,
+    actions.map(([label, go]) => h("button", { type: "button", class: "link", onclick: go }, label)))));
 
   const counts = { todo, copy: s.copy + s.adopt, rename: s.rename, unavailable: s.unavailable, present: s.present, all: items.length };
-  const labels = { todo: "To do", copy: "Copy", rename: "Update", unavailable: "Not reachable", present: "Already there", all: "All" };
+  const labels = { todo: "To do", copy: "Copy", rename: "Update", unavailable: "Not reachable", present: "In library", all: "All" };
   if (!counts[con.filter] && con.filter !== "todo") con.filter = "todo";
   put($("#plan-filter"), ...Object.keys(labels).filter(k => k === "todo" || k === "all" || counts[k]).map(k =>
     h("button", { class: con.filter === k ? "on" : "", onclick: () => { con.filter = k; renderPlan(); } }, `${labels[k]} (${counts[k]})`)));
@@ -2555,7 +2655,7 @@ $("#plan-run").addEventListener("click", async () => {
   }
 });
 
-// After a copy, the books that are now in the library leave the Library selection, so
+// After a copy, the books that are now in the library leave the selection, so
 // the next copy starts clean. What could not be copied stays selected.
 async function finishCopy(st) {
   const run = con.run;
@@ -2668,8 +2768,8 @@ function jobLines(st) {
       ...(r.review ? [`${r.review} of them are guesses waiting in “To review”.`] : [])];
   }
   if (st.kind === "consolidate") {
-    if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · moved or renamed ${c.renamed || 0} · already there ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
-    return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · moved or renamed ${r.renamed} · already there ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
+    if (st.running) return [`Copying to the library … ${st.processed} books`, `copied ${c.copied || 0} · moved or renamed ${c.renamed || 0} · in library already ${(c.present || 0) + (c.adopted || 0)} · not reachable ${c.unavailable || 0} · errors ${c.error || 0}`];
+    return [`Run ${r.run_id} finished.`, `copied and verified ${r.copied} · moved or renamed ${r.renamed} · in library already ${r.present + r.adopted} · not reachable ${r.unavailable} · failed ${r.failed}`,
       `${plural(r.deletable, "file")} on other drives (${size(r.deletable_bytes)}) now ${r.deletable === 1 ? "has" : "have"} a verified copy in the library: see History (also saved as ${r.report_file}).`,
       ...(r.errors || []).slice(0, 10).map(([p, e]) => `Failed: ${p}: ${e}`)];
   }
@@ -2928,7 +3028,7 @@ function renderCalibre(keep = false) {
   $("#cal-none").hidden = cal.shown.length > 0;
   const list = cal.at.startsWith("list:") && cal.lists.find(l => "list:" + l.id === cal.at), empty = list && !cal.books.some(calFilter(cal.at));
   $("#cal-partial").hidden = !list || !list.partial || empty;
-  $("#cal-none").textContent = empty ? (list.partial ? "None of the books in this list are in your library folder. Copy them first, in Copy to library." : "This list is empty. Add books to it from the Library.")
+  $("#cal-none").textContent = empty ? (list.partial ? "None of the books in this list are in your library folder. Copy them first, in Copy to library." : "This list is empty. Add books to it in All books.")
     : cal.at === "picked" && !words.length ? "Nothing selected yet. Choose a list or a category, and tick books." : "No books match.";
   put($("#cal-grid"), ...(grid ? some.map(calCard) : []));
   put($("#cal-list"), ...(grid ? [] : some.map(calRow)));

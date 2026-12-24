@@ -31,7 +31,7 @@
     </div>
     <nav class="nav" aria-label="Sections">
       <button class="tab" data-view="home"><svg><use href="#i-home"/></svg>Home</button>
-      <button class="tab" data-view="library"><svg><use href="#i-library"/></svg>Library</button>
+      <button class="tab" data-view="library"><svg><use href="#i-library"/></svg>All books</button>
       <button class="tab" data-view="lists"><svg><use href="#i-lists"/></svg>Lists</button>
       <div class="nav-group">To review</div>
       <button class="tab" data-view="dupes"><svg><use href="#i-dupes"/></svg>Duplicates <span class="count" id="dupe-count"></span></button>
@@ -83,7 +83,7 @@
         <p class="hint home-note">Shelfwise runs only on this computer. Your original files are only read: it never moves, renames or deletes them. In its own library folder it removes a file only when you choose it.</p>
       </section>
 
-      <!-- Library -->
+      <!-- All books -->
       <section class="view" id="view-library" hidden>
         <div class="toolbar">
           <input type="search" id="lib-q" placeholder="Search title, author, ISBN…  ( / )" autocomplete="off">
@@ -91,10 +91,11 @@
           <select id="lib-format" aria-label="Format"><option value="">All formats</option></select>
           <select id="lib-copied" aria-label="In the library" title="Books already copied to a library folder by Copy to library">
             <option value="">In library or not</option>
-            <option value="1">Already in library</option>
-            <option value="0">Not in library yet</option>
+            <option value="1">In library</option>
+            <option value="0">Not in library</option>
           </select>
           <label class="toggle" title="Only files whose original was not found in the last scan"><input type="checkbox" id="lib-missing">Original missing</label>
+          <button type="button" class="link" id="lib-clear" title="Show every book again" hidden>Clear filters</button>
           <div class="lib-view">
             <div class="segmented" id="lib-mode" role="radiogroup" aria-label="Show">
               <button type="button" data-mode="books" title="One entry per book: its versions (EPUB, PDF…) together">Books</button>
@@ -218,11 +219,12 @@
                 <p class="sub" id="lookup-done"></p>
               </div>
             </details>
+            <button type="button" class="secondary" id="lookup-problems" title="Books the online lookup could not ask about, with the reason, to ask again" hidden></button>
           </div>
           <details class="help">
             <summary>How this works</summary>
             <p>Categories come from the subjects stored inside the files, folder names and keywords in titles (the keyword rules are in <a href="#settings" class="go-settings">Settings</a>). Categories you set yourself are never changed. A guess that is not certain waits in “To review” instead of being applied silently.</p>
-            <p><b>Also ask online</b> sends only the ISBN, or the title and author, to Open Library, two national libraries and Google Books (with your key, in Settings) for subjects and empty fields such as year and publisher. Answers are kept, so by default only new books are asked. To ask about some books only, select them in the Library and use More → Look up online.</p>
+            <p><b>Also ask online</b> sends only the ISBN, or the title and author, to Open Library, two national libraries and Google Books (with your key, in Settings) for subjects and empty fields such as year and publisher. Answers are kept, so by default only new books are asked. To ask about some books only, select them in All books and use More → Look up online.</p>
           </details>
           <div class="job-status scan-status" data-kinds="categorize,lookup" hidden></div>
         </div>
@@ -265,7 +267,7 @@
               <button type="button" data-theme="dark">Dark</button>
             </div>
           </div>
-          <div class="panel">
+          <div class="panel" id="lookup-panel">
             <h2>Online lookup</h2>
             <p class="hint">Asked one after the other, until one knows the subject of the book: <b>Open Library</b>, <b>PORBASE</b> (National Library of Portugal, by ISBN), <b>BnF</b> (National Library of France, also by title) and, with your own free API key, <b>Google Books</b>. One that keeps failing is left alone for a few minutes; books it might know are asked about again next time.</p>
             <div id="google-key" class="google-key">
@@ -329,12 +331,12 @@
             </form>
             <div class="table-wrap rules-wrap"><table class="grid"><thead><tr><th>Keyword</th><th>Category</th><th>Weight</th><th>Unless</th><th></th></tr></thead><tbody id="rule-list"></tbody></table></div>
           </div>
-          <div class="panel">
+          <div class="panel" id="presets-panel">
             <h2>Naming presets</h2>
             <p class="hint">Presets you saved in Copy to library. The built-in ones cannot be removed.</p>
             <ul class="preset-list" id="preset-list"></ul>
           </div>
-          <div class="panel">
+          <div class="panel" id="catalog-panel">
             <h2>Catalog</h2>
             <dl class="meta" id="catalog-info"></dl>
             <p class="hint">Everything Shelfwise knows is in this file. Your ebook files are only read; a backup of the catalog is made before each upgrade.</p>
@@ -344,7 +346,7 @@
 
       <!-- Lists -->
       <section class="view" id="view-lists" hidden>
-        <p class="hint">Make a list in the <b>Library</b>: tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds.</p>
+        <p class="hint">Make a list in <b>All books</b>: tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds.</p>
         <div class="panel phone-panel">
           <div class="list-head">
             <h2>Phones and tablets</h2>
@@ -438,7 +440,7 @@
           </label>
           <label class="toggle"><input type="checkbox" id="plan-skip">Leave out books in duplicate groups I have not decided</label>
           <div id="picked"></div>
-          <p class="hint">Versions you marked to <b>discard</b> in Duplicates are always left out. To copy a hand-picked set, tick books in the Library and use <b>Copy to library…</b>.</p>
+          <p class="hint">Versions you marked to <b>discard</b> in Duplicates are always left out. To copy a hand-picked set, tick books in All books and use <b>Copy to library…</b>.</p>
           <div class="wiz-nav"><button type="button" class="secondary wiz-back">Back</button><button type="button" class="wiz-next" id="step2-next">Next</button></div>
         </div>
 
@@ -551,7 +553,7 @@
               <button type="button" class="secondary" id="plan-btn">Refresh</button>
               <button id="plan-run" class="job-btn run-btn">Start copying</button>
             </div>
-            <div class="table-wrap plan-wrap"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
+            <div class="table-wrap plan-wrap plan-books" tabindex="0" role="region" aria-label="Books in the preview"><table class="grid"><thead><tr><th>Action</th><th>From</th><th>To (in the library)</th><th class="num">Size</th><th>Notes</th></tr></thead><tbody id="plan-list"></tbody></table></div>
           </div>
           <div class="job-status scan-status" data-kinds="consolidate,undo,update" hidden></div>
           <div class="plan-done" id="plan-done" hidden>
@@ -702,13 +704,14 @@
             </article>
 
             <article class="panel topic" id="help-library" data-page="library">
-              <h2>Library</h2>
+              <h2>All books</h2>
               <p>Every book in the catalog, on all your drives.</p>
               <dl>
                 <div><dt>Search</dt><dd>Finds text in the title, author, file name or publisher, or a whole ISBN. Press <kbd>/</kbd> on any page to start a search.</dd></div>
                 <div><dt>Filters</dt><dd>Show only one drive, one format, or the books that are (or are not) in the library folder yet. The list on the left shows one category, the books <b>To review</b>, or those with <b>No category</b>.</dd></div>
                 <div><dt>Books or Files</dt><dd><b>Books</b> shows each book once, with all its formats and drives. <b>Files</b> shows every file by itself, with its size and its number of identical copies.</dd></div>
                 <div><dt>List or Covers</dt><dd><b>List</b> is a table with columns. <b>Covers</b> shows large covers with the title underneath; choose the order in the box beside it. Click a book in either to see its details.</dd></div>
+                <div><dt>Clear filters</dt><dd>Appears when a search or a filter is on, and shows every book again.</dd></div>
                 <div><dt>Sorting the list</dt><dd>Click a column heading to sort by it, and click again to reverse the order.</dd></div>
                 <div><dt>Columns</dt><dd>Drag the edge of a heading to change the column's width, or double-click the edge to fit the longest text. The <b>Columns</b> menu hides and shows columns and the small covers. <b>Reset columns</b> brings everything back.</dd></div>
                 <div><dt>Green books</dt><dd>A green bar and background mean the book was already copied to the library folder.</dd></div>
@@ -723,7 +726,7 @@
 
             <article class="panel topic" id="help-details">
               <h2>A book's details</h2>
-              <p>Click a book in the Library to open its panel. <kbd>Esc</kbd> closes it.</p>
+              <p>Click a book in All books to open its panel. The arrows at its top, or <kbd>←</kbd> and <kbd>→</kbd>, go to the previous and the next book of the list. <kbd>Esc</kbd> closes it.</p>
               <dl>
                 <div><dt>Open, Show in folder</dt><dd>Opens the file in your usual reading program, or shows it in its folder. Its drive must be connected.</dd></div>
                 <div><dt>Edit title &amp; author</dt><dd>Corrects a wrong title or author. Write several authors as <b>Author 1 &amp; Author 2</b> (a ; between them also works). An “e” does not separate them: Rui Costa e Silva is one person. <b>Use file name</b> fills them in from the file's name, and <b>Undo my changes</b> goes back to what the file says. The file itself is not changed.</dd></div>
@@ -748,7 +751,7 @@
               <h2>Lists</h2>
               <p>A list is a selection of books, to see on your phone or tablet or to copy together.</p>
               <dl>
-                <div><dt>Making a list</dt><dd>In the Library, tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. You can also create an empty list here and fill it later.</dd></div>
+                <div><dt>Making a list</dt><dd>In All books, tick books and use <b>Add to list</b>, or use <b>Save as list…</b> to keep everything a search finds. You can also create an empty list here and fill it later.</dd></div>
                 <div><dt>Phones and tablets</dt><dd>Press <b>Show QR code</b>, scan it with the device and add the page to its home screen, once for each device. The icon then always shows your lists as they are now. The device must be on your home Wi-Fi, and Shelfwise open on this computer. It stays on the next time you open Shelfwise, until you press <b>Turn off</b>.</dd></div>
                 <div><dt>On the device</dt><dd><b>My shelf</b> has all your lists, with search, sorting, covers and the details of each book. <b>New</b> marks books added since that device last opened the list.</dd></div>
                 <div><dt>Download ebook</dt><dd>On the device, open a book to copy the book itself there. It comes from your library folder, or from where it was scanned when it is not there. That drive must be connected to this computer. If the browser warns about the download, choose to keep the file: it comes from your own computer.</dd></div>
@@ -789,6 +792,7 @@
                 <div><dt>Undo</dt><dd>After you accept, reject or set a category, <b>Undo</b> appears for a few seconds. Later, open the book: <b>Allow again</b> lets a rejected category be suggested, and <b>Use automatic</b> gives up one you accepted.</dd></div>
                 <div><dt>Several at once</dt><dd>Tick books and use <b>Accept selected</b> or <b>Reject selected</b>, or choose another category for them and press <b>Set</b>.</dd></div>
                 <div><dt>Also ask online</dt><dd>Asks Open Library, PORBASE (National Library of Portugal), BnF (National Library of France) and, if you added a key in Settings, Google Books. Only the ISBN, or the title and first author, is sent. When the ISBN, or the title and the author, match, it also fills in an empty publisher, year, language or number of pages.</dd></div>
+                <div><dt>Lookup problems</dt><dd>Appears when the online lookup failed for some books, with the reason for each. <b>Ask again</b> asks only about those. It also lists the books that were not found and whose title or author changed since, because they may be found now.</dd></div>
                 <div><dt>Options</dt><dd><b>Recalculate automatic categories</b> applies rules you changed. The other two choose which books to ask online about, and whether to ask again about those already looked up.</dd></div>
                 <div><dt>The category tree</dt><dd>Click a category to see its books. Point at it to <b>rename</b> or <b>remove</b> it; the books of a removed category become uncategorized.</dd></div>
               </dl>
@@ -799,11 +803,11 @@
               <p>Copies one copy of each book into your library folder, renamed and in folders. The original files are never moved, renamed or deleted.</p>
               <dl>
                 <div><dt>1. Where</dt><dd>The library folder. A new, empty folder is best, for example on an external disk. Use the same folder again to add more books to it.</dd></div>
-                <div><dt>2. Which books</dt><dd>All books, a list, a category, a drive, or the books you ticked in the Library. For ticked books, × takes one out of this copy. <b>Leave out books in duplicate groups I have not decided</b> skips those for now.</dd></div>
+                <div><dt>2. Which books</dt><dd>All books, a list, a category, a drive, or the books you ticked in All books. For ticked books, × takes one out of this copy. <b>Leave out books in duplicate groups I have not decided</b> skips those for now.</dd></div>
                 <div><dt>3. Names and folders</dt><dd>Start from a preset, choose what the folders follow (category, author or none), and add or remove parts of the file name. The tree shows where each book goes; folders marked <b>New</b> are created by the copy.</dd></div>
                 <div><dt>First author or All authors</dt><dd>For books with several authors. <b>All authors</b> writes up to three names, then “et al.”. Folders always use the first author. The choice made here also counts for <b>Update library copy</b>, so a book copied earlier with the first author only can get the others too.</dd></div>
                 <div><dt>Advanced</dt><dd>Lowercase or uppercase letters, what replaces spaces, removing accents, and the templates themselves. <b>Save as preset…</b> keeps your choices under a name.</dd></div>
-                <div><dt>4. Preview and copy</dt><dd>What will happen to each book, before anything is written. Each copy is compared with its original (by SHA-256) before it gets its final name. An existing file is never overwritten.</dd></div>
+                <div><dt>4. Preview and copy</dt><dd>What will happen to each book, before anything is written. When something should be decided first, a button beside the notice takes you there, and the preview is made again when you come back. Each copy is compared with its original (by SHA-256) before it gets its final name. An existing file is never overwritten.</dd></div>
                 <div><dt>Stopping and going on</dt><dd>You can stop a copy at any time. Start it again and the books already copied are skipped.</dd></div>
                 <div><dt>Books already in the library</dt><dd>They are never copied twice. If you changed a book's title, author or category, or chose other names and folders, the preview shows <b>Update</b>: its file is moved or renamed. To correct a few books you do not need this page: use <b>Update library copy</b> in the book's details.</dd></div>
                 <div><dt>History</dt><dd>The past copies, library updates and repeated files set aside, each of which can be undone, newest first. <b>Undo</b> removes the copies that run made, if they have not changed, and puts books it moved, renamed or set aside back as they were.</dd></div>
@@ -875,7 +879,7 @@
               <h2>When something is not right</h2>
               <dl>
                 <div><dt>A book is “Not reachable”</dt><dd>None of its files can be read now. The preview says why: the drive is not connected, or the file was moved, renamed or changed since the last scan. Connect the drive or scan it again, then press <b>Refresh</b>.</dd></div>
-                <div><dt>A title or author is wrong</dt><dd>Open the book and use <b>Edit title &amp; author</b>. For many books at once, tick them in the Library and use <b>More</b>, <b>Title from file name</b>.</dd></div>
+                <div><dt>A title or author is wrong</dt><dd>Open the book and use <b>Edit title &amp; author</b>. For many books at once, tick them in All books and use <b>More</b>, <b>Title from file name</b>.</dd></div>
                 <div><dt>The same book appears twice</dt><dd>Its files have different titles or authors, so they are not matched. Correct them so that they are the same, and the book shows up in Duplicates.</dd></div>
                 <div><dt>New books do not appear</dt><dd>Scan the folder again. Shelfwise does not watch folders by itself.</dd></div>
                 <div><dt>The phone or tablet does not open the lists</dt><dd>Check that Shelfwise is open on this computer, that both are on the same Wi-Fi, and that the device is not using mobile data or a VPN. If Windows asks, allow Shelfwise on <b>private networks</b>. If the icon stopped working after the computer or router was restarted, scan the code again: the computer may have another number on the network.</dd></div>
@@ -887,7 +891,9 @@
             <article class="panel topic" id="help-keys">
               <h2>Keyboard</h2>
               <dl>
-                <div><dt><kbd>/</kbd></dt><dd>Search the Library, from any page.</dd></div>
+                <div><dt><kbd>↓</kbd> <kbd>↑</kbd></dt><dd>In All books, go from the search to the list and from one book to the next. <kbd>Enter</kbd> opens the book and <kbd>Space</kbd> ticks it.</dd></div>
+                <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>With a book's details open: the previous and the next book.</dd></div>
+                <div><dt><kbd>/</kbd></dt><dd>Search All books, from any page.</dd></div>
                 <div><dt><kbd>Esc</kbd></dt><dd>Close the open menu, question or book panel.</dd></div>
                 <div><dt><kbd>1</kbd> to <kbd>9</kbd></dt><dd>In Duplicates: keep the version with that number.</dd></div>
                 <div><dt><kbd>A</kbd></dt><dd>In Duplicates: keep all versions.</dd></div>
@@ -899,21 +905,20 @@
             <article class="panel topic" id="help-glossary">
               <h2>Glossary</h2>
               <dl>
-                <div><dt>Already there</dt><dd>In the copy preview: the book is in the library folder already, with the right name. Nothing is done.</dd></div>
+                <div><dt>All books</dt><dd>The page with every book in the catalog, on any drive, whether or not it is in the library folder.</dd></div>
                 <div><dt>Book</dt><dd>One title, however many files you have of it. All its versions together count as one book.</dd></div>
                 <div><dt>Catalog</dt><dd>The file where Shelfwise keeps what it knows about your books. The books themselves are not in it.</dd></div>
                 <div><dt>Check</dt><dd>In the copy preview: a file of the same size is already at that place. It is compared, and kept if it is identical.</dd></div>
-                <div><dt>Copied</dt><dd>A copy of the book was made in the library folder.</dd></div>
                 <div><dt>Discard</dt><dd>A version you chose not to keep. It is left out of the library, and its file is not deleted.</dd></div>
                 <div><dt>Drive</dt><dd>A disk, USB stick or device you scanned, under the name you gave it.</dd></div>
                 <div><dt>Duplicate group</dt><dd>The versions that Shelfwise takes for the same book.</dd></div>
                 <div><dt>Export folder</dt><dd>On the Calibre page: a temporary folder of copies, with their details, for Calibre to add to its own library.</dd></div>
                 <div><dt>Format</dt><dd>The type of the file, such as EPUB, PDF or MOBI.</dd></div>
                 <div><dt>Identical copy</dt><dd>A file with exactly the same content as another, even if its name is different. No choice is needed between identical copies.</dd></div>
+                <div><dt>In library</dt><dd>The book has a copy in the library folder. In the copy preview, that copy already has the right name, so nothing is done.</dd></div>
                 <div><dt>ISBN</dt><dd>The number that identifies an edition of a book. It is read from the file when it has one.</dd></div>
                 <div><dt>Kept</dt><dd>The version you chose in Duplicates. It is the one copied to the library.</dd></div>
-                <div><dt>Library</dt><dd>The page with every book in the catalog, on any drive.</dd></div>
-                <div><dt>Library folder</dt><dd>The folder where Copy to library puts one copy of each book. “In library” and “copied” are about this folder.</dd></div>
+                <div><dt>Library folder</dt><dd>The folder where Copy to library puts one copy of each book. “Library” and “in library” always mean this folder.</dd></div>
                 <div><dt>List</dt><dd>A selection of books with a name, to see on your phone or tablet or to copy together.</dd></div>
                 <div><dt>Metadata</dt><dd>The details stored inside an ebook file: title, authors, publisher, year, subjects and so on.</dd></div>
                 <div><dt>Not reachable</dt><dd>In the copy preview: no file of the book can be read now, so it cannot be copied.</dd></div>
@@ -941,8 +946,12 @@
   </div>
 
   <!-- File details -->
-  <aside class="drawer" id="drawer" hidden>
-    <button class="close icon-btn" id="drawer-close" aria-label="Close">×</button>
+  <aside class="drawer" id="drawer" role="dialog" aria-label="Details of the book" tabindex="-1" hidden>
+    <div class="drawer-nav">
+      <button class="icon-btn" id="drawer-prev" aria-label="Previous book" title="Previous book (←)">‹</button>
+      <button class="icon-btn" id="drawer-next" aria-label="Next book" title="Next book (→)">›</button>
+      <button class="icon-btn" id="drawer-close" aria-label="Close" title="Close (Esc)">×</button>
+    </div>
     <div id="drawer-body"></div>
   </aside>
 

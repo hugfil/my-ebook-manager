@@ -92,7 +92,7 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
 - **Home**: totals and the four steps to put the collection in order (scan,
   choose between versions, check categories, copy to the library), each with
   what is left to do and a button to do it.
-- **Library**: **one row per book**, with its formats and where its files
+- **All books**: **one row per book**, with its formats and where its files
   are (switch to **Files** to see every file). **Covers** shows large covers with
   the title underneath instead of the list, in the order you choose. Search (press `/` anywhere) by
   title, author, file name, publisher or ISBN; filter by drive, format and
@@ -128,13 +128,13 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   sets aside the files you do not keep (see [Consolidate](#rename-and-consolidate)).
 - **Categories**: the books **to review** first (accept, reject or set another
   category), the category tree beside them, and one **Find categories** button
-  (turn on **Also ask online** to look the books up online right after). In the
-  Library, pick a category on the left, tick books and set a category for all
+  (turn on **Also ask online** to look the books up online right after). In
+  *All books*, pick a category on the left, tick books and set a category for all
   of them at once, or change one book's category in its details panel. A
   category field opens the whole list with the current one marked; type to
   filter it, or type a new name to create it.
 - **Copy to library** (consolidate), in four steps: **where** (the library
-  folder), **which books** (all, a list, a category, a drive or a Library
+  folder), **which books** (all, a list, a category, a drive or an *All books*
   selection; the books are listed, and a selected one can be taken out with ×),
   **names and folders** (start from a preset, pick how folders are made, remove
   or add parts of the file name, choose **First author** or **All authors** for
@@ -157,8 +157,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   glossary. **Help for this page**, at the top of each page, opens its topic.
 
 ![Home](docs/screenshots/home.png)
-![Library](docs/screenshots/library.png)
-![Library as covers](docs/screenshots/library-covers.png)
+![All books](docs/screenshots/library.png)
+![All books as covers](docs/screenshots/library-covers.png)
 ![Duplicates (dark theme)](docs/screenshots/dupes.png)
 ![Categories](docs/screenshots/categories.png)
 ![Drives & scan](docs/screenshots/drives.png)
@@ -172,7 +172,7 @@ Options: `--port 8765` (default; the next free port is used if busy) and
 
 ### Covers
 
-The Library, a book's panel, Duplicates, Lists, the categories to review and
+All books, a book's panel, Duplicates, Lists, the categories to review and
 *Copy to library* show each book's cover. It comes from the file itself: the
 cover inside an EPUB, MOBI/AZW3 or FB2, the first page of a PDF or CBZ.
 Nothing is downloaded. Books without one show the first letter of the title.
@@ -184,7 +184,7 @@ deleted at any time; the covers are made again when needed.
 
 ### Lists on your phone and tablet
 
-Pick books in the **Library** and keep them as a named list: tick books and use
+Pick books in **All books** and keep them as a named list: tick books and use
 **Add to list**, or search and filter and use **Save as list…** to take every
 match. Then, in **Lists**:
 
@@ -288,7 +288,7 @@ when it is reliable: a non-generic subject inside the file, a folder name, a
 specific term in the title, or an online answer confirmed by ISBN or by title
 *and* author. Anything weaker (a generic word, an ordinary title keyword, an
 online match without an author to compare) is stored as a suggestion **to
-review**: in the UI (Categories → To review, or the Library filter "To review")
+review**: in the UI (Categories → To review, or the filter "To review" in All books)
 you accept it, reject it (it is not suggested again for that book and the
 next best guess takes its place) or set another category: one by one, for a
 whole group with the same suggestion (**Accept all**), or for the books you tick.
@@ -352,7 +352,7 @@ folders and files never leave your computer. Answers are cached in the catalog,
 so by default each book is looked up once; books whose lookup
 failed are tried again next time. To ask again (e.g. after adding a Google
 key), choose "ask again if not found" or "ask again for all" under
-Categories → Options in the UI, or select books in the Library (or open one) and use *Look up online*. Besides subjects, the answer fills fields
+Categories → Options in the UI, or select books in All books (or open one) and use *Look up online*. Besides subjects, the answer fills fields
 that are empty locally (publisher, year, pages, language) when the ISBN, or the
 title and the author, match; data read from the
 files is never overwritten. Results from a title search are only used when the
@@ -364,6 +364,10 @@ If a service refuses requests (rate limit, quota or invalid key: HTTP 429,
 403, 401) it is skipped for the rest of the run instead of counting as a
 connection error; when no service is left the run stops and the remaining books
 are kept for later.
+
+**Lookup problems** (Categories, beside Options) appears when there is something to
+ask again: the books whose lookup failed, with the reason, and the ones not found
+whose title or author changed since. *Ask again* asks only about those.
 
 **Google Books (optional).** Google gives requests without a key no quota, so
 it is only asked when you provide your own free API key: in the
@@ -468,10 +472,10 @@ shelfwise consolidate undo "F:\Ebooks"               # latest run (--run N for a
 ```
 
 **A part at a time.** Under *Books to copy* choose all books, a list, a
-category (with its sub-categories), a drive, or the books ticked in the Library
+category (with its sub-categories), a drive, or the books ticked in All books
 (**Copy to library…** in the selection bar, which lists them first). The
 folder tree then shows those books, and only they are previewed and copied.
-When the copy ends, the copied books are unticked in the Library; any that
+When the copy ends, the copied books are unticked in All books; any that
 could not be copied stay ticked. Books already in the library are left as they
 are, so the library can be filled step by step. Running it with *All books*
 later copies whatever is still missing.
@@ -608,7 +612,7 @@ shelfwise book clean-titles --apply    # correct them, except those marked as a 
 shelfwise book reset 12                # back to what the file says
 ```
 
-In the Library, **Clean up titles** shows the same proposals before and after, and
+In All books, **Clean up titles** shows the same proposals before and after, and
 corrects only those you tick. **Keep** leaves a title as it is for good.
 
 ## Roadmap
@@ -625,7 +629,7 @@ corrects only those you tick. **Keep** leaves a title as it is for good.
   (folder template, e.g. `{category}/{author_sort}`), verify the hash after
   copying, resume, and report what could be deleted elsewhere. Originals are
   never deleted automatically.
-- [x] **Local UI.** Library, duplicates and scanning in the browser
+- [x] **Local UI.** All books, duplicates and scanning in the browser
   (`shelfwise ui`), running only on this computer.
 - [x] Rename and consolidation previews in the UI.
 - [x] **Categories** from file subjects, folders, keywords and optional online

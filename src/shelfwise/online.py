@@ -335,6 +335,12 @@ def readings(title: str | None, authors: str | None) -> list[tuple[str, str | No
     return out
 
 
+def title_query(title: str, authors: str | None) -> str:
+    """What is remembered as asked, for a book looked up by title."""
+    surname = author_surname(authors)
+    return f"title:{title}" + (f" author:{surname}" if surname else "")
+
+
 def match_quality(title: str | None, authors: str | None, query: str | None, data: dict | None) -> str | None:
     """How sure we are that an online answer is this book.
 
@@ -471,7 +477,7 @@ def look_up(
             return query, provider, data
     for i, (title, authors) in enumerate(readings(title, authors)):
         surname = author_surname(authors) or None
-        query = f"title:{title}" + (f" author:{surname}" if surname else "")
+        query = title_query(title, authors)
         q = f'intitle:"{title_variants(title)[-1]}"' + (f" inauthor:{surname}" if surname else "")
         provider, data = first_that_knows({
             "openlibrary": lambda: openlibrary_search(title, surname, fetch),
@@ -559,6 +565,37 @@ def candidates(
         if r["sha256"] not in seen:
             seen.add(r["sha256"])
             out.append(r)
+    return out
+
+
+def problems(conn: sqlite3.Connection) -> dict:
+    """Books worth asking about again, with the reason: {"failed": [...], "changed": [...]}.
+
+    failed:  the last lookup ended in an error, so it is not known whether they exist there
+    changed: not found, but with another title or author than the book has now
+    """
+    out: dict[str, list] = {"failed": [], "changed": []}
+    seen: set[str] = set()
+    for r in conn.execute(
+        "SELECT f.id, f.sha256, f.title, f.authors, f.filename, ol.status, ol.query, ol.data "
+        "FROM online_lookups ol JOIN files f ON f.sha256 = ol.sha256 AND f.missing = 0 "
+        "WHERE ol.status IN ('error', 'not_found') AND (f.isbn IS NOT NULL OR f.title IS NOT NULL) "
+        "ORDER BY f.isbn IS NULL, f.meta_source = 'embedded' DESC, f.id"  # the same copy the lookup asks about
+    ):
+        if r["sha256"] in seen:
+            continue
+        seen.add(r["sha256"])
+        item = {"id": r["id"], "title": r["title"] or r["filename"], "authors": r["authors"]}
+        if r["status"] == "error":
+            reason = json.loads(r["data"] or "{}").get("error") or "no reason was given"
+            out["failed"].append({**item, "reason": reason[:300]})
+            continue
+        asked = [title_query(t, a) for t, a in readings(r["title"], r["authors"])]
+        if asked and (r["query"] or "").startswith("title:") and r["query"] != asked[-1]:  # the last one asked is kept
+            what = r["query"].removeprefix("title:").replace(" author:", ", by ")
+            out["changed"].append({**item, "reason": f"Asked about: {what}"})
+    for items in out.values():
+        items.sort(key=lambda i: i["title"].casefold())
     return out
 
 
