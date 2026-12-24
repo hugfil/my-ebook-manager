@@ -7,7 +7,7 @@ from test_server import call, server  # noqa: F401  (fixture)
 from shelfwise import db, titles
 from shelfwise.cli import main
 from shelfwise.scanner import scan
-from shelfwise.titles import fix
+from shelfwise.titles import fix, is_number
 
 JAVA = {"title": "Effective Java", "authors": ["Joshua Bloch"]}
 
@@ -36,6 +36,58 @@ def test_what_is_proposed(title, authors, online, kind, sure, new):
 ])
 def test_good_titles_are_left_alone(title, authors, online):
     assert fix(title, authors, online) is None
+
+
+FOUND = {"title": "Python Basics", "authors": ["Ann One"]}
+
+
+@pytest.mark.parametrize("title, number", [
+    ("978-3-031-42767-1", True), ("1009385887", True), ("B0BVKNFFC6", True), ("B07X51MX76Vol 2", True),
+    ("9783031427671 (2nd ed)", True), ("1984", False), ("Catch-22", False), ("2001: A Space Odyssey", False),
+    ("1009385887 Python Basics", False), ("Reason 2023", False), ("", False), (None, False),
+])
+def test_what_is_only_a_number(title, number):
+    assert is_number(title) is number
+
+
+@pytest.mark.parametrize("title, authors, asked, sure, new_authors", [
+    ("sanet.st 1009385887", None, "isbn:9781009385886", True, "Ann One"),
+    ("sanet st 3030161331", "Unknown", "isbn:9783030161330", True, "Ann One"),
+    ("softarchive.is 1618117343", "Ann One", "isbn:9781618117342", True, "Ann One"),
+    ("978-3-031-42767-1", None, "isbn:9783031427671", True, "Ann One"),
+    ("978-3-031-42767-1", "Bob Two", "isbn:9783031427671", False, "Bob Two"),
+    ("978-3-031-42767-1", None, "isbn:9781009385886", False, "Ann One"),  # the file holds another ISBN
+    ("B0BVKNFFC6", None, "isbn:9783031427671", True, "Ann One"),
+])
+def test_a_number_gets_the_title_found_online(title, authors, asked, sure, new_authors):
+    p = fix(title, authors, FOUND, asked)
+    assert p == {"kind": "number", "sure": sure, "new_title": "Python Basics", "new_authors": new_authors}
+
+
+def test_a_number_without_a_title_found_is_not_proposed():
+    """Correcting it to the bare number would hide a title found later."""
+    assert fix("sanet.st B0BVKNFFC6", None) is None and fix("sanet.st 1009385887", None) is None
+    assert fix("sanet.st 1009385887", None, {"title": "9781009385886"}, "isbn:9781009385886") is None
+    assert fix("sanet.st B0BVKNFFC6", None, FOUND, "title:B0BVKNFFC6") is None
+
+
+def test_number_corrected_in_the_catalog(conn, tmp_path):
+    from shelfwise import bookinfo
+
+    for n, title in enumerate(("sanet.st 1009385887", "978-3-031-42767-1", "sanet.st 3111027767", "978-3-031-44143-1")):
+        make_epub(tmp_path / "a" / f"{n}.epub", title=title, authors=["Unknown"])
+    scan(conn, tmp_path / "a", name="A")
+    sha = {r["filename"][0]: r["sha256"] for r in conn.execute("SELECT filename, sha256 FROM files")}
+    for n, isbn in (("0", "9781009385886"), ("1", "9783031427671")):
+        conn.execute("INSERT INTO online_lookups (sha256, query, status, data, fetched_at) VALUES (?, ?, 'found', ?, 'x')",
+                     (sha[n], f"isbn:{isbn}", json.dumps(FOUND)))
+    assert _titles(conn)["1"][0] is None  # a bare number in the file is not taken as its title
+    bookinfo.set_info(conn, [sha["1"]], authors="Mine")
+    assert {p["shas"][0] for p in titles.find_fixes(conn)} == {sha["0"], sha["1"]}
+    assert titles.apply_fixes(conn, sha.values()) == 2
+    assert _titles(conn)["0"] == ("Python Basics", "Ann One") and _titles(conn)["1"] == ("Python Basics", "Mine")
+    assert _titles(conn)["2"][0] == "sanet.st 3111027767" and _titles(conn)["3"][0] is None  # nothing found for them
+    assert titles.find_fixes(conn) == []
 
 
 def _library(conn, tmp_path):

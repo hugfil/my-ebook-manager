@@ -664,6 +664,7 @@ function libCard(f, entry) {
 
 // ---- titles that can be cleaned up: proposed in one window, changed only when chosen
 const FIX_KINDS = {
+  number: ["A number instead of the title", "The title and author come from the online lookup of the ISBN."],
   site: ["A site's name in front", "The name of the site the file came from is removed."],
   author: ["The author inside the title", "The author goes to its own field."],
   swapped: ["Title and author exchanged", "Each goes to its place."],

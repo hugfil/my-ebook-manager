@@ -614,13 +614,14 @@ Titles and authors can also be set by hand; they always win and survive rescans:
 shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"
 shelfwise book set 14 --authors "Brian Kernighan & Dennis Ritchie"
 shelfwise book from-filename 12 57     # each book takes its own file name
-shelfwise book clean-titles            # titles with a site's name, dashes, or the author mixed in
+shelfwise book clean-titles            # titles that are an ISBN, or with a site's name, dashes or the author mixed in
 shelfwise book clean-titles --apply    # correct them, except those marked as a guess
 shelfwise book reset 12                # back to what the file says
 ```
 
 In All books, **Clean up titles** shows the same proposals before and after, and
-corrects only those you tick. **Keep** leaves a title as it is for good.
+corrects only those you tick. A title that is only an ISBN gets the title and author
+that the online lookup found; if it found none, the book is not listed. **Keep** leaves a title as it is for good.
 
 ## Roadmap
 

@@ -921,7 +921,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--authors", help='several authors separated by " & "')
     b = bsub.add_parser("from-filename", help="use each book's own file name as its title (and author)")
     b.add_argument("file_ids", type=int, nargs="+")
-    b = bsub.add_parser("clean-titles", help="show titles with a site's name, dashes, or the author mixed in")
+    b = bsub.add_parser("clean-titles", help="show titles that are an ISBN, or with a site's name, dashes, or the author mixed in")
     b.add_argument("--apply", action="store_true", help="correct those that are not guesses")
     b = bsub.add_parser("reset", help="forget manual title/author: back to the file's metadata")
     b.add_argument("file_ids", type=int, nargs="+")

@@ -310,7 +310,7 @@ def _best_match(title: str, author: str | None, items: list, get_title, get_auth
 
 
 # a site that put its name before the title: "site.st Title", "www.site.com - Title"
-_SITE_RE = re.compile(r"^\W*(?:www\.[\w-]+\.[a-z]{2,4}|[a-z0-9-]{3,}\.(?:st|info|ws|cc))\b[\s._-]*(?=\w)", re.I)
+_SITE_RE = re.compile(r"^\W*(?:www\.[\w-]+\.[a-z]{2,4}|sanet[ _-]st|softarchive\.is|[a-z0-9-]{3,}\.(?:st|info|ws|cc))\b[\s._-]*(?=\w)", re.I)
 
 
 def strip_site(text: str | None) -> str:
