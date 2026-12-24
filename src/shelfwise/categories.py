@@ -605,6 +605,17 @@ def reject_suggestions(conn: sqlite3.Connection, shas: Iterable[str]) -> int:
     return n
 
 
+def allow_rejected(conn: sqlite3.Connection, shas: Iterable[str]) -> int:
+    """Forget the rejected categories of these contents: they can be suggested again."""
+    shas = list(set(shas))
+    n = 0
+    for sha in shas:
+        n += conn.execute("DELETE FROM category_rejections WHERE sha256 = ?", (sha,)).rowcount
+    conn.commit()
+    categorize(conn, shas=shas)
+    return n
+
+
 def review_queue(conn: sqlite3.Connection, limit: int = 500) -> dict:
     """Books whose automatic category waits for confirmation, one row per content."""
     import json

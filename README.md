@@ -107,7 +107,8 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   *Look up online*, *Title from file name*, *Set author…* and *Use automatic
   category*. Click a book for its details, every file and version
   of it (which one is kept), and buttons to open it, show it in its folder or
-  add it to a list. **Edit title & author** fixes a wrong title or author by
+  add it to a list. The selection stays when you search again: the bar says how many
+  of the books are not on the page, and shows them all. **Edit title & author** fixes a wrong title or author by
   hand (or with **Use file name**). What you set is kept after rescans and is
   used everywhere: duplicates, categories, online lookup and consolidation.
   In the list, small covers are shown beside the titles; turn them off under **Columns**.
@@ -288,9 +289,11 @@ specific term in the title, or an online answer confirmed by ISBN or by title
 *and* author. Anything weaker (a generic word, an ordinary title keyword, an
 online match without an author to compare) is stored as a suggestion **to
 review**: in the UI (Categories → To review, or the Library filter "To review")
-you accept it, reject it (it is never suggested again for that book and the
-next best guess takes its place) or set another category, one by one or for
-many books at once. A category you set or accept is **never** changed
+you accept it, reject it (it is not suggested again for that book and the
+next best guess takes its place) or set another category: one by one, for a
+whole group with the same suggestion (**Accept all**), or for the books you tick.
+**Undo** takes back the last of these changes, and **Allow again** in a book's
+details lets a rejected category be suggested once more. A category you set or accept is **never** changed
 automatically.
 
 ```bash
@@ -600,8 +603,13 @@ Titles and authors can also be set by hand; they always win and survive rescans:
 shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"
 shelfwise book set 14 --authors "Brian Kernighan & Dennis Ritchie"
 shelfwise book from-filename 12 57     # each book takes its own file name
+shelfwise book clean-titles            # titles with a site's name, dashes, or the author mixed in
+shelfwise book clean-titles --apply    # correct them, except those marked as a guess
 shelfwise book reset 12                # back to what the file says
 ```
+
+In the Library, **Clean up titles** shows the same proposals before and after, and
+corrects only those you tick. **Keep** leaves a title as it is for good.
 
 ## Roadmap
 
