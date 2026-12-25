@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 24;
+const API_LEVEL = 25;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -664,11 +664,11 @@ function libCard(f, entry) {
 
 // ---- titles that can be cleaned up: proposed in one window, changed only when chosen
 const FIX_KINDS = {
-  number: ["A number instead of the title", "The title and author come from the online lookup of the ISBN."],
-  site: ["A site's name in front", "The name of the site the file came from is removed."],
-  author: ["The author inside the title", "The author goes to its own field."],
+  number: ["Only a number", "The title and author come from the online lookup of the ISBN."],
+  site: ["Site's name", "The name of the site the file came from is removed."],
+  author: ["Author in the title", "The author goes to its own field."],
   swapped: ["Title and author exchanged", "Each goes to its place."],
-  dashes: ["Dashes instead of spaces", "The words are separated again."],
+  dashes: ["Dashes", "The words are separated by spaces again."],
 };
 let fixes = [];
 async function loadFixes() {
@@ -696,69 +696,135 @@ function fixTools(p) {
       try { await api("/api/open", { sha: p.shas[0], reveal: true }); } catch (e) { problem.textContent = `Not opened: ${e.message}.`; }
     } }, "Show in folder")), problem];
 }
+// One kind of correction is shown at a time, and "Correct" acts only on what is shown:
+// ticks in the other kinds wait there, and the bottom line says how many there are.
 function showFixes() {
   fixes = fixes.filter(p => !p.kept);
-  const picked = new Set(fixes.filter(p => p.sure));
+  for (const p of fixes) p.picked ??= p.sure;
+  const kinds = () => Object.keys(FIX_KINDS).filter(k => fixes.some(p => p.kind === k));
+  let kind = kinds()[0];
+  let last = null;  // the last change made here: { text, undo, back }, the only one that can be undone
+  const body = h("div", { class: "fixes" });
+  const total = h("span", { class: "sub fix-total", role: "status" });
+  const open = () => fixes.filter(p => !p.kept);
+  const shown = () => open().filter(p => p.kind === kind);
+
   const go = h("button", { type: "button", onclick: async () => {
+    const picked = shown().filter(p => p.picked), before = fixes;
     go.disabled = true;
-    try {
-      const r = await api("/api/titles/fix", { shas: [...picked].flatMap(p => p.shas) });
-      closeSheet();
-      offerUpdate(r);
-      const [first] = picked;
-      toast(picked.size === 1 ? `Corrected. The title is now “${first.new_title}”.` : `${plural(picked.size, "title")} corrected.`, false, r.undo);
-      loadLibrary(); loadFixes();
-    } catch (e) { closeSheet(); toast(e.message, true); }
+    const ok = await change("/api/titles/fix", { shas: picked.flatMap(p => p.shas),
+      typed: picked.filter(p => p.typed).map(p => ({ shas: p.shas, ...p.typed })) },
+      picked.length === 1 ? `Corrected. The title is now “${picked[0].typed?.title || picked[0].new_title}”.` : `${plural(picked.length, "title")} corrected.`,
+      () => { fixes = before; });
+    if (ok) fixes = fixes.filter(p => !picked.includes(p));
+    if (!kinds().includes(kind)) kind = kinds()[0];
+    draw();
   } });
-  const count = () => { go.disabled = !picked.size; go.textContent = `Correct ${plural(picked.size, "title")}`; };
-  // A title left as it is stays in view until the window closes, with Undo for the last one.
-  let lastKept = null;
-  const refresh = () => {
-    const left = fixes.filter(p => !p.kept).length;
-    $("#lib-fixes").hidden = !left;
-    $("#lib-fixes").textContent = `Clean up titles (${left})`;
-    draw(); count();
+  // Everything is answered in the window: a toast would stay behind it.
+  const change = async (path, data, text, back) => {
+    try {
+      const r = await api(path, data);
+      offerUpdate(r);
+      last = { text, undo: r.undo, back, kind };
+      loadLibrary();
+      return true;
+    } catch (e) { last = { text: e.message, error: true }; return false; }
+  };
+  const undo = async () => {
+    const { undo: id, back, kind: was } = last;
+    if (await change("/api/undo", { id }, "Undone.", null)) { back(); kind = was; }
+    last.undo = null;
+    draw();
   };
   const keep = async p => {
-    try { p.kept = (await api("/api/titles/keep", { shas: p.shas })).undo || "done"; } catch (e) { closeSheet(); return toast(e.message, true); }
-    lastKept = p;
-    picked.delete(p);
-    refresh();
+    if (await change("/api/titles/keep", { shas: p.shas }, `“${p.title}” is left as it is.`, () => { p.kept = false; })) p.kept = true;
+    draw();
   };
-  const unkeep = async p => {
-    try { await api("/api/undo", { id: p.kept }); } catch (e) { closeSheet(); return toast(e.message, true); }
-    p.kept = lastKept = null;
-    refresh();
+  const count = () => {
+    const here = shown().filter(p => p.picked).length, all = open().filter(p => p.picked).length;
+    go.disabled = !here;
+    go.textContent = here === 1 ? "Correct this title" : here ? `Correct these ${here} titles` : "Correct these titles";
+    total.textContent = kinds().length > 1 ? `Selected: ${here} of ${shown().length} here, ${all} of ${open().length} in all kinds` : `Selected: ${here} of ${shown().length}`;
+    const left = open().length;
+    $("#lib-fixes").hidden = !left;
+    $("#lib-fixes").textContent = `Clean up titles (${left})`;
   };
-  const body = h("div", { class: "fixes" });
+
   const who = (title, authors, cls) => [h("div", { class: cls }, title), h("div", { class: "sub" }, authors || "—")];
-  const draw = () => put(body,
-    h("p", { class: "hint" }, "Tick the titles to correct. Only the catalog changes: your files stay as they are. A line without a tick is a guess, so look at it first. ",
-      h("b", {}, "Leave as is"), " refuses the correction: the title stays like in the Now column and is not proposed again."),
-    Object.entries(FIX_KINDS).map(([kind, [name, what]]) => {
-      const rows = fixes.filter(p => p.kind === kind), open = rows.filter(p => !p.kept);
-      if (!rows.length) return null;
-      const sync = () => { all.checked = open.length > 0 && open.every(p => picked.has(p)); count(); };
-      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), disabled: !!p.kept, "aria-label": `Correct ${p.title}`,
-        onchange: e => { e.target.checked ? picked.add(p) : picked.delete(p); sync(); } }));
-      const all = h("input", { type: "checkbox", checked: open.length > 0 && open.every(p => picked.has(p)), disabled: !open.length, onchange: () => {
-        rows.forEach((p, i) => { if (p.kept) return; boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
-        count();
-      } });
-      return h("section", {},
-        h("label", { class: "check fix-kind" }, all, h("b", {}, `${name} (${rows.length})`), h("span", { class: "sub" }, what)),
-        h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Leave as is")))),
-          h("tbody", {}, rows.map((p, i) => h("tr", { class: p.kept ? "kept" : null },
-            h("td", { class: "pick" }, boxes[i]),
-            h("td", { title: p.filename }, who(p.title, p.authors, "was"), fixTools(p)),
-            h("td", {}, who(p.new_title, p.new_authors, "t1")),
-            h("td", {}, p.kept ? [h("span", { class: "sub" }, "Left as is"), p === lastKept && p.kept !== "done" ? h("div", {}, h("button", { type: "button", class: "link", onclick: () => unkeep(p) }, "Undo")) : null]
-              : h("button", { type: "button", class: "link", title: "The title in the Now column is right", onclick: () => keep(p) }, "Leave as is"))))))));
-    }),
-    fixes.length ? null : h("p", {}, "No title to clean up."));
-  draw(); count();
-  openSheet("Clean up titles", body, [h("button", { type: "button", class: "secondary", onclick: closeSheet }, "Close"), go]);
+  // The corrected title and author; "Edit" writes others in their place, and ticks the line.
+  const corrected = (p, tick) => {
+    const cell = h("td", {});
+    const show = () => {
+      const t = p.typed || { title: p.new_title, authors: p.new_authors };
+      const edit = h("button", { type: "button", class: "link", "aria-label": `Edit the correction of ${p.title}`, onclick: write }, "Edit");
+      put(cell, who(t.title, t.authors, "t1"), p.kept ? null : h("div", { class: "now-tools" }, edit,
+        p.typed ? h("button", { type: "button", class: "link", title: "Forget what you wrote here", onclick: () => { p.typed = null; show().focus(); } }, "Back to the proposal") : null));
+      return edit;
+    };
+    const write = () => {
+      const t = p.typed || { title: p.new_title, authors: p.new_authors || p.authors };
+      const title = h("input", { "aria-label": "Title", placeholder: "Title" }), authors = h("input", { "aria-label": "Authors", placeholder: "Several: Author 1 & Author 2" });
+      title.value = t.title;
+      authors.value = t.authors || "";
+      const typed = () => {  // kept while typing: "Correct" can be pressed at once
+        p.typed = { title: title.value.trim() || p.new_title, authors: authors.value.trim() };
+        tick(true);
+      };
+      title.addEventListener("input", typed);
+      authors.addEventListener("input", typed);
+      put(cell, h("div", { class: "fix-edit", onkeydown: e => {
+        if (e.key !== "Escape" && (e.key !== "Enter" || e.target.tagName !== "INPUT")) return;
+        e.preventDefault();  // Escape would close the window
+        e.stopPropagation();
+        show().focus();
+      } }, title, authors, h("div", {}, h("button", { type: "button", class: "link", onclick: () => show().focus() }, "Done"))));
+      title.focus();
+      title.select();
+    };
+    show();
+    return cell;
+  };
+
+  const table = () => {
+    const rows = fixes.filter(p => p.kind === kind);
+    const all = h("input", { type: "checkbox", disabled: !shown().length, onchange: () => {
+      rows.forEach((p, i) => { if (!p.kept) boxes[i].checked = p.picked = all.checked; });
+      count();
+    } });
+    const sync = () => { all.checked = shown().length > 0 && shown().every(p => p.picked); count(); };
+    const boxes = rows.map(p => h("input", { type: "checkbox", checked: p.picked && !p.kept, disabled: !!p.kept, "aria-label": `Correct ${p.title}`,
+      onchange: e => { p.picked = e.target.checked; sync(); } }));
+    sync();
+    return h("section", {},
+      h("label", { class: "check fix-kind" }, all, h("b", {}, "Select all"), h("span", { class: "sub" }, FIX_KINDS[kind][1])),
+      h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+        h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Leave as is")))),
+        h("tbody", {}, rows.map((p, i) => h("tr", { class: p.kept ? "kept" : null },
+          h("td", { class: "pick" }, boxes[i]),
+          h("td", { title: p.filename }, who(p.title, p.authors, "was"), fixTools(p)),
+          corrected(p, on => { p.picked = boxes[i].checked = on; sync(); }),
+          h("td", {}, p.kept ? h("span", { class: "sub" }, "Left as is")
+            : h("button", { type: "button", class: "link", title: "The title in the Now column is right", onclick: () => keep(p) }, "Leave as is"))))))));
+  };
+  const draw = () => {
+    const tabs = kinds().map(k => {
+      const b = h("button", { type: "button", onclick: () => { kind = k; draw(); $("#sheet-body").scrollTop = 0; $(".fix-kinds .on").focus(); } },
+        FIX_KINDS[k][0], h("span", { class: "sub" }, fixes.filter(p => p.kind === k && !p.kept).length));
+      mark(b, k === kind);
+      return b;
+    });
+    put(body,
+      h("p", { class: "hint" }, "Only the catalog changes: your files stay as they are. A line without a tick is a guess, so look at it first. ",
+        h("b", {}, "Edit"), " lets you write another title or author. ",
+        h("b", {}, "Leave as is"), " refuses the correction: the title stays like in the Now column and is not proposed again."),
+      tabs.length ? h("div", { class: "segmented fix-kinds", role: "radiogroup", "aria-label": "Kind of correction" }, tabs) : null,
+      h("p", { class: "fix-done" + (last?.error ? " err" : ""), role: "status", hidden: !last }, last?.text,
+        last?.undo ? h("button", { type: "button", class: "link", onclick: undo }, "Undo") : null),
+      tabs.length ? table() : h("p", {}, "No title left to clean up."));
+    count();
+  };
+  draw();
+  openSheet("Clean up titles", body, [total, h("button", { type: "button", class: "secondary", onclick: closeSheet }, "Close"), go]);
 }
 $("#lib-fixes").addEventListener("click", showFixes);
 

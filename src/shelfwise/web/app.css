@@ -574,6 +574,15 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 .fixes tr.kept .t1, .fixes tr.kept .t1 + .sub { opacity: .45; text-decoration: line-through; }
 .fixes .grid tbody tr { cursor: default; }
 .fixes .now-tools { display: flex; gap: 14px; margin-top: 4px; }
+.fix-edit { display: grid; gap: 6px; }
+.fix-edit input { width: 100%; min-width: 0; }
+.fix-kinds { flex-wrap: wrap; }
+.fix-kinds .sub { margin-left: 6px; color: inherit; font-weight: 400; }
+.fix-done { margin: 12px 0 0; }
+.fix-done.err { color: var(--discard); }
+.fix-done .link { margin-left: 10px; }
+.fixes section { margin-top: 14px; }
+.fix-total { margin-right: auto; align-self: center; }
 .fixes .was { color: var(--muted); }
 .fixes .t1 { font-weight: 550; }
 .problems-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
