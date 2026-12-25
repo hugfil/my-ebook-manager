@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import sqlite3
 from datetime import datetime, timezone
+from itertools import combinations
 from pathlib import Path
+from typing import Iterable
 
 SCHEMA_VERSION = 8
 
@@ -66,6 +68,16 @@ CREATE TABLE IF NOT EXISTS scans (
 
 -- Pairs of contents (by hash) the user said are NOT the same book.
 CREATE TABLE IF NOT EXISTS not_duplicates (
+    sha_a         TEXT NOT NULL,
+    sha_b         TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (sha_a, sha_b),
+    CHECK (sha_a < sha_b)
+);
+
+-- Pairs of contents (by hash) the user said ARE the same book. A pair is never here
+-- and in not_duplicates: the last choice wins.
+CREATE TABLE IF NOT EXISTS same_books (
     sha_a         TEXT NOT NULL,
     sha_b         TEXT NOT NULL,
     created_at    TEXT NOT NULL,
@@ -385,19 +397,39 @@ def forget_missing(conn: sqlite3.Connection, ids: list[int]) -> int:
     return n
 
 
-def add_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
-    """Record that every pair among these contents is distinct. Returns pairs added."""
-    shas = sorted(set(shas))
+def _pairs(shas: Iterable[str]) -> list[tuple[str, str]]:
+    return list(combinations(sorted(set(shas)), 2))
+
+
+def _set_pairs(conn: sqlite3.Connection, pairs: Iterable[tuple[str, str]], table: str, other: str) -> int:
     added = 0
-    for i, a in enumerate(shas):
-        for b in shas[i + 1 :]:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO not_duplicates (sha_a, sha_b, created_at) VALUES (?, ?, ?)",
-                (a, b, now_iso()),
-            )
-            added += cur.rowcount
+    for a, b in pairs:
+        a, b = sorted((a, b))
+        conn.execute(f"DELETE FROM {other} WHERE sha_a = ? AND sha_b = ?", (a, b))
+        added += conn.execute(
+            f"INSERT OR IGNORE INTO {table} (sha_a, sha_b, created_at) VALUES (?, ?, ?)", (a, b, now_iso())
+        ).rowcount
     conn.commit()
     return added
+
+
+def set_different(conn: sqlite3.Connection, pairs: Iterable[tuple[str, str]]) -> int:
+    """Record that the contents of each pair are different books. Returns pairs added."""
+    return _set_pairs(conn, pairs, "not_duplicates", "same_books")
+
+
+def add_not_duplicates(conn: sqlite3.Connection, shas: list[str]) -> int:
+    """Record that every pair among these contents is distinct. Returns pairs added."""
+    return set_different(conn, _pairs(shas))
+
+
+def add_same_book(conn: sqlite3.Connection, shas: list[str]) -> int:
+    """Record that these contents are one book, whatever was said before. Returns pairs added."""
+    return _set_pairs(conn, _pairs(shas), "same_books", "not_duplicates")
+
+
+def same_book_pairs(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    return {(r[0], r[1]) for r in conn.execute("SELECT sha_a, sha_b FROM same_books")}
 
 
 def not_duplicate_pairs(conn: sqlite3.Connection) -> set[tuple[str, str]]:

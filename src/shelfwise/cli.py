@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, db
 from . import categories as cats
-from .duplicates import KINDS, find_duplicates, keep_versions
+from .duplicates import KINDS, find_duplicates, join_books, keep_versions
 from .metadata import DEFAULT_EXTENSIONS
 from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
 from . import calibre
@@ -298,6 +298,19 @@ def cmd_not_dupes(args, conn) -> int:
         return 1
     added = db.add_not_duplicates(conn, list(shas))
     print(f"Recorded {added} pair(s) as not duplicates.")
+    return 0
+
+
+def cmd_same_book(args, conn) -> int:
+    shas = _shas_for(conn, args.file_ids)
+    if shas is None:
+        return 1
+    try:
+        n = join_books(conn, shas)
+    except ValueError as exc:
+        print(f"Nothing was joined: {exc}.", file=sys.stderr)
+        return 1
+    print(f"{n} different files are now versions of one book.")
     return 0
 
 
@@ -956,6 +969,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("not-dupes", help="mark files as different books so they are never grouped")
     s.add_argument("file_ids", type=int, nargs="+")
     s.set_defaults(func=cmd_not_dupes)
+
+    s = sub.add_parser("same-book", help="join files as versions of one book, also if they were marked as different books")
+    s.add_argument("file_ids", type=int, nargs="+")
+    s.set_defaults(func=cmd_same_book)
 
     s = sub.add_parser("categorize", help="suggest categories from file subjects, folders and title keywords")
     s.add_argument("--recompute", action="store_true", help="recalculate automatic categories too (manual ones are kept)")

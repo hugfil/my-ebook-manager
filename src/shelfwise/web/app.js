@@ -4,7 +4,7 @@
 
 const TOKEN = document.querySelector('meta[name="api-token"]').content;
 // Bump together with API_LEVEL in server.py whenever the page needs new API data.
-const API_LEVEL = 25;
+const API_LEVEL = 26;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
@@ -944,6 +944,7 @@ function renderBulk() {
   const missing = $("#lib-missing").checked;  // there is nothing to copy of a missing file
   $("#bulk-forget").hidden = !missing;
   $("#bulk-consolidate").hidden = missing;
+  $("#bulk-join").hidden = missing || n < 2;
   if (n && !$("#bulk-list").options.length) fillListSelect();
 }
 // The selection stays when you search again, so books can be gathered from several
@@ -977,6 +978,19 @@ $("#bulk-setcat").addEventListener("click", async () => {
     { title: `Category for ${plural(lib.sel.size, selWord())}`, placeholder: "e.g. Development/Java", categories: true, ok: "Set category" });
   if (!category || !category.trim()) return;
   bulk("/api/category/set", { category: category.trim() }, `Category set to ${category.trim()}.`);
+});
+$("#bulk-join").addEventListener("click", async () => {
+  const picked = [...lib.sel.keys()].map(k => lib.names.get(k)), n = picked.length;
+  const names = picked.slice(0, 6).map(b => `• ${b.title}${b.authors ? ` (${b.authors})` : ""}`).join("\n\n") + (n > 6 ? `\n\n• and ${n - 6} more` : "");
+  if (!await confirmBox(`${awayNote()}${names}\n\nTheir files become versions of one book, on one row. No file, title or author changes. To separate them again, use Duplicates.`,
+    { title: `Are these ${plural(n, selWord())} the same book?`, ok: "Join as one book" })) return;
+  try {
+    const r = await api("/api/join", { file_ids: selIds() });
+    toast("Joined as one book.", false, r.undo);
+    clearSel();
+    await loadSummary();
+    loadLibrary();
+  } catch (e) { toast(e.message, true); }
 });
 $("#bulk-auto").addEventListener("click", () => bulk("/api/category/clear", {}, "Back to automatic suggestions."));
 $("#bulk-none").addEventListener("click", () => { clearSel(); loadLibrary(); });
@@ -1461,7 +1475,7 @@ document.addEventListener("keydown", e => {
 // keeps a version. "Decided" and "Identical copies" list the groups one below another.
 
 const dupes = { status: "pending", groups: [], idx: 0, several: false };
-const REASON_LABEL = { exact: "identical files", isbn: "same ISBN", title: "same title & author", fuzzy: "similar title" };
+const REASON_LABEL = { exact: "identical files", isbn: "same ISBN", title: "same title & author", fuzzy: "similar title", joined: "joined by you" };
 const FIELDS = [
   ["Title", v => v.best.title || v.best.filename], ["Authors", v => v.best.authors], ["Year", v => v.best.year],
   ["Pages", v => v.best.pages], ["Size", v => size(v.best.size)], ["ISBN", v => v.best.isbn],
@@ -1539,18 +1553,39 @@ function renderCompare(g, single) {
   const ref = vs.find(v => v.sha256 === g.suggested) || vs[0];
   const card = h("article", { class: "compare" + (single ? "" : " compact") });
 
-  async function act(path, shas, msg) {
+  async function act(path, shas, msg, leaves = true) {  // leaves: the book is no longer in this view
     try {
-      await api(path, { shas });
-      toast(msg);
+      const r = await api(path, { shas });
+      toast(msg, false, r.undo);
       dupes.several = false;
       await loadSummary();
-      if (single) {
+      if (single && leaves) {
         dupes.groups.splice(dupes.groups.indexOf(g), 1);
         dupes.idx = Math.min(dupes.idx, Math.max(0, dupes.groups.length - 1));
         renderDupes();
       } else loadDupes();
     } catch (e) { toast(e.message, true); }
+  }
+  // two versions: they are different books. More: ask which one is, so the others stay together
+  function different() {
+    if (vs.length === 2) return act("/api/not-dupes", allShas, "Marked as different books.");
+    const ticks = vs.map(v => [h("input", { type: "checkbox" }), v.sha256]);
+    const go = () => {
+      const out = ticks.filter(([b]) => b.checked).map(([, sha]) => sha);
+      if (!out.length) return toast("Tick the files that are another book.", true);
+      if (out.length === vs.length) return toast("Leave at least one file without a tick, or use “All are different books”.", true);
+      closeSheet();
+      act("/api/separate", out, `${plural(out.length, "file")} separated; the others stay together.`, false);
+    };
+    openSheet("Which files are another book?",
+      [h("p", { class: "sub" }, "Tick them. The files without a tick stay together as one book."),
+        h("ul", { class: "picked-list" }, vs.map((v, i) => h("li", {}, h("label", { class: "pick-other" }, ticks[i][0],
+          withCover(v.sha256, v.best.title || v.best.filename,
+            h("div", { class: "t1" }, fmtBadge(v.best.format), " ", v.best.title || v.best.filename),
+            h("div", { class: "sub" }, v.best.authors || "—"),
+            h("div", { class: "sub" }, v.files[0].rel_path))))))],
+      [h("button", { type: "button", class: "secondary", onclick: () => { closeSheet(); act("/api/not-dupes", allShas, "Marked as different books."); } }, "All are different books"),
+        h("button", { type: "button", onclick: go }, "Separate")]);
   }
   const keep = shas => act("/api/keep", shas, shas.length === allShas.length ? "Keeping every version."
     : `Kept ${shas.length === 1 ? "one version" : plural(shas.length, "version")}; ${plural(allShas.length - shas.length, "other")} marked to discard.`);
@@ -1602,8 +1637,8 @@ function renderCompare(g, single) {
       h("div", {}, h("h3", {}, g.title), h("div", { class: "who" }, who.filter(Boolean).join(" · "))),
       h("div", { class: "nav-btns" },
         single ? h("button", { class: "ghost", disabled: dupes.idx === 0, onclick: () => moveDupe(-1) }, "‹ Previous") : null,
-        one ? null : h("button", { class: "ghost", title: "Never group these files again",
-          onclick: () => act("/api/not-dupes", allShas, "Marked as different books.") }, "These are different books"),
+        one ? null : h("button", { class: "ghost", title: vs.length > 2 ? "Choose which files are another book" : "Never group these files again",
+          onclick: different }, vs.length > 2 ? "Not all the same book…" : "These are different books"),
         g.status === "decided" ? h("button", { class: "secondary", onclick: () => act("/api/undecide", allShas, "Decision cleared: the book is back in “To decide”.") }, "Change decision") : null,
         single ? h("button", { class: "secondary", disabled: dupes.idx >= dupes.groups.length - 1, onclick: () => moveDupe(1) }, "Skip ›") : null)),
     sameFolder.length ? h("div", { class: "notice" }, h("b", {}, "Note: "),

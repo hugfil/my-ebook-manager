@@ -33,7 +33,7 @@ from . import lists as rl
 from . import phone
 from . import organize as org
 from . import repeats, titles, undo
-from .duplicates import KINDS, DuplicateGroup, find_duplicates, keep_versions, suggest
+from .duplicates import KINDS, DuplicateGroup, find_duplicates, group_of, join_books, keep_versions, separate, suggest
 from .online import google_key_source, match_quality, problems, run_lookup, set_google_api_key
 from .scanner import SCAN_CALIBRE, ScanError, includes_calibre, scan
 from .volume import file_path, volume_mounts
@@ -41,7 +41,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 25
+API_LEVEL = 26
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -650,7 +650,8 @@ class App:
             if path.startswith("/api/files/"):
                 return file_detail(conn, _int(path.rsplit("/", 1)[1]))
             if path == "/api/dupes":
-                kinds = tuple(k for k in q.get("kinds", "").split(",") if k in KINDS) or KINDS
+                kinds = tuple(k for k in q.get("kinds", "").split(",") if k in KINDS)
+                kinds = (*kinds, "joined") if kinds else KINDS  # what the user joined has no switch
                 groups = find_duplicates(
                     conn,
                     kinds=kinds,
@@ -981,9 +982,9 @@ class App:
         self.job.done.wait(3)  # usually done at once: the page then needs no second look
         return self.job.status()
 
-    def _undoable(self, conn: sqlite3.Connection, shas: list[str], name: str, edit) -> dict:
+    def _undoable(self, conn: sqlite3.Connection, shas: list[str], name: str, edit, tables=undo.TABLES) -> dict:
         """Make an edit that "Undo" can take back; the answer has its id in ``undo``."""
-        snap = undo.snapshot(conn, shas)
+        snap = undo.snapshot(conn, shas, tables)
         self.last_edit = None
         result = {name: edit()}
         job = self.job.status()
@@ -1206,6 +1207,15 @@ class App:
                     raise ApiError(400, "one title cannot be given to several books; use their file names instead")
                 shas = _book_shas(conn, body, shas)
                 return self._undoable(conn, shas, "changed", lambda: bookinfo.set_info(conn, shas, **fields))
+        if path in ("/api/join", "/api/separate"):
+            with self.connect() as conn:
+                shas = _shas(conn, body)
+                try:
+                    if path == "/api/join":
+                        return self._undoable(conn, shas, "joined", lambda: join_books(conn, shas), undo.MATCHES)
+                    return self._undoable(conn, group_of(conn, shas), "together", lambda: separate(conn, shas), undo.MATCHES)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
         if path.startswith("/api/phone/"):
             return self._phone_post(path, body)
         if path == "/api/settings/google-key":
@@ -1225,14 +1235,17 @@ class App:
         if not shas:
             raise ApiError(400, "no versions given")
         with self.connect() as conn:
+            if path == "/api/not-dupes":
+                def apart() -> int:
+                    db.clear_decisions(conn, shas)
+                    return db.add_not_duplicates(conn, shas)
+                return self._undoable(conn, shas, "pairs", apart, undo.MATCHES)
+            self.last_edit = None  # undoing an earlier join would bring back the old choices
             if path == "/api/keep":
                 groups = keep_versions(conn, shas)
                 return {"groups": len(groups)}
             if path == "/api/undecide":
                 return {"cleared": db.clear_decisions(conn, shas)}
-            if path == "/api/not-dupes":
-                db.clear_decisions(conn, shas)
-                return {"pairs": db.add_not_duplicates(conn, shas)}
         raise ApiError(404, "not found")
 
 

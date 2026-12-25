@@ -7,6 +7,7 @@ when they look like the same book:
   isbn   - same ISBN
   title  - same normalised title and same author surnames
   fuzzy  - similar title (rapidfuzz) by the same first-author surname
+  joined - the user said they are the same book
 
 Links are merged into groups. Nothing is decided automatically: different
 contents in a group may be different editions, formats or scans, and the user
@@ -20,14 +21,18 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import combinations, product
 
 from rapidfuzz import fuzz
 
+from . import db
 from .db import decisions as load_decisions
-from .db import not_duplicate_pairs
+from .db import not_duplicate_pairs, same_book_pairs
 from .normalize import author_surname, book_key, normalize_title
 
-KINDS = ("exact", "isbn", "title", "fuzzy")
+KINDS = ("exact", "isbn", "title", "fuzzy", "joined")
+
+MAX_JOIN = 50  # contents joined in one go: a book does not have more, a mistaken selection may
 
 
 @dataclass
@@ -129,6 +134,7 @@ def find_duplicates(
     chosen = load_decisions(conn)
     contents = {sha: Content(sha, rows, chosen.get(sha)) for sha, rows in by_sha.items()}
     ignored = not_duplicate_pairs(conn)
+    apart = {sha for pair in ignored for sha in pair}
 
     edges: dict[tuple[str, str], set[str]] = defaultdict(set)
     scores: dict[tuple[str, str], float] = {}
@@ -145,8 +151,12 @@ def find_duplicates(
 
     def link_buckets(buckets: dict[str, list[str]], kind: str) -> None:
         for shas in buckets.values():
-            for other in shas[1:]:
-                link(shas[0], other, kind)
+            if apart.isdisjoint(shas):
+                for other in shas[1:]:
+                    link(shas[0], other, kind)
+            else:  # the first one may be the different book: the others must still find each other
+                for a, b in combinations(shas, 2):
+                    link(a, b, kind)
 
     if "isbn" in kinds:
         buckets: dict[str, list[str]] = defaultdict(list)
@@ -180,6 +190,11 @@ def find_duplicates(
                     )
                     if score:
                         link(items[i][0], items[j][0], "fuzzy", float(score))
+
+    if "joined" in kinds:
+        for a, b in same_book_pairs(conn):
+            if a in contents and b in contents:
+                link(a, b, "joined")
 
     uf = _UnionFind()
     for a, b in edges:
@@ -258,6 +273,45 @@ def suggest(group: DuplicateGroup) -> tuple[str, list[str]] | None:
         i = next(i for i in range(len(top)) if top[i] != others[0][i])
         why = [labels[_FACTS[i][0]]]
     return best.sha256, why
+
+
+def join_books(conn: sqlite3.Connection, shas: list[str]) -> int:
+    """Make these contents one book, also when their details differ or they were marked as
+    different books before. Returns how many contents were joined."""
+    shas = sorted(set(shas))
+    if len(shas) < 2:
+        raise ValueError("choose at least two different files; identical copies are already one book")
+    if len(shas) > MAX_JOIN:
+        raise ValueError(f"at most {MAX_JOIN} files can be joined at once")
+    db.add_same_book(conn, shas)
+    return len(shas)
+
+
+def group_of(conn: sqlite3.Connection, shas: list[str]) -> list[str]:
+    """Every content in the groups that have any of these."""
+    wanted = set(shas)
+    found = {c.sha256 for g in find_duplicates(conn) if wanted & {c.sha256 for c in g.contents} for c in g.contents}
+    return sorted(wanted | found)
+
+
+def separate(conn: sqlite3.Connection, different: list[str]) -> int:
+    """Take these contents out of their group, as another book; the others stay together.
+
+    Decisions that no longer make sense are cleared. Returns how many stayed together.
+    """
+    out = set(different)
+    rest = [s for s in group_of(conn, different) if s not in out]
+    if not rest:
+        raise ValueError("leave at least one file that is not a different book")
+    db.set_different(conn, product(sorted(out), rest))
+    if len(rest) > 1 and not any(set(rest) <= {c.sha256 for c in g.contents} for g in find_duplicates(conn)):
+        db.add_same_book(conn, rest)  # only the one taken out held them together
+    chosen = load_decisions(conn)
+    cleared = sorted(out)
+    if len(rest) < 2 or "keep" not in {chosen.get(s) for s in rest}:
+        cleared += rest
+    db.clear_decisions(conn, cleared)
+    return len(rest)
 
 
 def keep_versions(conn: sqlite3.Connection, keep: list[str]) -> list[DuplicateGroup]:

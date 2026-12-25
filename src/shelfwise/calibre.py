@@ -101,6 +101,7 @@ def _records(conn: sqlite3.Connection, library: dict[str, tuple[Path, str]]) -> 
     ):
         rows.setdefault(r["sha256"], r)
     decisions = db.decisions(conn)
+    joined = db.same_book_pairs(conn)
     out: list[Record] = []
     grouped: set[str] = set()
     for g in find_duplicates(conn, include=library.keys() & rows.keys()):
@@ -115,7 +116,7 @@ def _records(conn: sqlite3.Connection, library: dict[str, tuple[Path, str]]) -> 
         first = pick[0] if pick else None
         versions.sort(key=lambda s: (decisions.get(s) != "keep", s != first, everywhere.index(s)))
         pending = g.status == "pending"
-        for book in _same_title([rows[s] for s in everywhere]) if pending else [everywhere]:
+        for book in _same_title([rows[s] for s in everywhere], joined) if pending else [everywhere]:
             files: list[dict] = []
             for sha in versions:
                 if sha not in book:
@@ -168,16 +169,18 @@ def choices(conn: sqlite3.Connection) -> list[dict]:
             for b in _records(conn, library)]
 
 
-def _same_title(rows: list) -> list[list[str]]:
-    """The contents split into those with the same title or ISBN, not just a similar title."""
+def _same_title(rows: list, joined: set[tuple[str, str]]) -> list[list[str]]:
+    """The contents split into those with the same title or ISBN, or joined by the user:
+    not just a similar title."""
     out: list[tuple[set, list[str]]] = []
     for r in rows:
         keys = {normalize_title(r["title"]), r["isbn"]} - {None, ""}
-        match = next((x for x in out if x[0] & keys), None)
-        if match is None:
-            out.append(match := (set(), []))
-        match[0].update(keys)
-        match[1].append(r["sha256"])
+        shas = [r["sha256"]]
+        for x in [x for x in out if x[0] & keys or any(tuple(sorted((s, r["sha256"]))) in joined for s in x[1])]:
+            keys |= x[0]
+            shas = x[1] + shas
+            out.remove(x)
+        out.append((keys, shas))
     return [shas for _, shas in out]
 
 

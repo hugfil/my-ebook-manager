@@ -567,6 +567,8 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 #sheet-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--line); }
 .picked-list { list-style: none; margin: 0; padding: 0; }
 .picked-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.pick-other { display: flex; align-items: center; gap: 12px; width: 100%; cursor: pointer; }
+.pick-other .txt { overflow-wrap: anywhere; }
 .fixes .table-wrap { margin: 8px 0 18px; box-shadow: none; }
 .fixes .grid { table-layout: fixed; }
 .fixes .grid td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
@@ -635,7 +637,7 @@ dialog#ask { width: min(480px, 95vw); }
 .facet.on { background: var(--accent-soft); color: var(--accent); font-weight: 550; }
 .facet.warn { color: var(--warn); }
 .facet.depth-1 { padding-left: 20px; } .facet.depth-2 { padding-left: 32px; } .facet.depth-3 { padding-left: 44px; }
-.actionbar { position: fixed; left: calc(50% + 116px); transform: translateX(-50%); bottom: 22px; z-index: 9; display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 10px 10px 16px; box-shadow: var(--shadow-pop); max-width: calc(100vw - 260px); flex-wrap: nowrap; white-space: nowrap; }
+.actionbar { position: fixed; left: calc(50% + 116px); transform: translateX(-50%); bottom: 22px; z-index: 9; display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 10px 10px 16px; box-shadow: var(--shadow-pop); width: max-content; max-width: calc(100vw - 260px); flex-wrap: wrap; white-space: nowrap; }
 .actionbar .bulk-n { display: grid; }
 .actionbar #bulk-away { font-size: 12px; }
 .actionbar #bulk-away.away { color: var(--warn); font-weight: 600; }
