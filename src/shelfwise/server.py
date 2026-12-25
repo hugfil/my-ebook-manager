@@ -41,7 +41,7 @@ from .volume import file_path, volume_mounts
 WEB_DIR = Path(__file__).parent / "web"
 # Bump together with API_LEVEL in web/app.js whenever the page needs new API data,
 # so a page served by an old, still-running server can ask for a restart.
-API_LEVEL = 24
+API_LEVEL = 25
 STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -1189,7 +1189,8 @@ class App:
                     return self._undo(conn, body)
                 shas = _shas(conn, body)
                 if path == "/api/titles/fix":
-                    return self._undoable(conn, shas, "changed", lambda: titles.apply_fixes(conn, shas))
+                    typed = _typed(body)
+                    return self._undoable(conn, shas, "changed", lambda: titles.apply_fixes(conn, shas, typed))
                 if path == "/api/titles/keep":
                     return self._undoable(conn, shas, "kept", lambda: titles.keep_titles(conn, shas))
                 self.last_edit = None
@@ -1244,6 +1245,17 @@ def _shas(conn: sqlite3.Connection, body: dict) -> list[str]:
     if not shas:
         raise ApiError(400, "no books selected")
     return sorted(set(shas))
+
+
+def _typed(body: dict) -> dict[str, dict]:
+    """The titles and authors written by hand in "Clean up titles", by content."""
+    out = {}
+    for t in body.get("typed") or []:
+        if not isinstance(t, dict) or not str(t.get("title") or "").strip():
+            raise ApiError(400, "a title is missing")
+        for sha in t.get("shas") or []:
+            out[str(sha)] = {"title": str(t["title"]), "authors": str(t.get("authors") or "")}
+    return out
 
 
 def _book_shas(conn: sqlite3.Connection, body: dict, shas: list[str] | None = None) -> list[str]:

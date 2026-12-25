@@ -128,6 +128,24 @@ def test_fix_only_what_is_chosen_and_keep_the_rest(conn, tmp_path):
     assert _titles(conn) == want and titles.find_fixes(conn) == []
 
 
+def test_another_title_written_by_hand(server):  # noqa: F811
+    base, app, dbp = server
+    conn = db.connect(dbp)
+    sha = [r[0] for r in conn.execute("SELECT DISTINCT sha256 FROM files ORDER BY id")]
+    conn.execute("UPDATE files SET title = 'sanet.st course python', authors = 'Ann One'")
+    conn.commit()
+    fix_them = lambda typed: call(base, "/api/titles/fix", {"shas": sha, "typed": typed}, token=app.token)  # noqa: E731
+    assert fix_them([{"shas": sha[:1], "title": " "}])[0] == 400
+    status, r = fix_them([{"shas": sha[:1], "title": "A Course in Python", "authors": "Bob Two; Eve Six"},
+                          {"shas": ["another book"], "title": "Not this one"}])
+    now = {r["sha256"]: (r["title"], r["authors"]) for r in conn.execute("SELECT sha256, title, authors FROM files")}
+    assert status == 200 and now[sha[0]] == ("A Course in Python", "Bob Two & Eve Six")
+    assert all(now[s] == ("course python", "Ann One") for s in sha[1:]) and "another book" not in now
+    assert call(base, "/api/undo", {"id": r["undo"]}, token=app.token)[0] == 200
+    assert {r[0] for r in conn.execute("SELECT title FROM files")} == {"sanet.st course python"}
+    conn.close()
+
+
 def test_titles_and_authors_set_by_hand_are_respected(conn, tmp_path):
     from shelfwise import bookinfo
 

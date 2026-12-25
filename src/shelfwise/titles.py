@@ -136,12 +136,19 @@ def find_fixes(conn: sqlite3.Connection) -> list[dict]:
     return sorted(rows.values(), key=lambda p: (KINDS.index(p["kind"]), not p["sure"], p["new_title"].casefold()))
 
 
-def apply_fixes(conn: sqlite3.Connection, shas: Iterable[str]) -> int:
-    """Correct these contents as proposed; one that has no proposal any more is left alone."""
+def apply_fixes(conn: sqlite3.Connection, shas: Iterable[str], typed: dict[str, dict] | None = None) -> int:
+    """Correct these contents as proposed; one that has no proposal any more is left alone.
+
+    ``typed`` has the title and authors the user wrote instead of those proposed:
+    {sha256: {"title", "authors"}}. An empty author leaves the present one.
+    """
     found = _proposals(conn)
     values = {}
     for sha in set(shas) & found.keys():
         p = found[sha]
+        if typed and sha in typed:
+            values[sha] = typed[sha]
+            continue
         values[sha] = {"title": p["new_title"]}
         if p["new_authors"] and p["new_authors"] != p["authors"]:
             values[sha]["authors"] = p["new_authors"]
