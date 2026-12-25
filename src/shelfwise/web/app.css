@@ -570,7 +570,8 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 .fixes .table-wrap { margin: 8px 0 18px; box-shadow: none; }
 .fixes .grid { table-layout: fixed; }
 .fixes .grid td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
-.fixes .grid th:last-child { width: 70px; }
+.fixes .grid th:last-child { width: 112px; }
+.fixes tr.kept .t1, .fixes tr.kept .t1 + .sub { opacity: .45; text-decoration: line-through; }
 .fixes .grid tbody tr { cursor: default; }
 .fixes .now-tools { display: flex; gap: 14px; margin-top: 4px; }
 .fixes .was { color: var(--muted); }

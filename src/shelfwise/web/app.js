@@ -697,6 +697,7 @@ function fixTools(p) {
     } }, "Show in folder")), problem];
 }
 function showFixes() {
+  fixes = fixes.filter(p => !p.kept);
   const picked = new Set(fixes.filter(p => p.sure));
   const go = h("button", { type: "button", onclick: async () => {
     go.disabled = true;
@@ -704,43 +705,56 @@ function showFixes() {
       const r = await api("/api/titles/fix", { shas: [...picked].flatMap(p => p.shas) });
       closeSheet();
       offerUpdate(r);
-      toast(`${plural(picked.size, "title")} corrected.`, false, r.undo);
+      const [first] = picked;
+      toast(picked.size === 1 ? `Corrected. The title is now “${first.new_title}”.` : `${plural(picked.size, "title")} corrected.`, false, r.undo);
       loadLibrary(); loadFixes();
     } catch (e) { closeSheet(); toast(e.message, true); }
   } });
   const count = () => { go.disabled = !picked.size; go.textContent = `Correct ${plural(picked.size, "title")}`; };
-  const keep = async p => {
-    try { await api("/api/titles/keep", { shas: p.shas }); } catch (e) { closeSheet(); return toast(e.message, true); }
-    fixes = fixes.filter(x => x !== p);
-    picked.delete(p);
-    $("#lib-fixes").hidden = !fixes.length;
-    $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
+  // A title left as it is stays in view until the window closes, with Undo for the last one.
+  let lastKept = null;
+  const refresh = () => {
+    const left = fixes.filter(p => !p.kept).length;
+    $("#lib-fixes").hidden = !left;
+    $("#lib-fixes").textContent = `Clean up titles (${left})`;
     draw(); count();
+  };
+  const keep = async p => {
+    try { p.kept = (await api("/api/titles/keep", { shas: p.shas })).undo || "done"; } catch (e) { closeSheet(); return toast(e.message, true); }
+    lastKept = p;
+    picked.delete(p);
+    refresh();
+  };
+  const unkeep = async p => {
+    try { await api("/api/undo", { id: p.kept }); } catch (e) { closeSheet(); return toast(e.message, true); }
+    p.kept = lastKept = null;
+    refresh();
   };
   const body = h("div", { class: "fixes" });
   const who = (title, authors, cls) => [h("div", { class: cls }, title), h("div", { class: "sub" }, authors || "—")];
   const draw = () => put(body,
     h("p", { class: "hint" }, "Tick the titles to correct. Only the catalog changes: your files stay as they are. A line without a tick is a guess, so look at it first. ",
-      h("b", {}, "Keep"), " leaves a title as it is and does not propose it again."),
+      h("b", {}, "Leave as is"), " refuses the correction: the title stays like in the Now column and is not proposed again."),
     Object.entries(FIX_KINDS).map(([kind, [name, what]]) => {
-      const rows = fixes.filter(p => p.kind === kind);
+      const rows = fixes.filter(p => p.kind === kind), open = rows.filter(p => !p.kept);
       if (!rows.length) return null;
-      const sync = () => { all.checked = rows.every(p => picked.has(p)); count(); };
-      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), "aria-label": `Correct ${p.title}`,
+      const sync = () => { all.checked = open.length > 0 && open.every(p => picked.has(p)); count(); };
+      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), disabled: !!p.kept, "aria-label": `Correct ${p.title}`,
         onchange: e => { e.target.checked ? picked.add(p) : picked.delete(p); sync(); } }));
-      const all = h("input", { type: "checkbox", checked: rows.every(p => picked.has(p)), onchange: () => {
-        rows.forEach((p, i) => { boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
+      const all = h("input", { type: "checkbox", checked: open.length > 0 && open.every(p => picked.has(p)), disabled: !open.length, onchange: () => {
+        rows.forEach((p, i) => { if (p.kept) return; boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
         count();
       } });
       return h("section", {},
         h("label", { class: "check fix-kind" }, all, h("b", {}, `${name} (${rows.length})`), h("span", { class: "sub" }, what)),
         h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Keep")))),
-          h("tbody", {}, rows.map((p, i) => h("tr", {},
+          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Leave as is")))),
+          h("tbody", {}, rows.map((p, i) => h("tr", { class: p.kept ? "kept" : null },
             h("td", { class: "pick" }, boxes[i]),
             h("td", { title: p.filename }, who(p.title, p.authors, "was"), fixTools(p)),
             h("td", {}, who(p.new_title, p.new_authors, "t1")),
-            h("td", {}, h("button", { type: "button", class: "link", title: "The title is right as it is", onclick: () => keep(p) }, "Keep"))))))));
+            h("td", {}, p.kept ? [h("span", { class: "sub" }, "Left as is"), p === lastKept && p.kept !== "done" ? h("div", {}, h("button", { type: "button", class: "link", onclick: () => unkeep(p) }, "Undo")) : null]
+              : h("button", { type: "button", class: "link", title: "The title in the Now column is right", onclick: () => keep(p) }, "Leave as is"))))))));
     }),
     fixes.length ? null : h("p", {}, "No title to clean up."));
   draw(); count();

@@ -621,7 +621,8 @@ shelfwise book reset 12                # back to what the file says
 
 In All books, **Clean up titles** shows the same proposals before and after, and
 corrects only those you tick. A title that is only an ISBN gets the title and author
-that the online lookup found; if it found none, the book is not listed. **Keep** leaves a title as it is for good.
+that the online lookup found; if it found none, the book is not listed. **Leave as is** refuses
+a correction for good.
 
 ## Roadmap
 

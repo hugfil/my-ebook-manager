@@ -15,6 +15,12 @@ JAVA = {"title": "Effective Java", "authors": ["Joshua Bloch"]}
 @pytest.mark.parametrize("title, authors, online, kind, sure, new", [
     ("Sanet.st.Reason - March 2024", None, None, "site", True, ("Reason - March 2024", None)),
     ("sanet.st-The Gulf War", "Unknown", None, "site", True, ("The Gulf War", None)),
+    ("[Sanet.st] The Gulf War", None, None, "site", True, ("The Gulf War", None)),
+    ("The Gulf War - sanet.st", None, None, "site", True, ("The Gulf War", None)),
+    ("The Gulf War (sanet.st)", None, None, "site", True, ("The Gulf War", None)),
+    ("the-gulf-war-sanet.st", None, None, "site", True, ("The gulf war", None)),
+    ("sanet_st_the_gulf_war", None, None, "site", True, ("The gulf war", None)),
+    ("Sanet.st_The Gulf War by sanet.st", None, None, "site", True, ("The Gulf War", None)),
     ("Python Basics by Ann One", None, None, "author", False, ("Python Basics", "Ann One")),
     ("Python Basics by Ann One", None, {"title": "Python Basics", "authors": ["Ann One"]}, "author", True,
      ("Python Basics", "Ann One")),
@@ -32,7 +38,7 @@ def test_what_is_proposed(title, authors, online, kind, sure, new):
     ("Effective Java", "Joshua Bloch", None), ("Effective Java", "Joshua Bloch", JAVA),
     ("Os Maias", "Eça de Queirós", None), ("Steve Jobs", "Isaacson", None), ("Stand by Me", None, None),
     ("Node.js in Action", "Mike Cantelon", None), ("Catch-22", None, None), ("978-972-20-1234-5", None, None),
-    ("2023-10-04", None, None), ("Reason", "Unknown", None), (None, None, None),
+    ("2023-10-04", None, None), ("A Guide to Archive.info", None, None), ("Reason", "Unknown", None), (None, None, None),
 ])
 def test_good_titles_are_left_alone(title, authors, online):
     assert fix(title, authors, online) is None
@@ -162,7 +168,7 @@ def test_undo_from_the_page(server):  # noqa: F811
                 conn.execute("SELECT COUNT(*) FROM book_edits").fetchone()[0])
 
     before = state()
-    for path, body in (("/api/review/accept", {}), ("/api/review/reject", {}), ("/api/titles/fix", {}),
+    for path, body in (("/api/review/accept", {}), ("/api/review/reject", {}), ("/api/titles/fix", {}), ("/api/titles/keep", {}),
                        ("/api/category/set", {"category": "Travel"}), ("/api/book/info", {"authors": "Ann One"})):
         status, r = post(path, shas=sha, **body)
         assert status == 200 and state() != before, path

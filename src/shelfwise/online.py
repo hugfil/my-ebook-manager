@@ -309,13 +309,16 @@ def _best_match(title: str, author: str | None, items: list, get_title, get_auth
     return best if best_score >= TITLE_THRESHOLD else None
 
 
-# a site that put its name before the title: "site.st Title", "www.site.com - Title"
-_SITE_RE = re.compile(r"^\W*(?:www\.[\w-]+\.[a-z]{2,4}|sanet[ _-]st|softarchive\.is|[a-z0-9-]{3,}\.(?:st|info|ws|cc))\b[\s._-]*(?=\w)", re.I)
+# a site that put its name before the title ("site.st Title", "[site.st] Title",
+# "www.site.com - Title") or, for those known to do it, after it
+_KNOWN_SITE = r"www\.[\w-]+\.[a-z]{2,4}|sanet[ ._-]st|softarchive\.is"
+_SITE_RE = re.compile(rf"^\W*(?:{_KNOWN_SITE}|[a-z0-9-]{{3,}}\.(?:st|info|ws|cc))(?![a-z0-9])[\])}}\s._-]*(?=[^\W_])", re.I)
+_SITE_AFTER_RE = re.compile(rf"(?:[\s._-]+by)?[\[({{\s._-]+(?:{_KNOWN_SITE})\W*$", re.I)
 
 
 def strip_site(text: str | None) -> str:
-    """The text without the name of a site in front of it."""
-    return _SITE_RE.sub("", text or "").strip()
+    """The text without the name of a site in front of it, or after it."""
+    return _SITE_AFTER_RE.sub("", _SITE_RE.sub("", text or "")).strip()
 
 
 def readings(title: str | None, authors: str | None) -> list[tuple[str, str | None]]:

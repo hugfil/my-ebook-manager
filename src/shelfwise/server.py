@@ -1190,9 +1190,9 @@ class App:
                 shas = _shas(conn, body)
                 if path == "/api/titles/fix":
                     return self._undoable(conn, shas, "changed", lambda: titles.apply_fixes(conn, shas))
-                self.last_edit = None
                 if path == "/api/titles/keep":
-                    return {"kept": titles.keep_titles(conn, shas)}
+                    return self._undoable(conn, shas, "kept", lambda: titles.keep_titles(conn, shas))
+                self.last_edit = None
                 if path.endswith("use-filename"):
                     return _with_library(conn, shas, bookinfo.use_filename(conn, shas))
                 if path.endswith("reset"):
