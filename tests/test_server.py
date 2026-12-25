@@ -286,6 +286,25 @@ def test_review_endpoints(server):
         assert call(base, "/api/review/reject", {"shas": [dune[1]["sha256"]]}, token=app.token)[1]["rejected"] == 1
 
 
+def test_show_in_folder_by_content(server, monkeypatch):
+    """Clean up titles knows the content, not one file: a copy that can be read now is shown."""
+    from shelfwise import server as srv
+
+    base, app, _ = server
+    opened = []
+    monkeypatch.setattr(srv, "open_path", lambda path, reveal: opened.append((path, reveal)))
+    with app.connect() as conn:
+        row = dict(conn.execute("SELECT * FROM files ORDER BY id LIMIT 1").fetchone())
+        real = srv.file_detail(conn, row["id"])["full_path"]
+        row.pop("id")
+        conn.execute("UPDATE files SET rel_path = 'gone/away.epub' WHERE rel_path = ?", (row["rel_path"],))
+        conn.execute(f"INSERT INTO files ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+        conn.commit()
+    assert call(base, "/api/open", {"sha": row["sha256"], "reveal": True}, token=app.token)[0] == 200
+    assert opened == [(real, True)]
+    assert call(base, "/api/open", {"sha": "nothing", "reveal": True}, token=app.token)[0] == 404
+
+
 def test_lookup_choices_in_summary(server):
     base, app, _ = server
     pending = call(base, "/api/categories")[1]["lookup"]["pending"]

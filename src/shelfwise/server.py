@@ -1091,7 +1091,15 @@ class App:
                 open_path(str(target), reveal=bool(body.get("reveal")))
                 return {"ok": True}
             with self.connect() as conn:
-                d = file_detail(conn, _int(body.get("id")))
+                if body.get("sha"):  # any of the identical files, wherever one can be read now
+                    ids = [r[0] for r in conn.execute(
+                        "SELECT id FROM files WHERE sha256 = ? AND missing = 0 ORDER BY id", (str(body["sha"]),))]
+                    if not ids:
+                        raise ApiError(404, "the file was not found in the last scan")
+                    found = [file_detail(conn, i) for i in ids]
+                    d = next((x for x in found if x["full_path"] and os.path.exists(x["full_path"])), found[0])
+                else:
+                    d = file_detail(conn, _int(body.get("id")))
             if not d["full_path"]:
                 raise ApiError(404, f"the drive \"{d['volume']}\" is not connected")
             open_path(d["full_path"], reveal=bool(body.get("reveal")))

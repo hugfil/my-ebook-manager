@@ -572,6 +572,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 .fixes .grid td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
 .fixes .grid th:last-child { width: 70px; }
 .fixes .grid tbody tr { cursor: default; }
+.fixes .now-tools { display: flex; gap: 14px; margin-top: 4px; }
 .fixes .was { color: var(--muted); }
 .fixes .t1 { font-weight: 550; }
 .problems-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

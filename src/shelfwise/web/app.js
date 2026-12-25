@@ -676,6 +676,26 @@ async function loadFixes() {
   $("#lib-fixes").hidden = !fixes.length;
   $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
 }
+// The answer is on the button itself: a toast would stay behind the window.
+function copyButton(text) {
+  const b = h("button", { type: "button", class: "link", title: "Copy this title, to look for the book somewhere else", "aria-label": `Copy ${text}`,
+    onclick: async () => {
+      let done = true;
+      try { await navigator.clipboard.writeText(text); } catch (e) { done = false; }
+      b.textContent = done ? "Copied" : "Not copied";
+      setTimeout(() => (b.textContent = "Copy"), 1500);
+    } }, "Copy");
+  return b;
+}
+// To check a book before its title is corrected: copy the title, or see the file.
+function fixTools(p) {
+  const problem = h("div", { class: "sub", role: "status" });  // here, because a toast would stay behind the window
+  return [h("div", { class: "now-tools" }, copyButton(p.title),
+    h("button", { type: "button", class: "link", title: p.filename, "aria-label": `Show ${p.title} in its folder`, onclick: async () => {
+      problem.textContent = "";
+      try { await api("/api/open", { sha: p.shas[0], reveal: true }); } catch (e) { problem.textContent = `Not opened: ${e.message}.`; }
+    } }, "Show in folder")), problem];
+}
 function showFixes() {
   const picked = new Set(fixes.filter(p => p.sure));
   const go = h("button", { type: "button", onclick: async () => {
@@ -718,7 +738,7 @@ function showFixes() {
           h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Keep")))),
           h("tbody", {}, rows.map((p, i) => h("tr", {},
             h("td", { class: "pick" }, boxes[i]),
-            h("td", { title: p.filename }, who(p.title, p.authors, "was")),
+            h("td", { title: p.filename }, who(p.title, p.authors, "was"), fixTools(p)),
             h("td", {}, who(p.new_title, p.new_authors, "t1")),
             h("td", {}, h("button", { type: "button", class: "link", title: "The title is right as it is", onclick: () => keep(p) }, "Keep"))))))));
     }),
