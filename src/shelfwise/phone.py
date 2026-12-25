@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from . import __version__, covers
-from .lists import ListError, ListStore, books, content_disposition, ebook_file, lists_file, read_only
+from .lists import ListError, ListStore, books, clean_name, content_disposition, ebook_file, lists_file, read_only
 
 PORTS = range(8790, 8810)
 FILE_COVER = (200, 300)  # covers inside the saved file: small, so that it can hold many
@@ -38,6 +38,8 @@ WINDOWS = sys.platform == "win32"
 RETRY = 3  # seconds between tries when the port is still taken as Shelfwise starts
 MAX_ABOUT = 2000  # characters of a book's description that are shown
 SHELF = "My shelf"
+FIRST = "first"  # the id of the device that has the address in phone.json
+FIRST_NAME = "My devices"
 WEB_DIR = Path(__file__).parent / "web"
 
 
@@ -194,16 +196,23 @@ def qr_svg_data_uri(text: str) -> str | None:
 class PhoneShare:
     """A separate, read-only server on the home network for phones and tablets.
 
-    It answers only GET requests under a random secret path and shows only the
-    lists chosen for devices. Its port and secret are kept in ``phone.json``
-    beside the catalog, so the address is the same every time Shelfwise runs.
-    The main Shelfwise server stays on this computer only.
+    It answers only GET requests under a random secret path. Each device has its
+    own path, which shows only the lists chosen for it; several devices may also
+    share one. Port and paths are kept beside the catalog, so the addresses are
+    the same every time Shelfwise runs. The main Shelfwise server stays on this
+    computer only.
+
+    ``devices.json`` holds the devices: ``lists`` has the lists turned on or off
+    by hand, ``new`` is whether the others (so also those made later) are shown.
+    Until 0.24 there was one address for every device. It is the device FIRST,
+    whose secret stays in ``phone.json``, where older versions look for it.
     """
 
     def __init__(self, db_path, store: ListStore):
         self.db_path = db_path
         self.store = store
         self.file = store.path.with_name("phone.json")
+        self.devices_file = store.path.with_name("devices.json")
         self.httpd = None
         self.error: str | None = None
         self.lock = threading.RLock()
@@ -221,15 +230,110 @@ class PhoneShare:
         return {}
 
     def _save(self, data: dict) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_name(self.file.name + ".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, self.file)
+        self._write(self.file, data)
+
+    @staticmethod
+    def _write(file: Path, data: dict) -> None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = file.with_name(file.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, file)
+
+    # ---------------------------------------------------------------- devices
+
+    def devices(self) -> list[dict]:
+        """Every device; the secret of FIRST is None until it is turned on for the first time."""
+        with self.lock:
+            try:
+                found = json.loads(self.devices_file.read_text(encoding="utf-8"))["devices"]
+                found = [{"id": str(d["id"]), "name": str(d["name"]), "secret": d.get("secret"), "new": bool(d["new"]),
+                          "lists": {str(k): bool(v) for k, v in d["lists"].items()}} for d in found]
+            except FileNotFoundError:
+                found = [{"id": FIRST, "name": FIRST_NAME, "secret": None, "new": True, "lists": {}}]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise ListError(f"cannot read {self.devices_file}: {exc}")
+            for d in found:
+                if d["id"] == FIRST:
+                    d["secret"] = self._load().get("secret")
+            return found
+
+    def _save_devices(self, devices: list[dict]) -> None:
+        self._write(self.devices_file, {"version": 1, "devices": [
+            {k: v for k, v in d.items() if k != "secret" or d["id"] != FIRST} for d in devices]})
+
+    def device(self, device_id: str) -> dict:
+        for d in self.devices():
+            if d["id"] == device_id:
+                return d
+        raise ListError("no device with that id")
+
+    def _by_secret(self, secret: str) -> dict | None:
+        found = None
+        for d in self.devices():
+            if d["secret"] and secrets.compare_digest(d["secret"].encode(), secret.encode()):
+                found = d
+        return found
+
+    def add_device(self, name: str) -> dict:
+        """A new device, which shows nothing until its lists are chosen."""
+        with self.lock:
+            devices = self.devices()
+            device = {"id": secrets.token_hex(4), "name": clean_name(name, devices, what="device"),
+                      "secret": secrets.token_urlsafe(12), "new": False, "lists": {}}
+            self._save_devices([*devices, device])
+            return device
+
+    def change_device(self, device_id: str, name: str | None = None, lists: dict | None = None,
+                      new: bool | None = None) -> None:
+        """``lists``: list id -> shown or not, for the lists that change."""
+        with self.lock:
+            devices = self.devices()
+            for d in devices:
+                if d["id"] == device_id:
+                    if name is not None:
+                        d["name"] = clean_name(name, devices, skip=device_id, what="device")
+                    if new is not None and new != d["new"]:  # only about lists made later: what is shown now stays
+                        d["lists"] = {x["id"]: _shows(d, x) for x in self.store.all()}
+                        d["new"] = new
+                    d["lists"].update(lists or {})
+                    return self._save_devices(devices)
+            raise ListError("no device with that id")
+
+    def remove_device(self, device_id: str) -> None:
+        """Its address stops working at once."""
+        with self.lock:
+            devices = self.devices()
+            left = [d for d in devices if d["id"] != device_id]
+            if len(left) == len(devices):
+                raise ListError("no device with that id")
+            self._save_devices(left)
+            if device_id == FIRST:
+                self._new_first_secret()  # so that an older version does not answer there either
+
+    def new_secret(self, device_id: str) -> None:
+        """Another address for one device; the one it had stops working."""
+        with self.lock:
+            if device_id == FIRST:
+                self.device(FIRST)
+                return self._new_first_secret()
+            devices = self.devices()
+            for d in devices:
+                if d["id"] == device_id:
+                    d["secret"] = secrets.token_urlsafe(12)
+                    return self._save_devices(devices)
+            raise ListError("no device with that id")
+
+    def _new_first_secret(self) -> None:
+        if data := self._load():
+            self._save({**data, "secret": secrets.token_urlsafe(12)})
+
+    def lists_of(self, device: dict) -> list[dict]:
+        return [x for x in self.store.all() if _shows(device, x)]
 
     # ---------------------------------------------------------------- on and off
 
     def start(self, fresh: bool = False) -> None:
-        """Turn on, at the address used before; ``fresh`` makes a new one (the old one stops working)."""
+        """Turn on, at the addresses used before; ``fresh`` makes new ones for every device (the old ones stop working)."""
         with self.lock:
             old = self._load()
             if self.httpd is not None and not fresh:
@@ -253,11 +357,13 @@ class PhoneShare:
                 return
             secret = old["secret"] if old and not fresh else secrets.token_urlsafe(12)
             try:
+                if fresh:
+                    self._save_devices([{**d, "secret": secrets.token_urlsafe(12)} for d in self.devices()])
                 self._save({"on": True, "port": httpd.server_address[1], "secret": secret})
-            except OSError:
+            except (OSError, ListError):
                 httpd.server_close()
                 raise
-            self.secret, self.httpd = secret, httpd
+            self.httpd = httpd
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     def _listen(self, port: int, again: bool = False):
@@ -295,7 +401,7 @@ class PhoneShare:
                     return
                 try:
                     self.start()
-                except OSError:
+                except (OSError, ListError):
                     return
 
     def turn_off(self) -> None:
@@ -320,27 +426,37 @@ class PhoneShare:
                 httpd.shutdown()
                 httpd.server_close()
 
-    def base(self, host: str) -> str:
-        return f"http://{host}:{self.httpd.server_address[1]}/s/{self.secret}/"
+    def base(self, host: str, device: dict) -> str:
+        return f"http://{host}:{self.httpd.server_address[1]}/s/{device['secret']}/"
 
     def status(self) -> dict:
         with self.lock:
-            if self.httpd is None:
-                return {"on": bool(self._load().get("on")), "running": False, "error": self.error}
-            hosts = lan_addresses()
-            url = self.base(hosts[0] if hosts else "127.0.0.1")
+            running = self.httpd is not None
+            hosts = (lan_addresses() or ["127.0.0.1"]) if running else []
             name = lan_name()
-            return {"on": True, "running": True, "error": None, "url": url, "qr": qr_svg_data_uri(url),
-                    "others": [self.base(h) for h in ([name] if name else []) + hosts[1:]]}
+            devices = []
+            for d in self.devices():
+                item = {"id": d["id"], "name": d["name"], "new": d["new"], "lists": [x["id"] for x in self.lists_of(d)]}
+                if running:
+                    url = self.base(hosts[0], d)
+                    item.update(url=url, qr=qr_svg_data_uri(url),
+                                others=[self.base(h, d) for h in ([name] if name else []) + hosts[1:]])
+                devices.append(item)
+            return {"on": running or bool(self._load().get("on")), "running": running,
+                    "error": None if running else self.error, "devices": devices}
 
     # ---------------------------------------------------------------- what devices can read
 
-    def data(self) -> dict:
+    def data(self, device: dict) -> dict:
         name = lan_name()
-        return {**collect(self.db_path, self.store.on_phone()), "live": True, "named": self.base(name) if name else None}
+        return {**collect(self.db_path, self.lists_of(device)), "live": True, "device": device["name"],
+                "named": self.base(name, device) if name else None}
 
-    def shown(self, sha: str) -> bool:
-        return any(sha in x["shas"] for x in self.store.on_phone())
+    def shown(self, device: dict, sha: str) -> bool:
+        return any(sha in x["shas"] for x in self.lists_of(device))
+
+    def saved(self, device: dict) -> bytes:
+        return saved_page(self.db_path, self.lists_of(device))
 
     def ebook(self, sha: str) -> tuple[Path, str, str] | None:
         conn = read_only(self.db_path)
@@ -348,6 +464,11 @@ class PhoneShare:
             return ebook_file(conn, sha)
         finally:
             conn.close()
+
+
+def _shows(device: dict, item: dict) -> bool:
+    """``on_phone`` was how a list was hidden from every device until 0.24."""
+    return device["lists"].get(item["id"], device["new"] and item.get("on_phone", True))
 
 
 ICONS = '<link rel="icon" type="image/png" href="icon.png">\n<link rel="apple-touch-icon" href="icon.png">'
@@ -382,12 +503,12 @@ def _handler(share: PhoneShare):
             self.wfile.write(body)
 
         def do_GET(self):
-            path = urlparse(self.path).path
-            prefix = f"/s/{share.secret}/"
-            if not secrets.compare_digest(path[:len(prefix)].encode(), prefix.encode()):
-                return self._send(404, b"not found")
+            path = re.fullmatch(r"/s/([\w-]+)/(.*)", urlparse(self.path).path)
             try:
-                self._answer(unquote(path[len(prefix):]))
+                device = path and share._by_secret(path[1])
+                if not device:
+                    return self._send(404, b"not found")
+                self._answer(device, unquote(path[2]))
             except ConnectionError:
                 pass  # the device stopped listening
             except ListError as exc:
@@ -395,21 +516,21 @@ def _handler(share: PhoneShare):
             except (sqlite3.Error, OSError) as exc:
                 self._send(500, f"cannot read the books now: {exc}".encode("utf-8"))
 
-        def _answer(self, rest: str):
+        def _answer(self, device: dict, rest: str):
             page = "text/html; charset=utf-8"
             if rest == "":
-                return self._send(200, _page(SHELF, share.data(), ICONS), page)
+                return self._send(200, _page(SHELF, share.data(device), ICONS), page)
             if rest == "data.json":
-                return self._json({"name": SHELF, **share.data()})
+                return self._json({"name": SHELF, **share.data(device)})
             if rest == "Shelfwise.html":
-                return self._send(200, saved_page(share.db_path, share.store.on_phone()), page, rest)
+                return self._send(200, share.saved(device), page, rest)
             if rest == "icon.png":
                 return self._send(200, (WEB_DIR / "icon-192.png").read_bytes(), "image/png", cache="max-age=86400")
             if rest == "ping":  # asked from the page when it was opened by number: does the name work too?
                 return self._send(200, b"ok", Access_Control_Allow_Origin="*")
             kind, _, sha = rest.partition("/")
             sha = sha.split(".")[0]
-            if kind not in ("c", "i", "f") or not re.fullmatch(r"[0-9a-f]{64}", sha) or not share.shown(sha):
+            if kind not in ("c", "i", "f") or not re.fullmatch(r"[0-9a-f]{64}", sha) or not share.shown(device, sha):
                 return self._send(404, b"not found")
             if kind == "i":
                 return self._json({"about": about(share.db_path, sha)})

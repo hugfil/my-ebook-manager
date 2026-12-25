@@ -664,6 +664,7 @@ function libCard(f, entry) {
 
 // ---- titles that can be cleaned up: proposed in one window, changed only when chosen
 const FIX_KINDS = {
+  number: ["A number instead of the title", "The title and author come from the online lookup of the ISBN."],
   site: ["A site's name in front", "The name of the site the file came from is removed."],
   author: ["The author inside the title", "The author goes to its own field."],
   swapped: ["Title and author exchanged", "Each goes to its place."],
@@ -675,7 +676,28 @@ async function loadFixes() {
   $("#lib-fixes").hidden = !fixes.length;
   $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
 }
+// The answer is on the button itself: a toast would stay behind the window.
+function copyButton(text) {
+  const b = h("button", { type: "button", class: "link", title: "Copy this title, to look for the book somewhere else", "aria-label": `Copy ${text}`,
+    onclick: async () => {
+      let done = true;
+      try { await navigator.clipboard.writeText(text); } catch (e) { done = false; }
+      b.textContent = done ? "Copied" : "Not copied";
+      setTimeout(() => (b.textContent = "Copy"), 1500);
+    } }, "Copy");
+  return b;
+}
+// To check a book before its title is corrected: copy the title, or see the file.
+function fixTools(p) {
+  const problem = h("div", { class: "sub", role: "status" });  // here, because a toast would stay behind the window
+  return [h("div", { class: "now-tools" }, copyButton(p.title),
+    h("button", { type: "button", class: "link", title: p.filename, "aria-label": `Show ${p.title} in its folder`, onclick: async () => {
+      problem.textContent = "";
+      try { await api("/api/open", { sha: p.shas[0], reveal: true }); } catch (e) { problem.textContent = `Not opened: ${e.message}.`; }
+    } }, "Show in folder")), problem];
+}
 function showFixes() {
+  fixes = fixes.filter(p => !p.kept);
   const picked = new Set(fixes.filter(p => p.sure));
   const go = h("button", { type: "button", onclick: async () => {
     go.disabled = true;
@@ -683,43 +705,56 @@ function showFixes() {
       const r = await api("/api/titles/fix", { shas: [...picked].flatMap(p => p.shas) });
       closeSheet();
       offerUpdate(r);
-      toast(`${plural(picked.size, "title")} corrected.`, false, r.undo);
+      const [first] = picked;
+      toast(picked.size === 1 ? `Corrected. The title is now “${first.new_title}”.` : `${plural(picked.size, "title")} corrected.`, false, r.undo);
       loadLibrary(); loadFixes();
     } catch (e) { closeSheet(); toast(e.message, true); }
   } });
   const count = () => { go.disabled = !picked.size; go.textContent = `Correct ${plural(picked.size, "title")}`; };
-  const keep = async p => {
-    try { await api("/api/titles/keep", { shas: p.shas }); } catch (e) { closeSheet(); return toast(e.message, true); }
-    fixes = fixes.filter(x => x !== p);
-    picked.delete(p);
-    $("#lib-fixes").hidden = !fixes.length;
-    $("#lib-fixes").textContent = `Clean up titles (${fixes.length})`;
+  // A title left as it is stays in view until the window closes, with Undo for the last one.
+  let lastKept = null;
+  const refresh = () => {
+    const left = fixes.filter(p => !p.kept).length;
+    $("#lib-fixes").hidden = !left;
+    $("#lib-fixes").textContent = `Clean up titles (${left})`;
     draw(); count();
+  };
+  const keep = async p => {
+    try { p.kept = (await api("/api/titles/keep", { shas: p.shas })).undo || "done"; } catch (e) { closeSheet(); return toast(e.message, true); }
+    lastKept = p;
+    picked.delete(p);
+    refresh();
+  };
+  const unkeep = async p => {
+    try { await api("/api/undo", { id: p.kept }); } catch (e) { closeSheet(); return toast(e.message, true); }
+    p.kept = lastKept = null;
+    refresh();
   };
   const body = h("div", { class: "fixes" });
   const who = (title, authors, cls) => [h("div", { class: cls }, title), h("div", { class: "sub" }, authors || "—")];
   const draw = () => put(body,
     h("p", { class: "hint" }, "Tick the titles to correct. Only the catalog changes: your files stay as they are. A line without a tick is a guess, so look at it first. ",
-      h("b", {}, "Keep"), " leaves a title as it is and does not propose it again."),
+      h("b", {}, "Leave as is"), " refuses the correction: the title stays like in the Now column and is not proposed again."),
     Object.entries(FIX_KINDS).map(([kind, [name, what]]) => {
-      const rows = fixes.filter(p => p.kind === kind);
+      const rows = fixes.filter(p => p.kind === kind), open = rows.filter(p => !p.kept);
       if (!rows.length) return null;
-      const sync = () => { all.checked = rows.every(p => picked.has(p)); count(); };
-      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), "aria-label": `Correct ${p.title}`,
+      const sync = () => { all.checked = open.length > 0 && open.every(p => picked.has(p)); count(); };
+      const boxes = rows.map(p => h("input", { type: "checkbox", checked: picked.has(p), disabled: !!p.kept, "aria-label": `Correct ${p.title}`,
         onchange: e => { e.target.checked ? picked.add(p) : picked.delete(p); sync(); } }));
-      const all = h("input", { type: "checkbox", checked: rows.every(p => picked.has(p)), onchange: () => {
-        rows.forEach((p, i) => { boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
+      const all = h("input", { type: "checkbox", checked: open.length > 0 && open.every(p => picked.has(p)), disabled: !open.length, onchange: () => {
+        rows.forEach((p, i) => { if (p.kept) return; boxes[i].checked = all.checked; all.checked ? picked.add(p) : picked.delete(p); });
         count();
       } });
       return h("section", {},
         h("label", { class: "check fix-kind" }, all, h("b", {}, `${name} (${rows.length})`), h("span", { class: "sub" }, what)),
         h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Keep")))),
-          h("tbody", {}, rows.map((p, i) => h("tr", {},
+          h("thead", {}, h("tr", {}, h("th", { class: "pick" }, h("span", { class: "unseen" }, "Correct")), h("th", {}, "Now"), h("th", {}, "Corrected"), h("th", {}, h("span", { class: "unseen" }, "Leave as is")))),
+          h("tbody", {}, rows.map((p, i) => h("tr", { class: p.kept ? "kept" : null },
             h("td", { class: "pick" }, boxes[i]),
-            h("td", { title: p.filename }, who(p.title, p.authors, "was")),
+            h("td", { title: p.filename }, who(p.title, p.authors, "was"), fixTools(p)),
             h("td", {}, who(p.new_title, p.new_authors, "t1")),
-            h("td", {}, h("button", { type: "button", class: "link", title: "The title is right as it is", onclick: () => keep(p) }, "Keep"))))))));
+            h("td", {}, p.kept ? [h("span", { class: "sub" }, "Left as is"), p === lastKept && p.kept !== "done" ? h("div", {}, h("button", { type: "button", class: "link", onclick: () => unkeep(p) }, "Undo")) : null]
+              : h("button", { type: "button", class: "link", title: "The title in the Now column is right", onclick: () => keep(p) }, "Leave as is"))))))));
     }),
     fixes.length ? null : h("p", {}, "No title to clean up."));
   draw(); count();
@@ -965,7 +1000,7 @@ function showCategoryInLibrary(path) {
 // ------------------------------------------------------------------ reading lists
 // Lists are stored apart from the catalog; nothing here changes books or files.
 
-const lists = { all: [], current: null, setup: false };
+const lists = { all: [], current: null, setup: false, phone: null, device: null };
 
 function libraryFilter() {
   return { q: $("#lib-q").value.trim(), volume: $("#lib-volume").value, format: $("#lib-format").value,
@@ -1027,7 +1062,7 @@ async function loadLists() {
   put($("#list-index"), lists.all.length ? lists.all.map(l => h("li", {
       class: l.id === lists.current ? "on" : null,
       onclick: () => { lists.current = l.id; loadLists(); } },
-    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book") + (l.on_phone ? "" : " · hidden"))))
+    h("span", {}, l.name), h("span", { class: "sub" }, plural(l.books, "book"))))
     : h("li", { class: "empty" }, "No lists yet."));
   $("#list-panel").hidden = !lists.current;
   if (lists.current) await loadList();
@@ -1038,7 +1073,6 @@ async function loadList() {
   const l = await api("/api/lists/" + encodeURIComponent(lists.current));
   $("#list-name").textContent = l.name;
   $("#list-count").textContent = plural(l.books, "book");
-  $("#list-on-phone").checked = l.on_phone;
   $("#list-download").href = `/export/list/${encodeURIComponent(l.id)}.html`;
   put($("#list-books"), l.items.length ? l.items.map(b => h("tr", {},
       h("td", { title: b.title }, withCover(b.sha256, b.title, b.title)),
@@ -1081,47 +1115,106 @@ $("#list-delete").addEventListener("click", async () => {
     listAction("/api/lists/delete", {}, "List deleted.");
 });
 
-$("#list-on-phone").addEventListener("change", e => listAction("/api/lists/phone", { on: e.target.checked },
-  e.target.checked ? "Your devices show this list." : "Your devices no longer show this list."));
+// ---- phones and tablets: each device shows the lists chosen for it
+
+const deviceNow = () => lists.phone.devices.find(d => d.id === lists.device);
+const pressToggle = (id, on, text, onchange) => h("label", { class: "toggle" },
+  h("input", { type: "checkbox", id, checked: on ? "" : null, onchange: e => onchange(e.target.checked) }), text);
 
 function renderPhone(st) {
-  const n = lists.all.filter(l => l.on_phone).length;
-  $("#phone-state").textContent = st.running ? `On · ${plural(n, "list")} shown` : st.on ? "Not working" : "Off";
+  lists.phone = st;
+  const focus = document.activeElement && document.activeElement.id;
+  if (!deviceNow()) { lists.device = st.devices.length ? st.devices[0].id : null; lists.setup = false; }
+  const d = deviceNow();
+  $("#phone-state").textContent = st.running ? "On" : st.on ? "Not working" : "Off";
   $("#phone-intro").hidden = st.running;
   $("#phone-error").hidden = !st.error;
   $("#phone-error").textContent = st.error || "";
-  $("#phone-on").hidden = st.running;
-  $("#phone-on").textContent = st.on ? "Try again" : "Show QR code";
   $("#phone-off").hidden = !st.on;
-  $("#phone-new").hidden = !st.on;
-  $("#phone-setup").hidden = !st.running;
-  $("#phone-setup").textContent = lists.setup ? "Hide QR code" : "Show QR code";
-  $("#phone-setup").setAttribute("aria-expanded", lists.setup);
-  $("#phone-out").hidden = !st.running || !lists.setup;
+  put($("#devices"), ...st.devices.map(x => h("button", { type: "button", id: "device-" + x.id, class: x === d ? "on" : null, "aria-pressed": String(x === d),
+    onclick: () => { lists.device = x.id; renderPhone(lists.phone); } }, x.name, h("span", { class: "sub" }, plural(x.lists.length, "list")))));
+  $("#devices").hidden = !st.devices.length;
+  $("#device").hidden = !d;
+  if (d) renderDevice(st, d);
+  $("#phone-out").hidden = !d || !st.running || !lists.setup;
+  renderListDevices();
   clearTimeout(lists.phoneTimer);  // Shelfwise keeps trying by itself: show when it works
   if (st.on && !st.running) lists.phoneTimer = setTimeout(() => {
     if (!$("#view-lists").hidden) api("/api/phone").then(renderPhone).catch(() => {});
   }, 4000);
-  if (!st.running) return;
-  $("#phone-qr").src = st.qr || "";
-  $("#phone-qr").hidden = !st.qr;
-  $("#phone-url").textContent = st.url;
-  $("#phone-others").textContent = st.others.length ? "If that does not open, try: " + st.others.join("  ·  ") : "";
+  if (focus && document.activeElement === document.body && $("#" + CSS.escape(focus))) $("#" + CSS.escape(focus)).focus();
 }
-async function phoneAction(path, msg) {
+
+function renderDevice(st, d) {
+  $("#device-label").textContent = `Lists on “${d.name}”`;
+  put($("#device-lists"),
+    ...lists.all.map(l => pressToggle(`device-list-${l.id}`, d.lists.includes(l.id), l.name, on => changeDevice(d.id, { lists: { [l.id]: on } }))),
+    pressToggle("device-new", d.new, "Lists made later", on => changeDevice(d.id, { new: on })));
+  $("#device-hint").textContent = !lists.all.length ? "You have no lists yet. Create one below."
+    : !d.lists.length ? "Press the lists this device shows." : "The device shows changes the next time it opens the page.";
+  $("#phone-setup").textContent = !st.running && st.on ? "Try again" : st.running && lists.setup ? "Hide QR code" : "Show QR code";
+  $("#phone-setup").classList.toggle("secondary", st.running && lists.setup);
+  $("#phone-setup").setAttribute("aria-expanded", st.running && lists.setup);
+  $("#device-save").href = `/export/device/${encodeURIComponent(d.id)}.html`;
+  $("#phone-new").hidden = !st.on;
+  if (!st.running) return;
+  $("#phone-for").textContent = `Once, on “${d.name}”`;
+  $("#phone-qr").src = d.qr || "";
+  $("#phone-qr").alt = `QR code with the address of “${d.name}”`;
+  $("#phone-qr").hidden = !d.qr;
+  $("#phone-url").textContent = d.url;
+  $("#phone-others").textContent = d.others.length ? "If that does not open, try: " + d.others.join("  ·  ") : "";
+}
+
+// the same choice, seen from the open list
+function renderListDevices() {
+  $("#list-devices").hidden = !lists.phone.devices.length;
+  put($("#list-devices"), ...(lists.phone.devices.length ? [h("span", { class: "sub" }, "Show on"),
+    ...lists.phone.devices.map(d => pressToggle(`list-device-${d.id}`, d.lists.includes(lists.current), d.name,
+      on => changeDevice(d.id, { lists: { [lists.current]: on } })))] : []));
+}
+
+async function phoneAction(path, body = {}, msg = "") {
   try {
-    const st = await api(path, {});
+    const st = await api(path, body);
+    if (st.added) lists.device = st.added;
     renderPhone(st);
     if (msg && !st.error) toast(msg);
-  } catch (e) { toast(e.message, true); }
+    return st;
+  } catch (e) {
+    toast(e.message, true);
+    if (lists.phone) renderPhone(lists.phone);  // the buttons go back to what is saved
+    return null;
+  }
 }
-$("#phone-on").addEventListener("click", () => { lists.setup = true; phoneAction("/api/phone/start"); });
-$("#phone-off").addEventListener("click", () => { lists.setup = false; phoneAction("/api/phone/stop", "Your devices can no longer see the lists. Turning it on again uses the same address."); });
-$("#phone-setup").addEventListener("click", async () => { lists.setup = !lists.setup; renderPhone(await api("/api/phone")); });
-$("#phone-new").addEventListener("click", async () => {
-  if (!await confirmBox("The icons on your phones and tablets stop working. Set up each device again with the new code.", { title: "Make a new address?", ok: "New address" })) return;
+const changeDevice = (id, what, msg) => phoneAction("/api/phone/device", { id, ...what }, msg);
+
+$("#device-add").addEventListener("click", async () => {
+  const name = await promptBox("Then choose its lists and scan its QR code with it.", "", { title: "Name of the device", placeholder: "e.g. Phone 1, Tablet", ok: "Add" });
+  if (name === null) return;
+  if (await phoneAction("/api/phone/device/add", { name })) { lists.setup = true; phoneAction("/api/phone/start"); }
+});
+$("#device-rename").addEventListener("click", async () => {
+  const d = deviceNow(), name = await promptBox("", d.name, { title: "Rename the device", ok: "Save" });
+  if (name !== null) changeDevice(d.id, { name }, "Device renamed.");
+});
+$("#device-remove").addEventListener("click", async () => {
+  const d = deviceNow();
+  if (await confirmBox("Its icon stops working. Your lists stay.", { title: `Remove “${d.name}”?`, ok: "Remove device", danger: true }))
+    phoneAction("/api/phone/device/remove", { id: d.id }, "Device removed.");
+});
+$("#phone-off").addEventListener("click", () => { lists.setup = false; phoneAction("/api/phone/stop", {}, "Your devices can no longer see the lists. Turning it on again uses the same addresses."); });
+$("#phone-setup").addEventListener("click", () => {
+  if (lists.phone.running) { lists.setup = !lists.setup; return renderPhone(lists.phone); }
   lists.setup = true;
-  phoneAction("/api/phone/new-address", "New address made.");
+  phoneAction("/api/phone/start");
+});
+$("#phone-new").addEventListener("click", async () => {
+  const d = deviceNow(), all = !lists.phone.running;  // the port cannot be used: another one, for every device
+  if (!await confirmBox(all ? "The icons on all your phones and tablets stop working. Set up each device again with its new code."
+    : `The icon on “${d.name}” stops working. Set it up again with the new code. Other devices are not affected.`, { title: all ? "Make new addresses?" : "Make a new address?", ok: all ? "New addresses" : "New address" })) return;
+  lists.setup = true;
+  phoneAction("/api/phone/new-address", all ? {} : { id: d.id }, all ? "New addresses made." : "New address made.");
 });
 
 // ------------------------------------------------------------------ file drawer

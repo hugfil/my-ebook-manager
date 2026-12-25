@@ -1,7 +1,8 @@
 """Backup of what Shelfwise knows, in one file, and its return here or on another computer.
 
-A backup is a zip with a copy of the catalog, the lists, the address of the phones'
-page and (when asked) the covers. The ebooks are never in it: they stay on their drives.
+A backup is a zip with a copy of the catalog, the lists, the phones and tablets
+with their addresses, and (when asked) the covers. The ebooks are never in it: they
+stay on their drives.
 
 Restoring replaces the catalog and the lists. What was here before is first saved
 in ``before-restore`` beside the catalog, as a backup like any other, so that a
@@ -42,6 +43,7 @@ LAST = "backup_last"  # when the last one was made in the folder for backups
 INTERVALS = {"off": None, "day": timedelta(days=1), "week": timedelta(days=7)}
 KEEP = 5
 # the only other files a backup may hold; the same check keeps a restore inside the data folder
+DEVICES = ("phone.json", "devices.json")  # the phones and tablets that show the lists (phone.py)
 _KEPT = re.compile(r"(?:covers|about)/v\d+/[0-9a-f]{2}/[0-9a-f]{64}\.(?:jpg|none|txt)")
 
 
@@ -110,8 +112,9 @@ def make(conn: sqlite3.Connection, db_path, folder: str | os.PathLike, with_cove
                 z.writestr(MANIFEST, json.dumps(info, indent=1))
                 z.write(snapshot, "catalog.sqlite")
                 z.writestr("lists.json", lists)
-                if (data / "phone.json").is_file():
-                    z.write(data / "phone.json", "phone.json")
+                for name in DEVICES:
+                    if (data / name).is_file():
+                        z.write(data / name, name)
                 for path in _kept_files(data) if with_covers else ():
                     try:
                         z.write(path, path.relative_to(data).as_posix(), zipfile.ZIP_STORED)
@@ -305,10 +308,13 @@ def restore(conn: sqlite3.Connection, db_path, file: str | os.PathLike, store: L
                 conn.commit()
                 new.backup(conn)
             store.replace_all(lists)
-            if "phone.json" in z.namelist() and not (data / "phone.json").exists():
-                # the same address again, but devices connect only after it is turned on here
-                phone = {**json.loads(z.read("phone.json")), "on": False}
-                (data / "phone.json").write_text(json.dumps(phone), encoding="utf-8")
+            if not any((data / name).exists() for name in DEVICES):
+                # the same devices and addresses again, but they connect only after it is turned on here
+                if "devices.json" in z.namelist():
+                    (data / "devices.json").write_bytes(z.read("devices.json"))
+                if "phone.json" in z.namelist():
+                    phone = {**json.loads(z.read("phone.json")), "on": False}
+                    (data / "phone.json").write_text(json.dumps(phone), encoding="utf-8")
     except OSError as exc:
         raise BackupError(f"cannot restore {file.name}: {exc.strerror or exc}") from exc
     except (KeyError, ValueError, TypeError, AttributeError, zipfile.BadZipFile, sqlite3.DatabaseError) as exc:

@@ -134,7 +134,7 @@ const cmp = {
   category: (a, b) => (a.category || "~").localeCompare(b.category || "~", undefined, { sensitivity: "base" }) || cmp.title(a, b),
   format: (a, b) => a.format.localeCompare(b.format) || cmp.title(a, b),
 };
-const raw = d => JSON.stringify([d.lists, d.books]);
+const raw = d => JSON.stringify([d.lists, d.books, d.device]);
 let same = raw(D), shelves = [], fresh = {}, reachable = true, checked = Date.now();
 
 function take(data) {
@@ -214,7 +214,7 @@ function drawShelf(current) {
     a.href = "Shelfwise.html"; a.setAttribute("download", "Shelfwise.html");
     foot.append(a, " to see the lists away from home. It goes to this device's Downloads, and does not update itself.");
   } else foot.append("Made with Shelfwise " + D.version + ". It does not update itself: save a new copy after changing your lists.");
-  $("#shelf").replaceChildren(el("h1", null, D.name), s, ...(items.length ? items : [el("p", "empty", "No lists to show yet. Make one in Shelfwise, on the computer.")]), foot);
+  $("#shelf").replaceChildren(el("h1", null, D.name), D.device ? el("div", "sub", D.device) : "", s, ...(items.length ? items : [el("p", "empty", "No lists to show yet. Choose them in Shelfwise, on the computer, in Lists.")]), foot);
 }
 function drawEmpty() { $("#name").textContent = ""; $("#count").textContent = ""; $("#books").replaceChildren(); }
 let left = [], draw = null;

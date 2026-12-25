@@ -188,12 +188,13 @@ Pick books in **All books** and keep them as a named list: tick books and use
 **Add to list**, or search and filter and use **Save as list…** to take every
 match. Then, in **Lists**:
 
-1. Under **Phones and tablets**, press **Show QR code**.
-2. Scan it with the device's camera, on the same Wi-Fi.
+1. Under **Phones and tablets**, press **Show QR code**, or **Add a device…** for
+   a device with its own lists: give it a name and press the lists it shows.
+2. Scan the code with that device's camera, on the same Wi-Fi.
 3. In the browser's menu, choose **Add to Home Screen**.
 
-That is done once for each device. The icon opens **My shelf**, which has all
-your lists as they are now, with covers, search, sorting, the details of each
+That is done once for each device. The icon opens **My shelf**, which has the
+lists of that device as they are now, with covers, search, sorting, the details of each
 book and what was added since the last time. There is nothing to send again. On
 a tablet the lists, the covers and the book are side by side.
 
@@ -206,14 +207,20 @@ a tablet the lists, the covers and the book are side by side.
   while Shelfwise is open. Nothing goes through the internet or another service.
   The first time, Windows may ask whether Shelfwise may use the network: allow
   it on **private networks**.
-- **You choose what is seen.** Turn off **Show on phones and tablets** in a list
-  to leave it out. **New address…** makes every icon made before stop working.
+- **Each device has its own lists.** Add as many phones and tablets as you want;
+  a list can be on several. Change them on the computer at any time, there or
+  under **Show on** in a list. **Lists made later** also shows every new list on
+  that device. **My devices** is the address that was there first: it shows all
+  lists until you choose, on every device that scanned its code.
+- **New address…** and **Remove device** make the icon of that device stop
+  working. This organizes what each one shows; it is not a password: whoever has
+  the address of a device can open its lists on your network.
 - **Download ebook**, in a book, copies the file from the computer to the device,
-  to read in any reader app. Only books of the lists shown can be downloaded,
+  to read in any reader app. Only books of the lists of that device can be downloaded,
   from your library folder when the book is there, and only from drives that are
   connected. The page shows where each book is kept in the library.
-- **Away from home**, use **Save one file with all lists**: one `.html` page with
-  the lists, covers and details inside, which needs no network. It does not
+- **Away from home**, use **Save as one file**: one `.html` page with the
+  lists of that device, covers and details inside, which needs no network. It does not
   update itself.
 
 If the computer gets another number on the network, an icon made with its number
@@ -221,7 +228,7 @@ stops working. When the device understands the computer's name (`my-pc.local`),
 the page moves to that name by itself, so the icon keeps working. Otherwise scan
 the code again, or reserve the computer's address in your router.
 
-Lists are kept in `lists.json` next to the catalog. Making, changing or deleting
+Lists are kept in `lists.json` next to the catalog, and devices in `devices.json`. Making, changing or deleting
 a list, saving it as a file and showing it on devices **never write to the
 catalog** (it is opened read-only for this) and never touch your ebook files.
 
@@ -561,7 +568,7 @@ While the app is open it also makes a backup by itself, every week (or every
 day, or never: your choice), in the folder of your last backup. It waits when
 that disk is not connected, and keeps the newest five automatic ones.
 
-**Settings, Backup and restore** saves the catalog, lists and covers (not the
+**Settings, Backup and restore** saves the catalog, lists, devices and covers (not the
 ebooks) in one zip file, in a folder you choose, and lists the backups found
 there to restore one. To continue on another computer, install Shelfwise there,
 connect the disk with the backup and restore it. The catalog and lists that a
@@ -607,13 +614,15 @@ Titles and authors can also be set by hand; they always win and survive rescans:
 shelfwise book set 12 --title "Clean Code" --authors "Robert C. Martin"
 shelfwise book set 14 --authors "Brian Kernighan & Dennis Ritchie"
 shelfwise book from-filename 12 57     # each book takes its own file name
-shelfwise book clean-titles            # titles with a site's name, dashes, or the author mixed in
+shelfwise book clean-titles            # titles that are an ISBN, or with a site's name, dashes or the author mixed in
 shelfwise book clean-titles --apply    # correct them, except those marked as a guess
 shelfwise book reset 12                # back to what the file says
 ```
 
 In All books, **Clean up titles** shows the same proposals before and after, and
-corrects only those you tick. **Keep** leaves a title as it is for good.
+corrects only those you tick. A title that is only an ISBN gets the title and author
+that the online lookup found; if it found none, the book is not listed. **Leave as is** refuses
+a correction for good.
 
 ## Roadmap
 
