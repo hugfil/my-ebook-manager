@@ -28,6 +28,12 @@ def test_cli_end_to_end(tmp_path, capsys):
     main(["--db", dbp, "dupes", "--json"])
     assert json.loads(capsys.readouterr().out) == []
 
+    assert main(["--db", dbp, "same-book", *map(str, ids)]) == 0  # and back
+    assert main(["--db", dbp, "same-book", str(ids[0])]) == 1
+    capsys.readouterr()
+    main(["--db", dbp, "dupes", "--json"])
+    assert len(json.loads(capsys.readouterr().out)) == 1
+
     assert main(["--db", dbp, "export", str(tmp_path / "out.csv")]) == 0
     assert (tmp_path / "out.csv").read_text(encoding="utf-8-sig").count("\n") == 3
 

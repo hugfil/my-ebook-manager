@@ -254,3 +254,12 @@ def test_calibre_itself_reads_the_export(conn, books, library, tmp_path):
     assert dune["tags"] == ["Development.NET old"] and dune["series"] == "Dune & co" and dune["series_index"] == 2
     assert dune["isbn"] == "9780306406157" and "spice" in dune["comments"] and dune["cover"]
     assert sorted(f.rsplit(".", 1)[1] for f in dune["formats"]) == ["epub", "pdf"]
+
+
+def test_joined_versions_are_one_record_while_undecided(conn, books, tmp_path):
+    epub, clean = sha(conn, "dune.epub"), sha(conn, "clean.epub")
+    copy_to_library(conn, tmp_path / "lib", {epub, clean})
+    before = len(calibre.choices(conn))
+    db.add_same_book(conn, [epub, clean])
+    joined = [b for b in calibre.choices(conn) if {epub, clean} <= set(b["contents"])]
+    assert before == 2 and joined and all(b["undecided"] for b in joined)

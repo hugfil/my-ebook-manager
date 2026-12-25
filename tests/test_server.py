@@ -718,3 +718,34 @@ def test_calibre_options_are_only_on_their_page():
     html = re.sub(r"<!--.*?-->", "", html, flags=re.S)
     views = html.split('<section class="view" id="view-')[1:]
     assert [v.split('"')[0] for v in views if "Calibre" in v] == ["calibre", "help"]
+
+
+def test_join_separate_and_undo(server):
+    base, app, _ = server
+
+    def post(path, **body):
+        return call(base, path, body, token=app.token)
+
+    [g] = call(base, "/api/dupes")[1]["groups"]
+    shas = [v["sha256"] for v in g["versions"]]
+    post("/api/keep", shas=shas[:1])
+    _, r = post("/api/not-dupes", shas=shas)
+    assert call(base, "/api/dupes")[1]["groups"] == []
+    assert post("/api/undo", id=r["undo"])[0] == 200  # the decision comes back too
+    [g] = call(base, "/api/dupes")[1]["groups"]
+    assert g["status"] == "decided"
+    post("/api/not-dupes", shas=shas)
+    ids = [f["id"] for f in call(base, "/api/files")[1]["items"]]
+    status, r = post("/api/join", file_ids=ids)
+    assert status == 200 and r["joined"] == 2
+    [g] = call(base, "/api/dupes?kinds=isbn")[1]["groups"]  # shown whatever kinds are on
+    assert g["reasons"] == ["joined"]
+    post("/api/undo", id=r["undo"])
+    assert call(base, "/api/dupes")[1]["groups"] == []
+    assert post("/api/join", file_ids=ids[:1])[0] == 400
+    _, r = post("/api/join", file_ids=ids)
+    post("/api/keep", shas=shas[:1])
+    assert post("/api/undo", id=r["undo"])[0] == 409  # it would lose the choice made since
+    status, r = post("/api/separate", shas=shas[:1])
+    assert status == 200 and r["together"] == 1
+    assert call(base, "/api/dupes")[1]["groups"] == []

@@ -120,7 +120,10 @@ lookup or copy shows its progress at the top of every page, with **Stop**.
   A **Suggested** version (EPUB before MOBI before PDF, then an ISBN, details
   read from the file, more copies) comes with its reasons, and
   **Accept all suggestions** decides every book that has one. **These are
-  different books** separates books that only look alike. Byte-identical copies
+  different books** separates books that only look alike; with three or more
+  versions, **Not all the same book…** asks which files are another book and
+  keeps the others together. To join books that are on separate rows, tick them in
+  *All books* and use **Join books…**. Byte-identical copies
   need no decision (one copy goes to the library) and are listed apart under
   *Identical copies*. Decisions are stored in the catalog and can be changed
   under *Decided*. Nothing is moved or deleted there. **Repeated in library**
@@ -259,6 +262,7 @@ shelfwise dupes --threshold 92    # stricter fuzzy title matching
 shelfwise dupes --json > dupes.json
 
 shelfwise not-dupes 12 57         # files 12 and 57 are different books: never group them
+shelfwise same-book 12 57         # files 12 and 57 are the same book, even if marked as different before
 shelfwise keep 12                 # keep file 12's version; other versions in its group -> discard
 shelfwise dupes --pending         # groups still to decide (or --decided)
 shelfwise undecide 12             # clear the decision for file 12's group

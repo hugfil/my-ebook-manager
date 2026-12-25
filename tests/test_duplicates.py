@@ -1,7 +1,8 @@
+import pytest
 from builders import make_epub, make_mobi, make_pdf
 
 from shelfwise import db
-from shelfwise.duplicates import find_duplicates, keep_versions, suggest
+from shelfwise.duplicates import find_duplicates, join_books, keep_versions, separate, suggest
 from shelfwise.scanner import scan
 
 
@@ -133,3 +134,76 @@ def test_suggest_tie_gives_none(conn, tmp_path):
     _scan_all(conn, tmp_path)
     [g] = find_duplicates(conn)
     assert suggest(g) is None
+
+
+def _books(conn, tmp_path, *books):
+    """Scan one EPUB per (title, author, isbn); returns their hashes in that order."""
+    for i, (title, author, isbn) in enumerate(books):
+        make_epub(tmp_path / "d" / f"{i}.epub", title=title, authors=[author], isbn=isbn, body=f"text {i}")
+    scan(conn, tmp_path / "d", name="D")
+    return [r["sha256"] for r in conn.execute("SELECT sha256 FROM files ORDER BY filename")]
+
+
+def _groups(conn):
+    return sorted(sorted(c.sha256 for c in g.contents) for g in find_duplicates(conn))
+
+
+def test_join_books_marked_as_different(conn, tmp_path):
+    shas = _books(conn, tmp_path, ("Dune", "Frank Herbert", None), ("Dune", "Frank Herbert", None))
+    db.add_not_duplicates(conn, shas)
+    assert _groups(conn) == []
+    assert join_books(conn, shas) == 2
+    assert _groups(conn) == [sorted(shas)]
+    db.add_not_duplicates(conn, shas)  # the last choice wins
+    assert _groups(conn) == []
+
+
+def test_join_books_with_other_details(conn, tmp_path):
+    shas = _books(conn, tmp_path, ("Dune", "Frank Herbert", None), ("scan0001", "Unknown Person", None))
+    assert _groups(conn) == []
+    join_books(conn, shas)
+    [g] = find_duplicates(conn)
+    assert g.reasons == {"joined"} and g.status == "pending"
+    assert find_duplicates(conn, kinds=("title",)) == []
+
+
+def test_join_needs_two_contents(conn, tmp_path):
+    shas = _books(conn, tmp_path, ("Dune", "Frank Herbert", None))
+    with pytest.raises(ValueError):
+        join_books(conn, shas * 2)
+
+
+@pytest.mark.parametrize("wrong", [0, 1, 2])
+def test_separate_one_keeps_the_others_together(conn, tmp_path, wrong):
+    isbn = "9780306406157"
+    shas = _books(conn, tmp_path, ("Alpha", "Ann Lee", isbn), ("Beta", "Bob Ray", isbn), ("Gamma", "Cy Fox", isbn))
+    assert _groups(conn) == [sorted(shas)]
+    out = shas.pop(wrong)
+    assert separate(conn, [out]) == 2
+    assert _groups(conn) == [sorted(shas)]
+
+
+def test_separate_the_one_that_held_the_others_together(conn, tmp_path):
+    a, b, c = _books(conn, tmp_path, ("Alpha", "Ann Lee", None), ("Beta", "Bob Ray", None), ("Gamma", "Cy Fox", None))
+    db.add_same_book(conn, [a, b])
+    db.add_same_book(conn, [b, c])
+    separate(conn, [b])
+    assert _groups(conn) == [sorted([a, c])]
+
+
+def test_separate_clears_decisions_that_lost_their_group(conn, tmp_path):
+    a, b, c = _books(conn, tmp_path, *[("Dune", "Frank Herbert", None)] * 3)
+    db.set_decisions(conn, [a], [b, c])
+    separate(conn, [a])
+    assert db.decisions(conn) == {}
+    db.add_same_book(conn, [a, b, c])
+    db.set_decisions(conn, [a], [b, c])
+    separate(conn, [c])
+    assert db.decisions(conn) == {a: "keep", b: "discard"}
+
+
+def test_separate_cannot_take_the_whole_group(conn, tmp_path):
+    shas = _books(conn, tmp_path, *[("Dune", "Frank Herbert", None)] * 2)
+    with pytest.raises(ValueError):
+        separate(conn, shas)
+    assert _groups(conn) == [sorted(shas)]
